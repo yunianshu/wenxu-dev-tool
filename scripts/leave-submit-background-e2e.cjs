@@ -28,6 +28,10 @@ const entry = { id: 'e2e-entry', date: '2026-11-20', typeId: 'annual', typeName:
 const plan = {
   id: 'e2e-plan', staffName: '测试员工', totalHours: 0.5, entries: [entry], overrides: {},
   options: { since: '2026-11-01', until: '2026-11-20', monthToDate: true, workStart: '08:30', workEnd: '17:30', reason: '' },
+  monthlyRecords: [
+    { month: '2026-11', records: [{ id: 'previous', typeName: '调休假', start: '2026-11-19 08:30', end: '2026-11-19 09:00', hoursText: '0.5 小时', status: '审批中' }] },
+    { month: '2026-10', records: [] },
+  ],
   rows: [{ date: '2026-11-20', firstCard: '2026-11-20 09:00', lateMinutes: 30, status: 'ready', countLate: true, remainingLate: 0, allocations: [entry] }],
   balances: [
     { name: '调休假', id: 'comp', hours: 0, available: true, used: 0, remaining: 0 },
@@ -121,6 +125,12 @@ async function main() {
     await page.locator('.page-actions button', { hasText: '生成请假方案' }).click()
     const reviewButton = page.locator('.leave-detail-head button', { hasText: '核对并提交 1 笔' })
     await reviewButton.waitFor()
+    const records = page.locator('.leave-monthly-records')
+    await records.getByText('审批中', { exact: true }).waitFor()
+    await records.locator('.el-select__wrapper').click()
+    await page.getByRole('option', { name: '2026-10' }).click()
+    await records.getByText('该月暂无请假申请记录', { exact: true }).waitFor()
+    check('月度请假记录默认展示最近月份，可以切换至无记录的月份', await records.getByText('审批中', { exact: true }).count() === 0)
     assert.equal(await spinners.count(), 0, '没有任务时侧栏不得转圈')
 
     await reviewButton.click()

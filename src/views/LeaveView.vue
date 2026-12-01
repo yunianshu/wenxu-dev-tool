@@ -141,6 +141,21 @@
           <el-table-column label="提交结果" min-width="280"><template #default="{ row }"><span :class="['leave-row-status', `is-${row.status}`]">{{ row.message }}</span></template></el-table-column>
         </el-table>
       </section>
+      <section v-if="monthlyRecords.length" class="leave-card leave-monthly-records">
+        <div class="leave-detail-head">
+          <h2>月度请假申请记录</h2>
+          <el-select v-model="recordMonth" aria-label="请假记录月份" class="leave-record-month">
+            <el-option v-for="item in monthlyRecords" :key="item.month" :label="item.month" :value="item.month" />
+          </el-select>
+        </div>
+        <el-table :data="selectedMonthRecords" row-key="id" class="leave-table" max-height="360" empty-text="该月暂无请假申请记录">
+          <el-table-column prop="typeName" label="假种" min-width="100" />
+          <el-table-column prop="start" label="开始时间" min-width="160" />
+          <el-table-column prop="end" label="结束时间" min-width="160" />
+          <el-table-column prop="hoursText" label="申请时长" min-width="90" />
+          <el-table-column prop="status" label="申请状态" min-width="100" />
+        </el-table>
+      </section>
     </template>
 
     <el-dialog v-model="loginGuideVisible" title="北森登录提醒" width="480px" :close-on-click-modal="false">
@@ -248,7 +263,8 @@ const topbarReady = useTopbarReady()
 const leave = state.leave
 const isTauri = !!window.__TAURI_INTERNALS__
 const options = leave.options
-const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now())
+const shanghaiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
+const today = () => shanghaiDate.format(Date.now())
 function checkedRange({ since, until, monthToDate }) {
   const day = today()
   const validDay = value => {
@@ -277,6 +293,12 @@ function onCalendarRange([, end]) {
   if (end) options.monthToDate = false
 }
 const plan = computed(() => leave.plan)
+const monthlyRecords = computed(() => plan.value?.monthlyRecords || [])
+const recordMonth = ref('')
+watch(monthlyRecords, months => {
+  if (!months.some(item => item.month === recordMonth.value)) recordMonth.value = months[0]?.month ?? ''
+}, { immediate: true })
+const selectedMonthRecords = computed(() => monthlyRecords.value.find(item => item.month === recordMonth.value)?.records || [])
 const shownBalances = computed(() => (plan.value?.balances || []).filter(balance => balance.available !== false))
 // 「总共请假」= 本次待申请 + 范围内已有申请；分布弹层用的数据随方案一起返回，不额外请求北森。
 const existingLeave = computed(() => plan.value?.existing || { hours: 0, count: 0, unknown: 0, byType: [] })
@@ -386,6 +408,15 @@ function checkAttendanceRange() {
 watch(locked, value => { if (!value && checkAfterOperation) checkAttendanceRange() }, { flush: 'sync' })
 defineExpose({ checkAttendanceRange })
 
+let attendanceTimer
+function refreshAttendanceDate() {
+  checkAttendanceRange()
+  window.clearTimeout(attendanceTimer)
+  const now = Date.now()
+  const midnight = Date.parse(`${shanghaiDate.format(now)}T00:00:00+08:00`) + 24 * 60 * 60 * 1000
+  attendanceTimer = window.setTimeout(refreshAttendanceDate, midnight - now)
+}
+
 function statusOf(row) {
   const results = leave.results.filter(result => result.date === row.date)
   if (results.length) {
@@ -482,13 +513,18 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   disposed = true
+  window.clearTimeout(attendanceTimer)
+  window.removeEventListener('focus', refreshAttendanceDate)
+  document.removeEventListener('visibilitychange', refreshAttendanceDate)
   stopSubmitTimer()
   stopLoginWatcher()
   unlistenItalentClose?.()
 })
 // 恢复上次未提交的方案（后台留存），重新进入页面不必重新生成。
 onMounted(async () => {
-  checkAttendanceRange()
+  refreshAttendanceDate()
+  window.addEventListener('focus', refreshAttendanceDate)
+  document.addEventListener('visibilitychange', refreshAttendanceDate)
   if (state.leave.plan || locked.value || leave.invalidated) return
   const snapshot = JSON.stringify(options)
   try {
@@ -561,6 +597,7 @@ async function copyBookmarklet() {
   catch { ElMessage.error('复制失败，请用鼠标拖动书签') }
 }
 async function generate() {
+  checkAttendanceRange()
   if (locked.value) return
   stopLoginWatcher()
   distributionVisible.value = false
@@ -637,12 +674,14 @@ function setType(row, value) {
   void replanPlan(next)
 }
 function openReview() {
+  checkAttendanceRange()
   if (locked.value || leave.consumed || !reviewRows.value.length) return
   dateReasons.value = Object.fromEntries(reviewRows.value.map(row => [row.date, dateReasons.value[row.date] ?? '']))
   selectedDates.value = reviewRows.value.filter(row => row.status === 'ready' && row.allocations.length).map(row => row.date)
   reviewVisible.value = true
 }
 async function submit() {
+  checkAttendanceRange()
   if (!reviewVisible.value || busy.value || replanning.value || leave.consumed || !selectedEntries.value.length) return
   leave.submitting = true; leave.submitStartedAt = Date.now(); leave.error = ''; leave.consumed = true
   // 确认后立即收起弹窗：提交在后台进行，侧栏菜单图标转圈，期间可以切到别的页面
@@ -749,6 +788,7 @@ async function resolvePending() {
 .leave-confirm-missing :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
 .leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.leave-record-month { width: 132px; }
 .leave-table { width: 100%; }
 .leave-allocation { line-height: 1.9; font-variant-numeric: tabular-nums; }
 .leave-review-table :deep(td .cell) { vertical-align: top; }

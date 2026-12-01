@@ -80,14 +80,22 @@ async function main() {
   let finishSubmit
   const copied = []
   const originalWindow = global.window
-  global.window = { __TAURI_INTERNALS__: {}, gitReport: {
-    leavePlan: async payload => { assert.equal(Object.getPrototypeOf(payload), Object.prototype); return { ok: true, plan: structuredClone(plan) } },
-    leaveReplan: async payload => { replanCalls++; assert.equal(payload.planId, 'isolated-plan'); return { ok: true, plan: { ...structuredClone(plan), overrides: structuredClone(payload.overrides) } } },
-    leaveSubmit: async payload => { submitCalls++; submitPayloads.push(payload); return new Promise(resolve => { finishSubmit = resolve }) },
-    leaveResolve: async payload => { resolveCalls++; assert.deepEqual(payload, { planId: 'isolated-plan', markerId: 'isolated-marker', confirmedMissing: true }); return { ok: true, resolved: true } },
-    leaveConnect: async () => ({ ok: true, connected: true, mode: 'embedded', loggedIn: false, bookmarklet: 'javascript:void(1)' }),
-    copyText: async text => { copied.push(text); return true },
-  } }
+  const originalDocument = global.document
+  global.document = new EventTarget()
+  const attendanceTimers = new Map()
+  let nextTimer = 0
+  global.window = Object.assign(new EventTarget(), {
+    setTimeout(callback, delay) { const id = ++nextTimer; attendanceTimers.set(id, { callback, delay }); return id },
+    clearTimeout(id) { attendanceTimers.delete(id) },
+    __TAURI_INTERNALS__: {}, gitReport: {
+      leavePlan: async payload => { assert.equal(Object.getPrototypeOf(payload), Object.prototype); return { ok: true, plan: structuredClone(plan) } },
+      leaveReplan: async payload => { replanCalls++; assert.equal(payload.planId, 'isolated-plan'); return { ok: true, plan: { ...structuredClone(plan), overrides: structuredClone(payload.overrides) } } },
+      leaveSubmit: async payload => { submitCalls++; submitPayloads.push(payload); return new Promise(resolve => { finishSubmit = resolve }) },
+      leaveResolve: async payload => { resolveCalls++; assert.deepEqual(payload, { planId: 'isolated-plan', markerId: 'isolated-marker', confirmedMissing: true }); return { ok: true, resolved: true } },
+      leaveConnect: async () => ({ ok: true, connected: true, mode: 'embedded', loggedIn: false, bookmarklet: 'javascript:void(1)' }),
+      copyText: async text => { copied.push(text); return true },
+    },
+  })
   const renderer = vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} })
   let setup
   const component = load('src/views/LeaveView.vue').default
@@ -99,15 +107,28 @@ async function main() {
   try {
     assert.deepEqual(setup.range.value, ['2026-10-01', '2026-10-15'])
     await setup.generate()
+    const [midnight] = attendanceTimers.values()
+    assert.equal(midnight.delay, 10 * 60 * 60 * 1000, '计时器对准上海午夜')
     clock = Date.parse('2026-10-15T16:01:00Z')
+    midnight.callback()
+    assert.deepEqual(setup.range.value, ['2026-10-01', '2026-10-16'], '页面一直打开也应在跨日后刷新范围')
+    assert.equal(state.leave.plan, null, '跨日后丢弃上一日的默认范围方案')
+    clock = Date.parse('2026-10-16T16:01:00Z')
+    window.dispatchEvent(new Event('focus'))
+    assert.deepEqual(setup.range.value, ['2026-10-01', '2026-10-17'], '窗口重新聚焦时补查休眠期间错过的日期')
+    clock = Date.parse('2026-10-17T16:01:00Z')
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert.deepEqual(setup.range.value, ['2026-10-01', '2026-10-18'], '可见状态变化时补查日期')
+    clock = Date.parse('2026-10-18T16:01:00Z')
     app.unmount(); app = mount()
-    assert.deepEqual(setup.range.value, ['2026-10-01', '2026-10-16'], '上海跨日后重进应补上今天')
+    assert.equal(attendanceTimers.size, 1, '卸载时清理旧计时器')
+    assert.deepEqual(setup.range.value, ['2026-10-01', '2026-10-19'], '上海跨日后重进应补上今天')
     assert.equal(state.leave.plan, null, '过期日期不能继续展示可提交方案')
     await setup.generate()
     state.leave.running = true
     clock = Date.parse('2026-10-31T16:01:00Z')
     setup.checkAttendanceRange()
-    assert.equal(setup.range.value[1], '2026-10-16', '已有操作完成前保留它的日期')
+    assert.equal(setup.range.value[1], '2026-10-19', '已有操作完成前保留它的日期')
     state.leave.running = false
     await vue.nextTick()
     assert.deepEqual(setup.range.value, ['2026-11-01', '2026-11-01'], '跨月后在原页面重选入口也更新范围')
@@ -153,6 +174,13 @@ async function main() {
     assert.equal(submitCalls, 0, '生成方案不得提交')
     await setup.submit()
     assert.equal(submitCalls, 0, '确认弹窗未打开时不得提交')
+    setup.openReview()
+    clock = Date.parse('2026-10-15T16:01:00Z')
+    await setup.submit()
+    assert.equal(submitCalls, 0, '确认时再次校验日期，避免提交跨日失效的默认范围方案')
+    assert.equal(setup.reviewVisible.value, false, '范围变化后收起旧方案确认框')
+    clock = Date.parse('2026-10-15T06:00:00Z')
+    await setup.generate()
     setup.openReview()
     await setup.replanPlan({ '2026-10-15': { countLate: false } })
     assert.equal(replanCalls, 1, '调整计算迟到/假种应走 replan')
@@ -416,6 +444,6 @@ async function main() {
     assert.deepEqual(connectionArguments, [[]], '书签入口恢复旧版无参数连接契约')
     setup.stopLoginWatcher()
     console.log('一键请假界面自测通过：企微登录提醒、直接登录、旧连接契约、确认门、跨页重算锁、过期响应丢弃、手选假种恢复及北森窗口收起/重开/迟到响应/监听清理。')
-  } finally { app.unmount(); Date.now = realNow; global.window = originalWindow }
+  } finally { app.unmount(); Date.now = realNow; global.window = originalWindow; global.document = originalDocument }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

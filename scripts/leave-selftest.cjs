@@ -403,6 +403,21 @@ async function main() {
     const day = buildPlan({ ...source(), leaves: [leave('14', { typeId: 'annual', typeName: '年假', hoursText: '1 天' })] }, OPTIONS)
     assert.equal(day.existing.hours, 8)
   })
+  await test('月度明细包含同月选区外申请、审批状态和跨月记录，并标识无申请月份', () => {
+    const data = source()
+    data.leaves = [
+      leave('04', { id: 'in-month', status: '3', statusText: '已驳回' }),
+      leave('02', { id: 'cross-month', start: '2026-09-30 08:30', hoursText: '2 天' }),
+      leave('09', { id: 'revoked', revocation: '已销假' }),
+      leave('06', { id: 'other-document', documentType: '2' }),
+    ]
+    const plan = buildPlan(data, { ...OPTIONS, since: '2026-08-20', until: '2026-10-02' })
+    assert.deepEqual(plan.monthlyRecords.map(({ month, records }) => [month, records.map(row => row.id)]), [
+      ['2026-10', ['revoked', 'in-month', 'cross-month']], ['2026-09', ['cross-month']], ['2026-08', []],
+    ])
+    assert.deepEqual(plan.monthlyRecords[0].records.map(row => row.status), ['已销假', '已驳回', '已通过'])
+    assert.equal(plan.monthlyRecords[1].records[0].hoursText, '2 天', '跨月明细保留北森原始申请时长')
+  })
   await test('考勤备注、损坏记录和同日多条数据不会生成重复请假', () => {
     assert.equal(buildPlan(source([card('15', '09:29:00', { remark: '年假 审批中' })]), OPTIONS).rows[0].status, 'blocked')
     assert.throws(() => buildPlan(source([card('15'), card('15')]), OPTIONS))
