@@ -46,29 +46,6 @@
     <el-alert v-if="leave.error" :title="leave.error" type="error" show-icon :closable="false" />
     <div v-if="leave.running || leave.submitting" class="leave-phase" role="status"><el-icon class="is-loading"><Loading /></el-icon>{{ phaseText }}</div>
 
-    <section class="leave-card leave-monthly-records">
-      <div class="leave-detail-head">
-        <h2>月度请假申请记录</h2>
-        <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
-      </div>
-      <div v-if="recordsLoading" class="leave-muted" role="status">正在读取请假申请记录…</div>
-      <div v-else-if="recordsError" class="leave-muted" role="status">
-        {{ recordsError }} <el-button link type="primary" @click="loadMonthlyRecords">重新读取</el-button>
-      </div>
-      <el-table v-else :data="monthlyRecords" row-key="id" class="leave-table" max-height="360" empty-text="该月暂无请假申请记录">
-        <el-table-column prop="typeName" label="假种" min-width="100" />
-        <el-table-column prop="start" label="开始时间" min-width="160" />
-        <el-table-column prop="end" label="结束时间" min-width="160" />
-        <el-table-column prop="hoursText" label="申请时长" min-width="90" />
-        <el-table-column prop="status" label="申请状态" min-width="100" />
-      </el-table>
-    </section>
-
-    <div v-if="!plan && !busy" class="leave-empty">
-      <el-icon><Calendar /></el-icon>
-      <h2>暂无请假方案</h2>
-    </div>
-
     <template v-if="plan">
       <section class="leave-stats">
         <template v-for="balance in shownBalances" :key="balance.name">
@@ -124,7 +101,32 @@
           <el-button :disabled="busy || !entry.canRetry" @click="openResolve(entry)">核对后重新生成</el-button>
         </div>
       </section>
+    </template>
 
+    <section class="leave-card leave-monthly-records">
+      <div class="leave-detail-head">
+        <h2>月度请假申请记录</h2>
+        <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
+      </div>
+      <div v-if="recordsLoading" class="leave-muted" role="status">正在读取请假申请记录…</div>
+      <div v-else-if="recordsError" class="leave-muted" role="status">
+        {{ recordsError }} <el-button link type="primary" @click="loadMonthlyRecords">重新读取</el-button>
+      </div>
+      <el-table v-else :data="monthlyRecords" row-key="id" class="leave-table" max-height="360" empty-text="该月暂无请假申请记录">
+        <el-table-column prop="typeName" label="假种" min-width="100" />
+        <el-table-column prop="start" label="开始时间" min-width="160" />
+        <el-table-column prop="end" label="结束时间" min-width="160" />
+        <el-table-column prop="hoursText" label="申请时长" min-width="90" />
+        <el-table-column prop="status" label="申请状态" min-width="100" />
+      </el-table>
+    </section>
+
+    <div v-if="!plan && !busy" class="leave-empty">
+      <el-icon><Calendar /></el-icon>
+      <h2>暂无请假方案</h2>
+    </div>
+
+    <template v-if="plan">
       <section class="leave-card leave-detail">
         <div class="leave-detail-head">
           <div class="leave-detail-title">

@@ -134,6 +134,11 @@ async function main() {
     await page.locator('.page-actions button', { hasText: '生成请假方案' }).click()
     const reviewButton = page.locator('.leave-detail-head button', { hasText: '核对并提交 1 笔' })
     await reviewButton.waitFor()
+    const [statsBox, recordsBox, detailsBox] = await Promise.all([
+      page.locator('.leave-stats').boundingBox(), records.boundingBox(), page.locator('.leave-detail').boundingBox(),
+    ])
+    check('从上到下依次展示请假统计、月度记录和出勤明细', statsBox && recordsBox && detailsBox &&
+      statsBox.y + statsBox.height <= recordsBox.y && recordsBox.y + recordsBox.height <= detailsBox.y)
     assert.equal(await spinners.count(), 0, '没有任务时侧栏不得转圈')
 
     await reviewButton.click()
