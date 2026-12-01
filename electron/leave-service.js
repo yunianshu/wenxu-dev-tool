@@ -78,6 +78,24 @@ function monthlyOptions(options, now = Date.now()) {
   return { ...options, since: `${options.since.slice(0, 7)}-01`, until: last < shanghaiDate(now) ? last : shanghaiDate(now) }
 }
 
+async function readLeaveRecords(adapter, input, now = Date.now()) {
+  const month = input?.month
+  const since = `${month}-01`
+  if (typeof month !== 'string' || !validDate(since) || since > shanghaiDate(now)) throw new Error('请选择有效的请假记录月份')
+  const range = monthlyOptions({ since, until: since }, now)
+  const leaves = await adapter.records(range)
+  return {
+    month,
+    records: leaves
+      .filter(leave => ['1', '3'].includes(leave.documentType) && stamp(leave.start) < stamp(leave.end))
+      .sort((a, b) => b.start.localeCompare(a.start) || a.id.localeCompare(b.id))
+      .map(({ id, typeName, start, end, hoursText, statusText, status, revocation }) => ({
+        id, typeName, start, end, hoursText,
+        status: revocation === '已销假' ? revocation : statusText || ({ '1': '审批中', '2': '已通过' })[status] || '状态待核对',
+      })),
+  }
+}
+
 function activeLeave(leave) {
   return ['1', '2'].includes(leave.status) && leave.revocation !== '已销假'
 }
@@ -349,21 +367,6 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
     existingHours = Math.round((existingHours + take) * 100) / 100
     existingCount += 1
   }
-  // 月度明细展示北森原始申请及状态，跨月申请在涉及的月份均可查看。
-  const monthlyRecords = []
-  const firstMonth = options.since.slice(0, 7)
-  const records = source.leaves
-    .filter(leave => ['1', '3'].includes(leave.documentType) && Number.isFinite(stamp(leave.start)) && stamp(leave.start) < stamp(leave.end))
-    .sort((a, b) => b.start.localeCompare(a.start) || a.id.localeCompare(b.id))
-    .map(({ id, typeName, start, end, hoursText, statusText, status, revocation }) => ({
-      id, typeName, start, end, hoursText,
-      status: revocation === '已销假' ? revocation : statusText || ({ '1': '审批中', '2': '已通过' })[status] || '状态待核对',
-    }))
-  const cursor = new Date(`${options.until.slice(0, 7)}-01T00:00:00Z`)
-  for (let month = cursor.toISOString().slice(0, 7); month >= firstMonth; month = cursor.toISOString().slice(0, 7)) {
-    monthlyRecords.push({ month, records: records.filter(record => record.start.slice(0, 7) <= month && record.end.slice(0, 7) >= month) })
-    cursor.setUTCMonth(cursor.getUTCMonth() - 1)
-  }
   const compLeftEntries = compEntries ? compEntries.filter((entry) => entry.usable - entry.used > 0 && entry.expires >= options.until) : []
   return {
     staffId: source.staffId, staffName: source.staffName, options, rows, overrides,
@@ -371,7 +374,6 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
     balances: balances.map(({ usable, ...item }) => ({ ...item, remaining: item.unlimited ? null : Math.round((item.hours - item.used) * 1000000) / 1000000 })),
     totalHours: rows.reduce((sum, row) => sum + row.allocations.reduce((total, entry) => total + entry.hours, 0), 0),
     existing: { hours: existingHours, count: existingCount, unknown: existingUnknown, byType: [...existingByType.values()].sort((a, b) => b.hours - a.hours) },
-    monthlyRecords,
     quota: Object.fromEntries([...quota.entries()].map(([month, used]) => [month, { ...used }])),
     quotaLimits: { days: MAX_TOLERATED_DAYS_PER_MONTH, minutes: MAX_TOLERATED_MINUTES_PER_MONTH },
     compEntries: compEntries ? compEntries.map(({ id, earnedDate, expires, hours, usable, used }) => ({ id, earnedDate, expires, hours, remaining: Math.round((usable - used) * 1000000) / 1000000 })) : [],
@@ -669,4 +671,4 @@ class LeaveService {
   }
 }
 
-module.exports = { LeaveService, createFileLedger, createPlanStore, buildPlan, normalizeOptions, stamp, fingerprint }
+module.exports = { LeaveService, createFileLedger, createPlanStore, buildPlan, normalizeOptions, readLeaveRecords, stamp, fingerprint }

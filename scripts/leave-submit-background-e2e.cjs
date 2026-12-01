@@ -28,10 +28,6 @@ const entry = { id: 'e2e-entry', date: '2026-11-20', typeId: 'annual', typeName:
 const plan = {
   id: 'e2e-plan', staffName: '测试员工', totalHours: 0.5, entries: [entry], overrides: {},
   options: { since: '2026-11-01', until: '2026-11-20', monthToDate: true, workStart: '08:30', workEnd: '17:30', reason: '' },
-  monthlyRecords: [
-    { month: '2026-11', records: [{ id: 'previous', typeName: '调休假', start: '2026-11-19 08:30', end: '2026-11-19 09:00', hoursText: '0.5 小时', status: '审批中' }] },
-    { month: '2026-10', records: [] },
-  ],
   rows: [{ date: '2026-11-20', firstCard: '2026-11-20 09:00', lateMinutes: 30, status: 'ready', countLate: true, remainingLate: 0, allocations: [entry] }],
   balances: [
     { name: '调休假', id: 'comp', hours: 0, available: true, used: 0, remaining: 0 },
@@ -51,6 +47,9 @@ function installFixture({ plan }) {
     configLoad: async () => ({ identities: [] }), configSave: async () => ({ ok: true }),
     projectsList: async () => [],
     leaveRestore: async () => ({ ok: true }),
+    leaveRecords: async ({ month }) => ({ ok: true, month, records: month === '2026-11' ? [
+      { id: 'previous', typeName: '调休假', start: '2026-11-19 08:30', end: '2026-11-19 09:00', hoursText: '0.5 小时', status: '审批中' },
+    ] : [] }),
     leavePlan: async () => ({ ok: true, plan: structuredClone(plan) }),
     leaveReplan: async () => ({ ok: true, plan: structuredClone(plan) }),
     leaveSubmit: () => new Promise(resolve => { window.__leaveE2E.finishSubmit = resolve }),
@@ -110,6 +109,7 @@ async function main() {
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => { if (message.type() === 'error' && !message.text().includes('favicon')) errors.push(message.text()) })
     await page.addInitScript(installFixture, { plan })
+    await page.clock.setFixedTime(new Date('2026-11-20T06:00:00Z'))
     await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60000 })
 
     const item = label => page.locator('.app-menu .el-menu-item').filter({ has: page.locator('span', { hasText: new RegExp('^' + label + '$') }) })
@@ -122,15 +122,18 @@ async function main() {
 
     await leaveItem.waitFor()
     await leaveItem.click()
+    const records = page.locator('.leave-monthly-records')
+    await records.getByText('审批中', { exact: true }).waitFor()
+    const recordMonth = records.locator('input')
+    assert.equal(await recordMonth.inputValue(), '2026-11')
+    assert.equal(await page.evaluate(() => window.__leaveE2E.calls.includes('leavePlan')), false)
+    await recordMonth.fill('2026-10')
+    await recordMonth.press('Enter')
+    await records.getByText('该月暂无请假申请记录', { exact: true }).waitFor()
+    check('生成前默认展示当月请假记录，可以独立切换至无记录的月份', await records.getByText('审批中', { exact: true }).count() === 0)
     await page.locator('.page-actions button', { hasText: '生成请假方案' }).click()
     const reviewButton = page.locator('.leave-detail-head button', { hasText: '核对并提交 1 笔' })
     await reviewButton.waitFor()
-    const records = page.locator('.leave-monthly-records')
-    await records.getByText('审批中', { exact: true }).waitFor()
-    await records.locator('.el-select__wrapper').click()
-    await page.getByRole('option', { name: '2026-10' }).click()
-    await records.getByText('该月暂无请假申请记录', { exact: true }).waitFor()
-    check('月度请假记录默认展示最近月份，可以切换至无记录的月份', await records.getByText('审批中', { exact: true }).count() === 0)
     assert.equal(await spinners.count(), 0, '没有任务时侧栏不得转圈')
 
     await reviewButton.click()
@@ -193,7 +196,7 @@ async function main() {
 
     const fixture = await page.evaluate(() => ({ calls: window.__leaveE2E.calls, unknown: [...new Set(window.__leaveE2E.unknown)] }))
     const leaveCalls = fixture.calls.filter(name => name.startsWith('leave'))
-    check('请假链路只调用了桩（留存、生成、提交）', leaveCalls.every(name => ['leaveRestore', 'leavePlan', 'leaveReplan', 'leaveSubmit'].includes(name)) && leaveCalls.filter(name => name === 'leaveSubmit').length === 2, leaveCalls.join(' '))
+    check('请假链路只调用了隔离桩', leaveCalls.every(name => ['leaveRestore', 'leaveRecords', 'leavePlan', 'leaveReplan', 'leaveSubmit'].includes(name)) && leaveCalls.filter(name => name === 'leaveSubmit').length === 2, leaveCalls.join(' '))
     check('没有外部请求', external.length === 0, external.slice(0, 3).join(' '))
     check('页面无脚本报错', errors.length === 0, errors.slice(0, 3).join(' | ').slice(0, 400))
     if (fixture.unknown.length) console.log(`  （未单独配置、回空数据的 IPC：${fixture.unknown.join(' ')}）`)

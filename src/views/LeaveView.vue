@@ -46,6 +46,24 @@
     <el-alert v-if="leave.error" :title="leave.error" type="error" show-icon :closable="false" />
     <div v-if="leave.running || leave.submitting" class="leave-phase" role="status"><el-icon class="is-loading"><Loading /></el-icon>{{ phaseText }}</div>
 
+    <section class="leave-card leave-monthly-records">
+      <div class="leave-detail-head">
+        <h2>月度请假申请记录</h2>
+        <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
+      </div>
+      <div v-if="recordsLoading" class="leave-muted" role="status">正在读取请假申请记录…</div>
+      <div v-else-if="recordsError" class="leave-muted" role="status">
+        {{ recordsError }} <el-button link type="primary" @click="loadMonthlyRecords">重新读取</el-button>
+      </div>
+      <el-table v-else :data="monthlyRecords" row-key="id" class="leave-table" max-height="360" empty-text="该月暂无请假申请记录">
+        <el-table-column prop="typeName" label="假种" min-width="100" />
+        <el-table-column prop="start" label="开始时间" min-width="160" />
+        <el-table-column prop="end" label="结束时间" min-width="160" />
+        <el-table-column prop="hoursText" label="申请时长" min-width="90" />
+        <el-table-column prop="status" label="申请状态" min-width="100" />
+      </el-table>
+    </section>
+
     <div v-if="!plan && !busy" class="leave-empty">
       <el-icon><Calendar /></el-icon>
       <h2>暂无请假方案</h2>
@@ -139,21 +157,6 @@
           <el-table-column prop="typeName" label="假种" width="100" />
           <el-table-column label="时间" min-width="150"><template #default="{ row }">{{ row.start.slice(11) }}–{{ row.end.slice(11) }} · {{ row.hours }} 小时</template></el-table-column>
           <el-table-column label="提交结果" min-width="280"><template #default="{ row }"><span :class="['leave-row-status', `is-${row.status}`]">{{ row.message }}</span></template></el-table-column>
-        </el-table>
-      </section>
-      <section v-if="monthlyRecords.length" class="leave-card leave-monthly-records">
-        <div class="leave-detail-head">
-          <h2>月度请假申请记录</h2>
-          <el-select v-model="recordMonth" aria-label="请假记录月份" class="leave-record-month">
-            <el-option v-for="item in monthlyRecords" :key="item.month" :label="item.month" :value="item.month" />
-          </el-select>
-        </div>
-        <el-table :data="selectedMonthRecords" row-key="id" class="leave-table" max-height="360" empty-text="该月暂无请假申请记录">
-          <el-table-column prop="typeName" label="假种" min-width="100" />
-          <el-table-column prop="start" label="开始时间" min-width="160" />
-          <el-table-column prop="end" label="结束时间" min-width="160" />
-          <el-table-column prop="hoursText" label="申请时长" min-width="90" />
-          <el-table-column prop="status" label="申请状态" min-width="100" />
         </el-table>
       </section>
     </template>
@@ -293,12 +296,29 @@ function onCalendarRange([, end]) {
   if (end) options.monthToDate = false
 }
 const plan = computed(() => leave.plan)
-const monthlyRecords = computed(() => plan.value?.monthlyRecords || [])
-const recordMonth = ref('')
-watch(monthlyRecords, months => {
-  if (!months.some(item => item.month === recordMonth.value)) recordMonth.value = months[0]?.month ?? ''
-}, { immediate: true })
-const selectedMonthRecords = computed(() => monthlyRecords.value.find(item => item.month === recordMonth.value)?.records || [])
+let currentRecordsMonth = today().slice(0, 7)
+const recordMonth = ref(currentRecordsMonth)
+const monthlyRecords = ref([])
+const recordsLoading = ref(true)
+const recordsError = ref('')
+let recordsRequest = 0
+async function loadMonthlyRecords() {
+  const request = ++recordsRequest
+  const month = recordMonth.value
+  recordsLoading.value = true
+  recordsError.value = ''
+  try {
+    const result = await window.gitReport.leaveRecords?.({ month })
+    if (!result?.ok) throw new Error(result?.error || '请假申请记录读取失败')
+    if (request === recordsRequest) monthlyRecords.value = result.records
+  } catch (error) {
+    if (request === recordsRequest) recordsError.value = error.message
+  } finally {
+    if (request === recordsRequest) recordsLoading.value = false
+  }
+}
+watch(recordMonth, loadMonthlyRecords, { flush: 'sync' })
+watch(() => leave.submitting, submitting => { if (!submitting) void loadMonthlyRecords() })
 const shownBalances = computed(() => (plan.value?.balances || []).filter(balance => balance.available !== false))
 // 「总共请假」= 本次待申请 + 范围内已有申请；分布弹层用的数据随方案一起返回，不额外请求北森。
 const existingLeave = computed(() => plan.value?.existing || { hours: 0, count: 0, unknown: 0, byType: [] })
@@ -413,7 +433,14 @@ function refreshAttendanceDate() {
   checkAttendanceRange()
   window.clearTimeout(attendanceTimer)
   const now = Date.now()
-  const midnight = Date.parse(`${shanghaiDate.format(now)}T00:00:00+08:00`) + 24 * 60 * 60 * 1000
+  const day = shanghaiDate.format(now)
+  const month = day.slice(0, 7)
+  if (month !== currentRecordsMonth) {
+    const followCurrentMonth = recordMonth.value === currentRecordsMonth
+    currentRecordsMonth = month
+    if (followCurrentMonth) recordMonth.value = month
+  } else if (recordsError.value && document.visibilityState !== 'hidden') void loadMonthlyRecords()
+  const midnight = Date.parse(`${day}T00:00:00+08:00`) + 24 * 60 * 60 * 1000
   attendanceTimer = window.setTimeout(refreshAttendanceDate, midnight - now)
 }
 
@@ -493,6 +520,7 @@ function startLoginWatcher() {
         ElMessage.success(hidden ? '北森登录成功，窗口已收起' : '北森登录成功')
       } else if (result.mode === 'bookmarklet') ElMessage.success('已通过书签连接北森')
       else ElMessage.success('已连接北森（浏览器会话）')
+      if (!disposed) void loadMonthlyRecords()
       return
     }
     if (!result?.ok && /北森窗口/.test(result?.error || '')) {
@@ -513,6 +541,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   disposed = true
+  recordsRequest++
   window.clearTimeout(attendanceTimer)
   window.removeEventListener('focus', refreshAttendanceDate)
   document.removeEventListener('visibilitychange', refreshAttendanceDate)
@@ -522,6 +551,7 @@ onUnmounted(() => {
 })
 // 恢复上次未提交的方案（后台留存），重新进入页面不必重新生成。
 onMounted(async () => {
+  void loadMonthlyRecords()
   refreshAttendanceDate()
   window.addEventListener('focus', refreshAttendanceDate)
   document.addEventListener('visibilitychange', refreshAttendanceDate)
@@ -552,6 +582,7 @@ async function connect() {
     const first = await window.gitReport.leaveConnect()
     if (first?.ok && first.loggedIn) {
       ElMessage.success(first.mode === 'bookmarklet' ? '已通过书签连接北森' : '北森已连接')
+      if (!disposed) void loadMonthlyRecords()
       return
     }
     if (!isTauri) {
@@ -582,7 +613,11 @@ async function showBookmarklet() {
   try {
     const result = await window.gitReport.leaveConnect()
     if (!result?.ok) throw new Error(result?.error || '连接失败')
-    if (result.loggedIn) { ElMessage.success(result.mode === 'bookmarklet' ? '已通过书签连接北森' : '北森已连接'); return }
+    if (result.loggedIn) {
+      ElMessage.success(result.mode === 'bookmarklet' ? '已通过书签连接北森' : '北森已连接')
+      if (!disposed) void loadMonthlyRecords()
+      return
+    }
     bookmarkletHref.value = result.bookmarklet || ''
     if (!bookmarkletHref.value) throw new Error('浏览器连接不可用')
     loginMode.value = 'bookmarklet'
@@ -608,6 +643,7 @@ async function generate() {
     if (!result?.ok) throw new Error(result?.error || '生成请假方案失败')
     leave.plan = result.plan
     leave.invalidated = false
+    if (!disposed && recordsError.value) void loadMonthlyRecords()
   } catch (error) {
     leave.error = error.message
     // 登录失效时先提醒企微恢复路径，由用户选择是否打开北森登录窗口。
@@ -788,7 +824,7 @@ async function resolvePending() {
 .leave-confirm-missing :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
 .leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.leave-record-month { width: 132px; }
+.leave-detail-head > .leave-record-month { width: 132px; }
 .leave-table { width: 100%; }
 .leave-allocation { line-height: 1.9; font-variant-numeric: tabular-nums; }
 .leave-review-table :deep(td .cell) { vertical-align: top; }

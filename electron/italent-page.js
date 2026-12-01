@@ -175,17 +175,25 @@ async function italentPage(action, options = {}) {
     }
     throw new Error('北森调休记录过多，未能读取完整列表')
   }
+  async function readLeaves() {
+    const leaves = await list('vacation')
+    if (leaves.rows.some((row) => !value(row, 'VacationStartDateTime') || !value(row, 'VacationStopDateTime') || !value(row, 'ApproveStatus'))) throw new Error('北森已有请假记录字段不完整，无法确认是否重复')
+    return {
+      staffId: leaves.staffId,
+      leaves: leaves.rows.map((row) => ({ id: value(row, '_id'), typeId: value(row, 'OIdVacationType'), typeName: text(row, 'OIdVacationType'), start: date(value(row, 'VacationStartDateTime')), end: date(value(row, 'VacationStopDateTime')), hoursText: text(row, 'VacationDurationIncludeUnit'), status: value(row, 'ApproveStatus'), statusText: text(row, 'ApproveStatus'), revocation: text(row, 'RevocationStatus'), documentType: value(row, 'DocumentType') })).filter((row) => row.start.slice(0, 10) <= options.until && row.end.slice(0, 10) >= options.since),
+    }
+  }
+  if (action === 'records') return (await readLeaves()).leaves
   if (action === 'read') {
     // 四组读取互不依赖：并发往返缩短生成时间；组内分页仍按顺序，读完再统一核对账号。
-    const [source, leaves, form, compEntries] = await Promise.all([list('attendance'), list('vacation'), getForm(), exchange(options)])
+    const [source, leaveData, form, compEntries] = await Promise.all([list('attendance'), readLeaves(), getForm(), exchange(options)])
     const staffId = String(source.staffId)
-    if (leaves.staffId !== staffId || form.staffId !== staffId || compEntries.staffId !== staffId) throw new Error('北森登录账号已变化，请重新生成方案')
+    if (leaveData.staffId !== staffId || form.staffId !== staffId || compEntries.staffId !== staffId) throw new Error('北森登录账号已变化，请重新生成方案')
     options.staffId = staffId
-    if (leaves.rows.some((row) => !value(row, 'VacationStartDateTime') || !value(row, 'VacationStopDateTime') || !value(row, 'ApproveStatus'))) throw new Error('北森已有请假记录字段不完整，无法确认是否重复')
     return {
       staffId, staffName: source.staffName,
       attendance: source.rows.map((row) => ({ id: value(row, '_id'), date: date(value(row, 'SwipingCardDate')).slice(0, 10), firstCard: date(value(row, 'ActualForFirstCard')), lastCard: date(value(row, 'ActualForLastCard')), dayType: value(row, 'DateType'), status: text(row, 'AttendanceStatusDetail'), remark: text(row, 'RetroactiveRemark') || value(row, 'RetroactiveRemark') })),
-      leaves: leaves.rows.map((row) => ({ id: value(row, '_id'), typeId: value(row, 'OIdVacationType'), typeName: text(row, 'OIdVacationType'), start: date(value(row, 'VacationStartDateTime')), end: date(value(row, 'VacationStopDateTime')), hoursText: text(row, 'VacationDurationIncludeUnit'), status: value(row, 'ApproveStatus'), statusText: text(row, 'ApproveStatus'), revocation: text(row, 'RevocationStatus'), documentType: value(row, 'DocumentType') })).filter((row) => row.start.slice(0, 10) <= options.until && row.end.slice(0, 10) >= options.since),
+      leaves: leaveData.leaves,
       balances: balances(form.types),
       compEntries: compEntries.entries,
     }

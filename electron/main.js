@@ -22,7 +22,7 @@ const deployHistory = require('./deploy/history')
 const releaseNotes = require('./deploy/release-notes')
 const aiDeploy = require('./deploy/ai-deploy')
 const fillService = require('./fill-service')
-const { LeaveService, createFileLedger, createPlanStore } = require('./leave-service')
+const { LeaveService, createFileLedger, createPlanStore, readLeaveRecords } = require('./leave-service')
 const { ItalentBrowser, ATTENDANCE_URL } = require('./italent-browser')
 const { ItalentEmbedded, ItalentBookmarklet } = require('./italent-embedded')
 const { ItalentAdapter } = require('./italent-adapter')
@@ -916,6 +916,10 @@ function registerIpc() {
     })
   }
   ensureSsoCapture()
+  ipcMain.handle('leave:records', async (_event, payload) => {
+    try { return { ok: true, ...(await readLeaveRecords(leaveAdapter, payload)) } }
+    catch (error) { return { ok: false, error: error.message || String(error) } }
+  })
   let leaveService
   for (const [channel, method] of [['leave:connect', 'connect'], ['leave:plan', 'plan'], ['leave:replan', 'replan'], ['leave:restore', 'restore'], ['leave:submit', 'submit'], ['leave:resolve', 'resolve']]) {
     ipcMain.handle(channel, async (_event, payload) => {

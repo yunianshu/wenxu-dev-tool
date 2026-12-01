@@ -38,17 +38,23 @@ class ItalentBrowser {
     return { connected: true }
   }
 
-  async select() {
+  async select(allowConnect) {
+    if (!this.pageReady && !allowConnect) throw new Error('请先点击「连接北森」并登录')
     if (!this.pageReady) return this.connect()
     // find_tab 只定位本功能自己的标签，不借用用户的其他页面。
     const { tabs = [] } = await this.command('list_tabs')
     const tab = tabs.find((item) => item.tabId === this.tabId)
-    if (!tab) { this.pageReady = false; this.session = `${SESSION}-${randomUUID()}`; return this.connect() }
+    if (!tab) {
+      this.pageReady = false
+      this.session = `${SESSION}-${randomUUID()}`
+      if (!allowConnect) throw new Error('北森页面已关闭，请重新连接北森')
+      return this.connect()
+    }
     await this.command('find_tab', { url: tab.url })
   }
 
   async run(action, options) {
-    try { await this.select() } catch (error) { if (action === 'apply') error.submissionState = 'notSubmitted'; throw error }
+    try { await this.select(action !== 'records') } catch (error) { if (action === 'apply') error.submissionState = 'notSubmitted'; throw error }
     const code = `(async()=>{try{if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));return JSON.stringify({success:true,data:await (${italentPage.toString()})(${JSON.stringify(action)},${JSON.stringify(options || {})})})}catch(e){return JSON.stringify({success:false,message:String(e.message||'北森操作失败').replace(/https?:\\/\\/\\S+/g,'[请求地址已隐藏]').slice(0,300),submissionState:e.submissionState==='notSubmitted'?'notSubmitted':'unknown'})}})()`
     const result = await this.command('evaluate', { code })
     if (result?.type !== 'string') throw new Error('北森页面返回异常，请重新连接')
@@ -63,6 +69,7 @@ class ItalentBrowser {
   }
 
   read(options) { return this.run('read', options) }
+  records(options) { return this.run('records', options) }
   prepare(options) { return this.run('prepare', options) }
   apply(options) { return this.run('apply', options) }
 }

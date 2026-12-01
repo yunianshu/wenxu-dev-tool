@@ -51,6 +51,7 @@ class ItalentAdapter {
   }
 
   read(options) { return this.pick().then((adapter) => adapter.read(options)) }
+  records(options) { return this.pick().then((adapter) => adapter.records(options)) }
   prepare(options) { return this.pick().then((adapter) => adapter.prepare(options)) }
   apply(options) { return this.pick().then((adapter) => adapter.apply(options)) }
 }
