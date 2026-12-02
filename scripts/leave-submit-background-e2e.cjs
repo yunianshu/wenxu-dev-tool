@@ -171,8 +171,10 @@ async function main() {
     assert.equal(await page.getByLabel('默认请假事由').count(), 0)
     await page.setViewportSize({ width: 1320, height: 860 })
     await page.locator('.page-actions button', { hasText: '生成请假方案' }).click()
-    const reviewButton = page.locator('.leave-detail-head button', { hasText: '核对并提交 1 笔' })
+    const reviewButton = records.getByRole('button', { name: '核对并提交 1 笔', exact: true })
     await reviewButton.waitFor()
+    check('月度记录区右上角是唯一的核对并提交入口', await page.getByRole('button', { name: /^核对并提交/ }).count() === 1 &&
+      await records.locator('.leave-detail-head').getByRole('button', { name: '核对并提交 1 笔', exact: true }).count() === 1)
     const [statsBox, recordsBox, detailsBox] = await Promise.all([
       page.locator('.leave-stats').boundingBox(), records.boundingBox(), page.locator('.leave-detail').boundingBox(),
     ])
@@ -261,7 +263,7 @@ async function main() {
 
     // 第二轮：中途停止 → 警告提示，转圈同样消失
     await page.locator('.page-actions button', { hasText: '重新生成方案' }).click()
-    await page.locator('.leave-detail-head button', { hasText: '核对并提交 1 笔' }).click()
+    await reviewButton.click()
     await reviewDialog.locator('.el-dialog__footer button', { hasText: '确认提交 1 笔' }).click()
     await spinner.waitFor({ timeout: 5000 })
     await item('工作台').click()

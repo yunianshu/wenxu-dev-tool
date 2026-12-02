@@ -103,7 +103,10 @@
           <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
           <span v-if="!recordsLoading && !recordsError" class="leave-muted" aria-live="polite">{{ selectedRecordDay ? `${selectedRecordDay} · ` : '整月 · ' }}{{ visibleMonthlyRecords.length }} 笔</span>
         </div>
-        <el-button v-if="selectedRecordDay" @click="selectedRecordDay = ''">显示整月</el-button>
+        <div v-if="selectedRecordDay || plan" class="leave-record-actions">
+          <el-button v-if="selectedRecordDay" @click="selectedRecordDay = ''">显示整月</el-button>
+          <el-button v-if="plan" type="primary" :disabled="locked || leave.consumed || !reviewRows.length" @click="openReview">核对并提交 {{ plan.entries.length }} 笔</el-button>
+        </div>
       </div>
       <div class="leave-record-grid">
         <LeaveMonthCalendar v-model="selectedRecordDay" :month="recordMonth" :records="availableMonthlyRecords" :today="recordToday" />
@@ -137,7 +140,6 @@
             <h2>出勤与请假明细<el-icon v-if="replanning" class="is-loading leave-replan-spin"><Loading /></el-icon></h2>
             <span class="leave-muted">{{ plan.options.since }} 至 {{ plan.options.until }} · 方案有效 10 分钟</span>
           </div>
-          <el-button type="primary" :disabled="locked || leave.consumed || !reviewRows.length" @click="openReview">核对并提交 {{ plan.entries.length }} 笔</el-button>
         </div>
         <!-- 列宽全部固定：重算方案时不因内容变化重排列，避免点击“计算迟到”时抖动。 -->
         <el-table :data="plan.rows" row-key="date" class="leave-table leave-table-fixed">
@@ -850,6 +852,8 @@ async function resolvePending() {
 .leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .leave-monthly-records .leave-detail-title { align-items: center; }
+.leave-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.leave-record-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .leave-monthly-records :deep(.leave-record-month) { width: 132px; }
 .leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); grid-auto-rows: 292px; gap: 12px; }
 .leave-record-state { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 8px; line-height: 1.5; }
