@@ -100,12 +100,10 @@
       <div class="leave-detail-head">
         <div class="leave-detail-title">
           <h2>月度请假申请记录</h2>
+          <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
           <span v-if="!recordsLoading && !recordsError" class="leave-muted" aria-live="polite">{{ selectedRecordDay ? `${selectedRecordDay} · ` : '整月 · ' }}{{ visibleMonthlyRecords.length }} 笔</span>
         </div>
-        <div class="leave-record-actions">
-          <el-button v-if="selectedRecordDay" @click="selectedRecordDay = ''">显示整月</el-button>
-          <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
-        </div>
+        <el-button v-if="selectedRecordDay" @click="selectedRecordDay = ''">显示整月</el-button>
       </div>
       <div class="leave-record-grid">
         <LeaveMonthCalendar v-model="selectedRecordDay" :month="recordMonth" :records="availableMonthlyRecords" :today="recordToday" />
@@ -782,6 +780,7 @@ async function resolvePending() {
 .leave-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 20px; }
 /* 工具栏不套卡片，但要与卡片内文字同一条对齐线（左右各 20px，接在页面 24px 内边距之上） */
 .leave-topbar { gap: 10px; }
+.topbar-slot > .leave-topbar { min-width: 0; }
 .leave-page > .leave-topbar { overflow-x: auto; }
 .leave-topbar .page-scope { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leave-topbar .page-actions { gap: 6px; }
@@ -847,8 +846,8 @@ async function resolvePending() {
 .leave-confirm-missing :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
 .leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.leave-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.leave-record-actions :deep(.leave-record-month) { width: 132px; }
+.leave-monthly-records .leave-detail-title { align-items: center; }
+.leave-monthly-records :deep(.leave-record-month) { width: 132px; }
 .leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); grid-auto-rows: 292px; gap: 12px; }
 .leave-record-state { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 8px; line-height: 1.5; }
 .leave-table { width: 100%; }

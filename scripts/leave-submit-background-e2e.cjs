@@ -132,6 +132,12 @@ async function main() {
     await records.getByText('审批中', { exact: true }).waitFor()
     const recordMonth = records.locator('input')
     assert.equal(await recordMonth.inputValue(), '2026-11')
+    const [recordTitleBox, monthPickerBox] = await Promise.all([
+      records.getByRole('heading', { name: '月度请假申请记录' }).boundingBox(), records.locator('.leave-record-month').boundingBox(),
+    ])
+    check('月份选择器紧邻月度记录标题并垂直居中', recordTitleBox && monthPickerBox &&
+      Math.abs(monthPickerBox.x - recordTitleBox.x - recordTitleBox.width - 12) <= 1 &&
+      Math.abs(monthPickerBox.y + monthPickerBox.height / 2 - recordTitleBox.y - recordTitleBox.height / 2) <= 1)
     assert.equal(await page.evaluate(() => window.__leaveE2E.calls.includes('leavePlan')), false)
     const dailyButton = records.getByRole('button', { name: '2026-11-19，1 笔请假申请', exact: true })
     await dailyButton.click()
@@ -150,6 +156,8 @@ async function main() {
     assert.equal(await records.getByRole('button', { name: '显示整月' }).count(), 0, '切换月份会清除日期筛选')
     check('生成前默认展示当月请假记录，可以独立切换至无记录的月份', await records.getByText('审批中', { exact: true }).count() === 0)
     await page.setViewportSize({ width: 1080, height: 860 })
+    // 等待窗口收窄后的样式和滚动条布局完成，再测量顶栏。
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const headerLayout = await page.locator('.leave-topbar').evaluate(header => {
       const items = [...header.children].filter(item => item.getClientRects().length)
       const centers = items.map(item => { const rect = item.getBoundingClientRect(); return rect.top + rect.height / 2 })
