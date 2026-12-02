@@ -149,9 +149,11 @@ async function main() {
       const items = [...header.children].filter(item => item.getClientRects().length)
       const centers = items.map(item => { const rect = item.getBoundingClientRect(); return rect.top + rect.height / 2 })
       const slot = header.parentElement
-      return { offset: Math.max(...centers) - Math.min(...centers), scrollWidth: slot.scrollWidth, clientWidth: slot.clientWidth }
+      const times = [...header.querySelectorAll('.leave-time .el-select__selected-item')].filter(item => /\d{2}:\d{2}/.test(item.textContent))
+      return { offset: Math.max(...centers) - Math.min(...centers), scrollWidth: slot.scrollWidth, clientWidth: slot.clientWidth,
+        readableTimes: times.length === 2 && times.every(item => !item.clientWidth || item.scrollWidth <= item.clientWidth + 1) }
     })
-    check('1080px 窗口中标题、日期、工作时间和操作按钮在同一行', headerLayout.offset <= 2 && headerLayout.scrollWidth <= headerLayout.clientWidth + 1,
+    check('1080px 窗口中标题、日期、工作时间和操作按钮在同一行', headerLayout.offset <= 2 && headerLayout.scrollWidth <= headerLayout.clientWidth + 1 && headerLayout.readableTimes,
       `${headerLayout.scrollWidth} / ${headerLayout.clientWidth}px`)
     assert.equal(await page.getByLabel('默认请假事由').count(), 0)
     await page.setViewportSize({ width: 1320, height: 860 })

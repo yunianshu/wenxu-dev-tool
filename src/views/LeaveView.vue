@@ -787,6 +787,8 @@ async function resolvePending() {
 .leave-field-label { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
 .leave-field :deep(.leave-range) { --el-date-editor-daterange-width: 236px; width: 236px; }
 .leave-field .leave-time { width: 80px; }
+.leave-field :deep(.leave-time .el-select__wrapper) { padding-inline: 8px; }
+.leave-field :deep(.leave-time .el-select__prefix) { display: none; }
 .leave-time-sep { color: var(--text-muted); }
 .leave-login { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border: 1px solid var(--accent-soft); border-radius: var(--radius-md); background: var(--accent-soft); color: var(--ink-soft); font-size: 13px; }
 .leave-login > .el-icon { color: var(--brand-accent); }
@@ -842,7 +844,7 @@ async function resolvePending() {
 .leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .leave-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.leave-record-actions .leave-record-month { width: 132px; }
+.leave-record-actions :deep(.leave-record-month) { width: 132px; }
 .leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); align-items: start; gap: 12px; }
 .leave-table { width: 100%; }
 .leave-allocation { line-height: 1.9; font-variant-numeric: tabular-nums; }
