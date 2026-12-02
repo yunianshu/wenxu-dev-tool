@@ -18,10 +18,9 @@
       @show-changelog="changelogVisible = true"
     />
     <section class="shell-main">
-      <!-- 顶栏不再占一块「当前项目」：页头都上提到这里，需要项目的页面
-           把项目下拉挂在标题旁（工作台 / 部署），见各视图的 Teleport -->
+      <!-- 各页面通过 Teleport 将页头投递到顶栏 -->
       <AppTopbar
-        v-if="!state.ui.fullscreen"
+        v-if="!state.ui.fullscreen && view !== 'dashboard'"
         :terminal="view === 'terminal'"
         :projects="state.projects.items"
         :current-id="state.projects.currentId"
@@ -30,7 +29,7 @@
       />
       <main class="content-area" :class="{ 'content-area--flush': view === 'harness' || view === 'terminal', 'content-area--terminal': view === 'terminal' }">
         <transition name="view-fade" mode="out-in">
-          <WorkOverviewView v-if="view === 'dashboard'" key="dashboard" @navigate="navigate" @create-project="openProjectEditor()" @edit-project="openProjectEditor" />
+          <WorkOverviewView v-if="view === 'dashboard'" key="dashboard" @navigate="navigate" @edit-project="openProjectEditor" />
           <AIWorkbenchView v-else-if="view === 'knowledge'" key="knowledge" @navigate="navigate" />
           <ProjectsView v-else-if="view === 'projects'" key="projects" @navigate="navigate" @create-project="openProjectEditor()" @edit-project="openProjectEditor" />
           <TerminalWorkbenchView v-else-if="view === 'terminal'" key="terminal" />

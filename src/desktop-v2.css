@@ -191,9 +191,9 @@ button, input, select, textarea { font-family: inherit; }
 .content-area { padding: 0; background: var(--surface); }
 .content-area--flush { padding: 0; }
 /* 书架切换项目会改变内容高度，隐藏滚动条可保持封面宽度，容器仍可自然滚动。 */
-.is-work-overview :is(.content-area, .topbar-slot, .app-menu),
+.is-work-overview :is(.content-area, .app-menu),
 .bookshelf-overlay :is(.el-overlay-dialog, .el-scrollbar__wrap, textarea) { scrollbar-width: none; }
-.is-work-overview :is(.content-area, .topbar-slot, .app-menu)::-webkit-scrollbar,
+.is-work-overview :is(.content-area, .app-menu)::-webkit-scrollbar,
 .bookshelf-overlay :is(.el-overlay-dialog, .el-scrollbar__wrap, textarea)::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .bookshelf-overlay .el-scrollbar__bar { display: none; }
 .page-heading h1 { font-size: 22px; font-weight: 600; }

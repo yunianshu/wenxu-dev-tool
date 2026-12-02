@@ -1,15 +1,5 @@
 <template>
   <div class="page work-overview">
-    <Teleport v-if="topbarReady" to="#app-topbar-slot">
-      <div class="topbar-page">
-        <h1 class="topbar-page-title">工作台</h1>
-        <span class="topbar-context shelf-date"><el-icon><Calendar /></el-icon>{{ today }}</span>
-        <div class="page-actions">
-          <el-button type="primary" @click="$emit('create-project')"><el-icon><Plus /></el-icon>新建项目</el-button>
-        </div>
-      </div>
-    </Teleport>
-
     <div class="shelf-interior">
       <el-alert v-if="error || knowledge.data.error" :title="[error, knowledge.data.error].filter(Boolean).join('；')" type="warning" :closable="false">
         <el-button text @click="retry">重试</el-button>
@@ -47,7 +37,7 @@
       </template>
       <section v-else class="empty-shelf">
         <h2>先建立项目，再按需接入能力</h2>
-        <p>点右上角「新建项目」，填写名称即可加入书架。</p>
+        <p>在侧栏「项目」中点击「新建项目」，填写名称即可加入书架。</p>
       </section>
     </div>
 
@@ -67,45 +57,27 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { state } from '../store'
 import { useProjects } from '../composables/useProjects'
 import { useWorkOverview } from '../composables/useWorkOverview'
 import { useKnowledge } from '../composables/useKnowledge'
-import { useTopbarReady } from '../composables/useTopbarReady'
 import { knowledgeMatches } from '../utils/knowledge'
 import { projectStatusLabel } from '../utils/project-context'
 import ProjectBookshelf from '../components/ProjectBookshelf.vue'
 import BookshelfReleases from '../components/BookshelfReleases.vue'
 
-const emit = defineEmits(['navigate', 'create-project', 'edit-project'])
+const emit = defineEmits(['navigate', 'edit-project'])
 const { currentProject } = useProjects()
 const { sessions, history, loading, error, historyError, terminalError, refresh } = useWorkOverview()
 const knowledge = useKnowledge()
-const topbarReady = useTopbarReady()
 const projects = computed(() => [...state.projects.items].sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)))
 const liveSessions = computed(() => sessions.value.filter(row => row.projectId === currentProject.value?.id && !row.exited).length)
 const recordCount = computed(() => knowledge.data.records.filter(row => knowledgeMatches(row, { projectId: state.projects.currentId })).length)
 
-const dayFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
-const today = ref(dayFormat.format(new Date()))
-let dayTimer
-function refreshDate() {
-  const now = new Date()
-  today.value = dayFormat.format(now)
-  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-  clearTimeout(dayTimer)
-  dayTimer = setTimeout(refreshDate, midnight - now)
-}
 onMounted(() => {
   knowledge.load()
-  refreshDate()
-  window.addEventListener('focus', refreshDate)
-})
-onUnmounted(() => {
-  clearTimeout(dayTimer)
-  window.removeEventListener('focus', refreshDate)
 })
 function retry() {
   if (error.value) refresh()
@@ -156,7 +128,6 @@ async function saveReview() {
   --book-paper: #202421; --book-ink: #e5e9df; --book-muted: #b8beb2;
   --book-line: #626b61; --book-line-soft: #444c44; --book-hover: #303a31; --book-success: #99ce9a;
 }
-.shelf-date { display: inline-flex; align-items: center; gap: 7px; }
 .shelf-interior { width: min(100%, 1440px); margin: 0 auto; padding: 23px clamp(20px,3.3cqi,49px) 34px; }
 .shelf-interior > .el-alert { margin-bottom: 16px; }
 .work-overview :deep(button:focus-visible) { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
