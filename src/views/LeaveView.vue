@@ -107,19 +107,22 @@
           <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
         </div>
       </div>
-      <div v-if="recordsLoading" class="leave-muted" role="status">正在读取请假申请记录…</div>
-      <div v-else-if="recordsError" class="leave-muted" role="status">
-        {{ recordsError }} <el-button link type="primary" @click="loadMonthlyRecords">重新读取</el-button>
-      </div>
-      <div v-else class="leave-record-grid">
-        <LeaveMonthCalendar v-model="selectedRecordDay" :month="recordMonth" :records="monthlyRecords" :today="recordToday" />
-        <el-table :data="visibleMonthlyRecords" row-key="id" class="leave-table" max-height="280" empty-text="该月暂无请假申请记录">
+      <div class="leave-record-grid">
+        <LeaveMonthCalendar v-model="selectedRecordDay" :month="recordMonth" :records="availableMonthlyRecords" :today="recordToday" />
+        <el-table :data="visibleMonthlyRecords" row-key="id" class="leave-table" height="100%">
           <el-table-column prop="typeName" label="假种" min-width="78" />
           <el-table-column label="起止时间" min-width="182"><template #default="{ row }">
             <span>{{ row.start.slice(0, 16) }} 至 {{ row.start.slice(0, 10) === row.end.slice(0, 10) ? row.end.slice(11, 16) : row.end.slice(0, 16) }}</span>
           </template></el-table-column>
           <el-table-column prop="hoursText" label="申请时长" min-width="80" />
           <el-table-column prop="status" label="申请状态" min-width="80" />
+          <template #empty>
+            <div v-if="recordsLoading" class="leave-record-state" role="status"><el-icon class="is-loading"><Loading /></el-icon>正在读取请假申请记录…</div>
+            <div v-else-if="recordsError" class="leave-record-state" role="status">
+              {{ recordsError }} <el-button link type="primary" @click="loadMonthlyRecords">重新读取</el-button>
+            </div>
+            <span v-else>该月暂无请假申请记录</span>
+          </template>
         </el-table>
       </div>
     </section>
@@ -307,11 +310,12 @@ let currentRecordsMonth = recordToday.value.slice(0, 7)
 const recordMonth = ref(currentRecordsMonth)
 const monthlyRecords = ref([])
 const selectedRecordDay = ref('')
-const visibleMonthlyRecords = computed(() => selectedRecordDay.value
-  ? monthlyRecords.value.filter(record => leaveRecordOccursOn(record, selectedRecordDay.value))
-  : monthlyRecords.value)
 const recordsLoading = ref(true)
 const recordsError = ref('')
+const availableMonthlyRecords = computed(() => recordsLoading.value || recordsError.value ? [] : monthlyRecords.value)
+const visibleMonthlyRecords = computed(() => selectedRecordDay.value
+  ? availableMonthlyRecords.value.filter(record => leaveRecordOccursOn(record, selectedRecordDay.value))
+  : availableMonthlyRecords.value)
 let recordsRequest = 0
 async function loadMonthlyRecords() {
   const request = ++recordsRequest
@@ -323,7 +327,7 @@ async function loadMonthlyRecords() {
     if (!result?.ok) throw new Error(result?.error || '请假申请记录读取失败')
     if (request === recordsRequest) {
       monthlyRecords.value = result.records
-      if (selectedRecordDay.value && !visibleMonthlyRecords.value.length) selectedRecordDay.value = ''
+      if (selectedRecordDay.value && !monthlyRecords.value.some(record => leaveRecordOccursOn(record, selectedRecordDay.value))) selectedRecordDay.value = ''
     }
   } catch (error) {
     if (request === recordsRequest) recordsError.value = error.message
@@ -845,7 +849,8 @@ async function resolvePending() {
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .leave-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .leave-record-actions :deep(.leave-record-month) { width: 132px; }
-.leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); align-items: start; gap: 12px; }
+.leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); grid-auto-rows: 292px; gap: 12px; }
+.leave-record-state { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 8px; line-height: 1.5; }
 .leave-table { width: 100%; }
 .leave-allocation { line-height: 1.9; font-variant-numeric: tabular-nums; }
 .leave-review-table :deep(td .cell) { vertical-align: top; }

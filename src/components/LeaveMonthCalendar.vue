@@ -67,6 +67,7 @@ const days = computed(() => {
 .leave-calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(6, 34px);
   gap: 3px;
   text-align: center;
   font-variant-numeric: tabular-nums;

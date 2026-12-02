@@ -47,10 +47,15 @@ function installFixture({ plan }) {
     configLoad: async () => ({ identities: [] }), configSave: async () => ({ ok: true }),
     projectsList: async () => [],
     leaveRestore: async () => ({ ok: true }),
-    leaveRecords: async ({ month }) => ({ ok: true, month, records: month === '2026-11' ? [
-      { id: 'previous', typeName: '调休假', start: '2026-11-19 08:30', end: '2026-11-19 09:00', hoursText: '0.5 小时', status: '审批中' },
-      { id: 'cross-month', typeName: '年假', start: '2026-10-31 13:00', end: '2026-11-02 00:00', hoursText: '1 天', status: '已通过' },
-    ] : [] }),
+    leaveRecords: async ({ month }) => {
+      if (window.__leaveE2E.holdRecordsMonth === month) {
+        await new Promise(resolve => { window.__leaveE2E.finishRecords = resolve })
+      }
+      return { ok: true, month, records: month === '2026-11' ? [
+        { id: 'previous', typeName: '调休假', start: '2026-11-19 08:30', end: '2026-11-19 09:00', hoursText: '0.5 小时', status: '审批中' },
+        { id: 'cross-month', typeName: '年假', start: '2026-10-31 13:00', end: '2026-11-02 00:00', hoursText: '1 天', status: '已通过' },
+      ] : [] }
+    },
     leavePlan: async () => ({ ok: true, plan: structuredClone(plan) }),
     leaveReplan: async () => ({ ok: true, plan: structuredClone(plan) }),
     leaveSubmit: () => new Promise(resolve => { window.__leaveE2E.finishSubmit = resolve }),
@@ -166,6 +171,38 @@ async function main() {
     check('从上到下依次展示请假统计、月度记录和出勤明细', statsBox && recordsBox && detailsBox &&
       statsBox.y + statsBox.height <= recordsBox.y && recordsBox.y + recordsBox.height <= detailsBox.y)
     assert.equal(await spinners.count(), 0, '没有任务时侧栏不得转圈')
+
+    await recordMonth.fill('2026-11')
+    await recordMonth.press('Enter')
+    await records.getByText('审批中', { exact: true }).waitFor()
+    const measureRecordsLayout = () => page.locator('.leave-page').evaluate(view => {
+      const records = view.querySelector('.leave-monthly-records').getBoundingClientRect()
+      const details = view.querySelector('.leave-detail').getBoundingClientRect()
+      return { recordsHeight: records.height, detailsTop: details.top - view.getBoundingClientRect().top }
+    })
+    const beforeMonthSwitch = await measureRecordsLayout()
+    await page.evaluate(() => { window.__leaveE2E.holdRecordsMonth = '2026-10' })
+    await recordMonth.fill('2026-10')
+    await recordMonth.press('Enter')
+    await records.getByText('正在读取请假申请记录…', { exact: true }).waitFor()
+    const whileLoadingMonth = await measureRecordsLayout()
+    check('慢请求期间保留目标月份月历与表头，清除上一月的记录',
+      await records.getByRole('region', { name: '2026-10 请假日历' }).isVisible() &&
+      await records.getByRole('columnheader', { name: '申请状态' }).isVisible() &&
+      await records.getByText('审批中', { exact: true }).count() === 0)
+    await page.waitForFunction(() => typeof window.__leaveE2E.finishRecords === 'function')
+    await page.evaluate(() => {
+      window.__leaveE2E.holdRecordsMonth = null
+      window.__leaveE2E.finishRecords()
+    })
+    await records.getByText('该月暂无请假申请记录', { exact: true }).waitFor()
+    assert.equal(await records.getByText('正在读取请假申请记录…', { exact: true }).count(), 0)
+    const afterMonthSwitch = await measureRecordsLayout()
+    check('普通月份、加载中和空月份的记录区高度及出勤明细位置一致',
+      [whileLoadingMonth, afterMonthSwitch].every(layout =>
+        Math.abs(layout.recordsHeight - beforeMonthSwitch.recordsHeight) <= 1 &&
+        Math.abs(layout.detailsTop - beforeMonthSwitch.detailsTop) <= 1),
+      `记录区高度 ${[beforeMonthSwitch, whileLoadingMonth, afterMonthSwitch].map(layout => layout.recordsHeight).join(' / ')}px`)
 
     await reviewButton.click()
     await reviewDialog.waitFor({ state: 'visible' })
