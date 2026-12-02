@@ -7,10 +7,7 @@
             <el-option value="" label="全部状态" />
             <el-option v-for="item in ['success', 'failed', 'rolled_back', 'canceled', 'running']" :key="item" :value="item" :label="statusText(item)" />
           </el-select>
-          <el-dropdown trigger="click" @command="clearHistory">
-            <el-button text aria-label="发布历史更多操作"><el-icon><MoreFilled /></el-icon></el-button>
-            <template #dropdown><el-dropdown-menu><el-dropdown-item command="clear" :disabled="!history.length"><span class="history-danger">清空发布历史</span></el-dropdown-item></el-dropdown-menu></template>
-          </el-dropdown>
+          <el-button text type="danger" :disabled="!history.length" @click="clearHistory">清空发布历史</el-button>
         </div>
       </div>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" class="history-error"><el-button text @click="loadHistory">重试</el-button></el-alert>
@@ -27,7 +24,7 @@
         </template>
       </el-table-column>
       <el-table-column label="耗时" prop="durationMs" sortable="custom" width="96">
-        <template #default="{ row }">{{ fmtDur(row.durationMs) }}</template>
+        <template #default="{ row }">{{ fmtHistoryDuration(row.durationMs) }}</template>
       </el-table-column>
       <el-table-column label="时间" prop="startedAt" sortable="custom" min-width="156">
         <template #default="{ row }">{{ fmtTime(row.startedAt) }}</template>
@@ -121,7 +118,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deployRunFor, deployOnlineVersion } from '../../store'
-import { fmtTime, fmtDur } from './deploy-form'
+import { fmtTime, fmtHistoryDuration } from './deploy-form'
 
 const props = defineProps({
   /** 当前项目 id（空串表示未保存的新项目，查询全部历史） */
@@ -332,7 +329,6 @@ defineExpose({ reload: loadHistory })
 .history-heading h2 { margin: 0; font-size: 14px; color: var(--brand-text); font-weight: 600; }
 .history-controls { display: flex; align-items: center; gap: 8px; }
 .history-filter { width: 120px; }
-.history-danger { color: var(--danger); }
 .history-error { margin-bottom: 12px; }
 .history-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; color: var(--text-muted); font-size: 12px; }
 .deploy-card-history :deep(.el-table__row) { height: 40px; cursor: default; }

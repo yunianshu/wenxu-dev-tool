@@ -19,7 +19,7 @@ function playwright() {
 
 function installFixture({ projects, reports, deployments, knowledgeRecords }) {
   const events = new Map()
-  window.__uiEmitDeployDone = async record => Promise.all([...(events.get('onDeployDone') || [])].map(fn => fn({ record })))
+  window.__uiEmitDeployDone = async event => Promise.all([...(events.get('onDeployDone') || [])].map(fn => fn(event)))
   const eventNames = new Set(['onWinFullscreen', 'onWinMaximized', 'onWinAskClose', 'onHarnessUpdate', 'onScanProgress', 'onScanRepoFound', 'onScanDone', 'onCollectProgress', 'onDeployStatus', 'onDeployLog', 'onDeployStage', 'onDeployProgress', 'onDeployDone', 'onDeployHistoryUpdated', 'onHarnessStatus', 'onTerminalData', 'onTerminalCwd', 'onTerminalExit', 'onTerminalClosed', 'onAiDelta'])
   const knowledgeKey = 'desktop-ui-test-knowledge'
   if (!localStorage.getItem(knowledgeKey)) localStorage.setItem(knowledgeKey, JSON.stringify(knowledgeRecords))
@@ -112,7 +112,11 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
     appUiReady: () => {}, harnessUpdateStatus: () => ({}), reposSnapshot: () => repos, warmup: () => repos,
     collectCommits: () => projects.slice(0, 3).flatMap((p, index) => Array.from({ length: 4 - index }, (_, n) => ({ hash: `b${index}d${n}9ea`, subject: ['优化项目工作区布局', '完善界面主题与交互状态', '修复报告范围显示', '更新开发文档'][n], message: '改进桌面工作区', author: '开发者', email: 'developer@example.invalid', date: new Date().toISOString(), repo: p.localPath, shortName: p.name }))),
     listHistory: () => reports, readHistory: id => ({ ...reports.find(row => row.id === id), content: '# 活动报告\n\n完成项目列表、主题和桌面工作区的调整。' }),
-    deployHistoryList: () => { if (window.__overviewFailHistory) throw new Error("隔离读取失败"); return deployments }, deployServersList: () => [{ id: 'server-test', name: '测试服务器', host: '192.0.2.10', port: 22, username: 'deploy', authType: 'password', secretConfigured: true }],
+    deployHistoryList: projectId => {
+      if (window.__overviewFailHistory) throw new Error('隔离读取失败')
+      return projectId ? deployments.filter(row => row.projectId === projectId) : deployments
+    },
+    deployServersList: () => [{ id: 'server-test', name: '测试服务器', host: '192.0.2.10', port: 22, username: 'deploy', authType: 'password', secretConfigured: true }],
     deployDetectVersion: () => ({ version: '1.4.98', source: 'package.json' }), deployReleases: () => ({ ok: true, current: '1.4.97', releases: ['1.4.97', '1.4.96'] }),
     debugStatus: () => ({ hasStartBat: true, running: false }), fillBindings: () => ({ [projects[0].id]: { taskId: 1042, taskName: '工作区界面优化' } }), fillLog: () => ({ ok: true, entries: [] }),
     fillPlan: payload => {
@@ -266,7 +270,10 @@ async function main() {
   const names = ['Personnel PLM', '组件文档站', '内部 API 服务', '交付脚本', '实验项目', '归档项目']
   const projects = names.map((name, index) => ({ ...factory.emptyProject(), id: 'project-' + index, name, description: ['项目资料、Git 活动与部署的统一工作区', '前端组件与交互规范', '业务接口与后台服务', '自动化构建和交付工具', '探索新的开发流程', '历史项目资料'][index], localPath: 'D:/Projects/' + ['personnel-plm', 'design-system', 'api-service', 'release-tools', 'sandbox', 'archive'][index], status: index === 4 ? 'paused' : index === 5 ? 'archived' : 'active', tags: ['桌面工具', 'Vue'], notes: '保留项目目录与既有工作流程。', deployMode: 'docker', version: { strategy: 'manual', manual: '1.4.98' }, targets: [{ ...factory.emptyTarget(), id: 'test', name: '测试环境', serverId: 'server-test', server: { ...factory.emptyTarget().server, host: '192.0.2.10', port: 22, username: 'deploy', secretConfigured: true }, remotePath: '/opt/apps/personnel-plm' }] }))
   const reports = Array.from({ length: 18 }, (_, index) => ({ id: 'report-' + index, title: (index % 3 ? '工作日报' : '工作周报') + ' · 2026-09-' + String(23 - index).padStart(2, '0'), createdAt: '2026-09-' + String(23 - index).padStart(2, '0') + ' 18:30:00', period: index % 3 ? 'daily' : 'weekly', dateRange: '2026-09-23', commitCount: 12 + index, projectCount: 3, projectId: '' }))
-  const deployments = Array.from({ length: 4 }, (_, index) => ({ id: 'deploy-' + index, projectId: projects[0].id, projectName: projects[0].name, targetId: 'test', targetName: '测试环境', version: '1.4.' + (97 - index), type: 'deploy', status: index === 2 ? 'failed' : 'success', startedAt: Date.now() - index * 86400000, finishedAt: Date.now() - index * 86400000 + 42000, durationMs: 42000, summary: '部署完成', server: '192.0.2.10' }))
+  const deployments = [185000, 42000, 60000, 500].map((durationMs, index) => {
+    const startedAt = Date.now() - index * 86400000
+    return { id: 'deploy-' + index, projectId: projects[0].id, projectName: projects[0].name, targetId: 'test', targetName: '测试环境', version: '1.4.' + (97 - index), type: 'deploy', status: index === 2 ? 'failed' : 'success', startedAt, finishedAt: startedAt + durationMs, durationMs, summary: '部署完成', server: '192.0.2.10' }
+  })
   const knowledgeRecords = [
     ['idea', 'inbox', '用知识记录积累开发经验', '先快速记录，再按来源整理可复用方法。', 0],
     ['problem', 'inbox', '排查自动保存中的旧响应', '保存过程中输入新内容，旧请求返回后必须保留新草稿。', 0],
@@ -578,20 +585,34 @@ async function main() {
     }
     await page.setViewportSize({ width: 1440, height: 900 })
     await navigate('部署')
+    const historyTable = page.locator('.deploy-card-history')
+    const clearHistory = historyTable.getByRole('button', { name: '清空发布历史', exact: true })
+    await historyTable.getByText('3 分 5 秒', { exact: true }).waitFor()
+    await historyTable.getByRole('columnheader', { name: '耗时' }).click()
+    const durations = historyTable.locator('.el-table__row td:nth-child(3)')
+    assert.deepEqual(await durations.allTextContents(), ['不足 1 秒', '42 秒', '1 分 0 秒', '3 分 5 秒'], '发布耗时按毫秒数排序、按分秒展示')
+    await clearHistory.click()
+    const clearDialog = page.getByRole('dialog', { name: '清空历史', exact: true })
+    await clearDialog.getByText(/确认清空环境「测试环境」/).waitFor()
+    await clearDialog.getByRole('button', { name: '取消', exact: true }).click()
+    await clearDialog.waitFor({ state: 'hidden' })
+    assert.equal(await durations.count(), 4, '取消清空保留历史记录')
     await page.evaluate(async () => {
-      const { state } = await import('/src/store.js')
-      state.deploy.startedAt = Date.now() - 12500
-      state.deploy.finishedAt = 0
-      state.deploy.stages = { check: { status: 'success', durationMs: 300 }, package: { status: 'running', durationMs: 0 } }
-      state.deploy.packageCount = 42
-      state.deploy.running = true
+      const { beginDeployRun } = await import('/src/store.js')
+      const run = beginDeployRun('project-0', 'deploy', '测试环境')
+      run.startedAt -= 12500
+      run.stages = { check: { status: 'success', durationMs: 300 }, package: { status: 'running', durationMs: 0 } }
+      run.packageCount = 42
     })
     await page.locator('.run-live').waitFor()
     assert.equal(await page.locator('.run-live-copy strong').textContent(), '项目打包', '发布运行态显示当前阶段')
     assert.equal(await page.locator('.run-live-copy').textContent().then(text => text.includes('已处理 42 个文件')), true, '发布运行态显示真实阶段进度')
     assert.equal(await page.locator('.stages').count(), 0, '运行中以加载动画代替阶段列表')
     if (!deployFlowOnly) await capture('deploy-running', 'dark', 1440, 900)
-    await page.evaluate(async () => { const { state } = await import('/src/store.js'); state.deploy.running = false; state.deploy.finishedAt = Date.now() })
+    await page.evaluate(async () => {
+      const { deployRunFor, finishDeployRun } = await import('/src/store.js')
+      finishDeployRun(deployRunFor('project-0'), { status: 'canceled' })
+    })
     await page.locator('.stages').waitFor()
     interactions.push('发布运行态加载动画与完成后阶段明细')
     await page.evaluate(async () => { const { selectProject } = (await import('/src/composables/useProjects.js')).useProjects(); selectProject('project-0') })
@@ -602,18 +623,22 @@ async function main() {
     await page.keyboard.press('Escape')
     await page.locator('.topbar-project-select').click()
     await page.getByRole('option', { name: projects[1].name, exact: true }).click()
+    await historyTable.getByText('暂无发布记录', { exact: true }).waitFor()
+    assert(await clearHistory.isDisabled(), '没有发布历史时禁用清空按钮')
     await page.locator('.topbar-project-select').click()
     await page.getByRole('option', { name: projects[0].name, exact: true }).click()
     await page.getByRole('button', { name: '部署设置', exact: true }).click()
     assert.equal(await deploymentName.inputValue(), '未保存部署草稿', '切换项目保留部署草稿')
-    await page.evaluate(async () => {
-      const { state } = await import('/src/store.js')
-      state.deploy.running = true
+    const requestId = await page.evaluate(async () => {
+      const { beginDeployRun } = await import('/src/store.js')
+      return beginDeployRun('project-0', 'deploy', '测试环境').requestId
     })
     assert.equal(await deploymentName.evaluate(input => !!input.closest('[inert]')), true, '已打开设置在任务运行中不可编辑')
     assert.equal(await drawer.getByRole('button', { name: '保存部署设置', exact: true }).isDisabled(), true, '任务运行中禁止保存')
     assert.equal(await page.getByRole('button', { name: 'AI 部署助手', exact: true }).isDisabled(), true, '任务运行中禁止套用其他方案')
-    await page.evaluate(() => window.__uiEmitDeployDone({ projectId: 'project-0', projectName: '隔离项目', status: 'canceled', type: 'deploy' }))
+    await page.evaluate(requestId => window.__uiEmitDeployDone({ projectId: 'project-0', runId: 'test-run', requestId,
+      record: { projectId: 'project-0', targetId: 'test', projectName: '隔离项目', status: 'canceled', type: 'deploy' },
+    }), requestId)
     assert.equal(await deploymentName.inputValue(), '未保存部署草稿', '完成事件重载不覆盖未保存设置')
     await page.keyboard.press('Escape')
     await navigate('项目')
@@ -642,7 +667,7 @@ async function main() {
     if (deployFlowOnly) {
       assert.deepEqual(await page.evaluate(() => window.__uiUnknown), [], '部署检查不能出现未建模 IPC')
       assert.deepEqual(errors, [], '部署检查不能出现运行时错误')
-      console.log('通过：真实界面部署草稿、运行期保护、完成刷新、保存和失败回滚提示')
+      console.log('通过：发布耗时分秒与排序、清空确认和禁用状态、部署草稿、运行期保护、完成刷新、保存和失败回滚提示')
       return
     }
     await navigate('知识库')

@@ -99,6 +99,14 @@ export function fmtDur(ms) {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
 }
 
+export function fmtHistoryDuration(ms) {
+  const duration = Number(ms)
+  if (!Number.isFinite(duration) || duration <= 0) return '—'
+  if (duration < 1000) return '不足 1 秒'
+  const seconds = Math.floor(duration / 1000)
+  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
+}
+
 /** 运行计时（发布进行中的秒级刷新）：mm:ss，超过 1 小时补 h:mm:ss */
 export function fmtElapsed(ms) {
   const total = Math.max(0, Math.floor((ms || 0) / 1000))
