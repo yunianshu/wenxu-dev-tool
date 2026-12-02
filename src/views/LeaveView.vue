@@ -866,7 +866,10 @@ async function resolvePending() {
   .leave-record-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 1240px) {
-  .leave-topbar { gap: 8px; }
+  .leave-topbar { gap: 6px; }
+  .leave-topbar .page-actions { gap: 4px; }
+  .leave-topbar .page-actions :deep(.el-button) { padding-inline: 8px; }
+  .leave-field .leave-time { width: 76px; }
   .leave-topbar .page-scope, .leave-topbar .leave-field-label { display: none; }
 }
 </style>
