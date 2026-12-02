@@ -275,18 +275,21 @@ const isTauri = !!window.__TAURI_INTERNALS__
 const options = leave.options
 const shanghaiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
 const today = () => shanghaiDate.format(Date.now())
-function checkedRange({ since, until, monthToDate }) {
+function checkedRange({ since, until, rangeMode }) {
   const day = today()
   const validDay = value => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
     const parsed = new Date(`${value}T00:00:00Z`)
     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
   }
-  if (!monthToDate && validDay(since) && validDay(until) && since <= until && until <= day) {
-    return { since, until, monthToDate: false }
+  if (rangeMode === 'today') return { since: day, until: day, rangeMode }
+  if (validDay(since) && validDay(until) && since <= until && until <= day) {
+    if (rangeMode === 'through-today') return { since, until: day, rangeMode }
+    if (rangeMode === 'fixed') return { since, until, rangeMode }
   }
-  return { since: `${day.slice(0, 7)}-01`, until: day, monthToDate: true }
+  return { since: `${day.slice(0, 7)}-01`, until: day, rangeMode: 'month' }
 }
+const pickerDate = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-')
 // 首次打开先显示默认日期，仍可恢复本机有效方案。
 if (!options.since && !options.until && !leave.plan) Object.assign(options, checkedRange(options))
 const rangePicker = ref(null)
@@ -295,12 +298,14 @@ const range = computed({
   set: value => {
     if (value?.length !== 2) return
     const [since, until] = value
-    Object.assign(options, { since, until, monthToDate: false })
+    Object.assign(options, { since, until, rangeMode: until === today() ? 'through-today' : 'fixed' })
   },
 })
-function onCalendarRange([, end]) {
+function onCalendarRange([start, end]) {
   // 手选与现有日期相同时，组件可能只报告日历选择，没有更新 modelValue。
-  if (end) options.monthToDate = false
+  if (start && end && pickerDate(start) === options.since && pickerDate(end) === options.until) {
+    options.rangeMode = options.until === today() ? 'through-today' : 'fixed'
+  }
 }
 const plan = computed(() => leave.plan)
 const recordToday = ref(today())
@@ -423,16 +428,14 @@ const quotaNow = computed(() => {
   }
 })
 const allSucceeded = computed(() => leave.results.length > 0 && leave.results.every(row => row.status === 'success'))
-const futureDate = (date) => { const pad = n => String(n).padStart(2, '0'); return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` > today() }
-function selectRangeShortcut(monthToDate) {
-  const until = today()
-  const since = monthToDate ? `${until.slice(0, 7)}-01` : until
-  Object.assign(options, { since, until, monthToDate })
+const futureDate = date => pickerDate(date) > today()
+function selectRangeShortcut(rangeMode) {
+  Object.assign(options, checkedRange({ rangeMode }))
   rangePicker.value?.handleClose()
 }
 const shortcuts = [
-  { text: '本月至今天', onClick: () => selectRangeShortcut(true) },
-  { text: '今天', onClick: () => selectRangeShortcut(false) },
+  { text: '本月至今天', onClick: () => selectRangeShortcut('month') },
+  { text: '今天', onClick: () => selectRangeShortcut('today') },
 ]
 watch(options, () => { leave.invalidated = true; leave.plan = null; leave.results = []; leave.error = ''; leave.consumed = false; reviewVisible.value = false; distributionVisible.value = false; resolveTarget.value = null; dateReasons.value = {}; selectedDates.value = [] }, { flush: 'sync' })
 let checkAfterOperation = false

@@ -329,14 +329,14 @@ async function main() {
       const env = setupService(source([card('15')]), {}, store)
       const { plan } = await env.service.plan({})
       const legacy = store.load()
-      delete legacy.publicPlan.options.monthToDate
+      delete legacy.publicPlan.options.rangeMode
       legacy.publicPlan.options.reason = '旧版默认事由'
       store.save(legacy)
       // 模拟后台重启：同一留存目录上的新服务实例。
       const reborn = setupService(env.data, { appliedEntries: [{ ...plan.entries[0], date: '2026-10-15' }] }, createPlanStore(directory))
       const restored = await reborn.service.restore()
       assert.equal(restored.plan.id, plan.id)
-      assert.equal(restored.plan.options.monthToDate, true, '兼容旧版留存的本月至今天范围')
+      assert.equal(restored.plan.options.rangeMode, 'month', '兼容旧版留存的本月至今天范围')
       assert.equal(Object.hasOwn(restored.plan.options, 'reason'), false, '恢复时丢弃旧版默认事由')
       assert.deepEqual(restored.plan.entries.map(item => [item.date, item.typeName]), [['2026-10-15', plan.entries[0].typeName]])
       const adjusted = await reborn.service.replan({ planId: restored.plan.id, overrides: { '2026-10-15': { countLate: false } } })
@@ -350,6 +350,24 @@ async function main() {
       assert.equal((await setupService(env.data, {}, createPlanStore(directory)).service.restore()).plan.entries.length, 0, '提交后留存不再复活已提交条目')
     } finally {
       fs.rmSync(fs.realpathSync(directory), { recursive: true, force: true })
+    }
+  })
+  await test('旧版固定范围已于次日恢复时仍可识别，真正的历史范围继续固定', async () => {
+    for (const [since, until, expected] of [
+      ['2026-09-01', '2026-10-14', 'through-today'],
+      ['2026-10-14', '2026-10-14', 'today'],
+      ['2026-09-08', '2026-09-09', 'fixed'],
+    ]) {
+      let saved
+      const planStore = { load: () => clone(saved), save: value => { saved = clone(value) } }
+      const data = source([card('14')])
+      await setupService(data, {}, planStore).service.plan({ since, until })
+      delete saved.publicPlan.options.rangeMode
+      saved.publicPlan.options.monthToDate = false
+      assert.equal(saved.publicPlan.createdAt, NOW, '模拟旧版今天已恢复过一次的生成时刻')
+      const { plan } = await setupService(data, {}, planStore).service.restore()
+      assert.deepEqual([plan.options.since, plan.options.until, plan.options.rangeMode], [since, until, expected])
+      assert.equal(saved.publicPlan.options.rangeMode, expected, '迁移后的范围类型随方案保存')
     }
   })
   await test('每月迟到额度：最多 5 次、合计 50 分钟，额度不足改为请假', () => {

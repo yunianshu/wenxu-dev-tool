@@ -60,12 +60,14 @@ function dailyWorkHours(options) {
 }
 
 const shanghaiDate = (ms = Date.now()) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms))
+const RANGE_MODES = new Set(['month', 'today', 'through-today', 'fixed'])
 
 function normalizeOptions(input = {}, now = Date.now()) {
   const today = shanghaiDate(now)
   const result = { since: input.since || `${today.slice(0, 7)}-01`, until: input.until || today, workStart: input.workStart || '08:30', workEnd: input.workEnd || '17:30' }
   if (!validDate(result.since) || !validDate(result.until) || result.since > result.until || result.until > today) throw new Error('请选择有效的历史日期范围，截止日期不能晚于今天')
-  result.monthToDate = input.monthToDate ?? (!input.since && !input.until)
+  const defaultMode = (input.monthToDate ?? (!input.since && !input.until)) ? 'month' : 'fixed'
+  result.rangeMode = RANGE_MODES.has(input.rangeMode) ? input.rangeMode : defaultMode
   if (!validTime(result.workStart) || !validTime(result.workEnd) || result.workStart >= result.workEnd) throw new Error('上下班时间应为同一天内的有效时间，且下班晚于上班')
   return result
 }
@@ -483,11 +485,21 @@ class LeaveService {
       }
       const options = { ...saved.publicPlan.options }
       delete options.reason
-      if (options.monthToDate == null) {
-        // 旧版只保存起止日期。用生成日识别当时的默认范围，恢复后仍能随日期更新。
+      if (!RANGE_MODES.has(options.rangeMode)) {
+        // 旧版将「今天」和手选都保存为固定范围，且每次恢复会刷新生成时间。
+        const now = this.now()
         const generatedDay = Number.isFinite(saved.publicPlan.createdAt) ? shanghaiDate(saved.publicPlan.createdAt) : ''
-        options.monthToDate = options.until === generatedDay && options.since === `${generatedDay.slice(0, 7)}-01`
+        const endedOnGeneratedDay = options.until === generatedDay
+        const restoredYesterdayRangeToday = generatedDay === shanghaiDate(now) && options.until === shanghaiDate(now - DAY)
+        if (options.monthToDate || (options.monthToDate == null && endedOnGeneratedDay && options.since === `${generatedDay.slice(0, 7)}-01`)) {
+          options.rangeMode = 'month'
+        } else if (endedOnGeneratedDay || restoredYesterdayRangeToday) {
+          options.rangeMode = options.since === options.until ? 'today' : 'through-today'
+        } else {
+          options.rangeMode = 'fixed'
+        }
       }
+      delete options.monthToDate
       const rebuilt = buildPlan(saved.source, options, saved.blocked, new Set(saved.banned || []), saved.overrides || {})
       const publicPlan = { ...rebuilt, id: saved.publicPlan.id, createdAt: this.now(), expiresAt: this.now() + PLAN_TTL, unresolved: saved.publicPlan.unresolved || [] }
       this.pending = { ...saved, publicPlan }

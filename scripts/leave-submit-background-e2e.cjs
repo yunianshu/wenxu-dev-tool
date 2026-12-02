@@ -27,7 +27,7 @@ function playwright() {
 const entry = { id: 'e2e-entry', date: '2026-11-20', typeId: 'annual', typeName: '年假', start: '2026-11-20 08:30', end: '2026-11-20 09:00', hours: 0.5 }
 const plan = {
   id: 'e2e-plan', staffName: '测试员工', totalHours: 0.5, entries: [entry], overrides: {},
-  options: { since: '2026-11-01', until: '2026-11-20', monthToDate: true, workStart: '08:30', workEnd: '17:30', reason: '' },
+  options: { since: '2026-11-01', until: '2026-11-20', rangeMode: 'month', workStart: '08:30', workEnd: '17:30' },
   rows: [{ date: '2026-11-20', firstCard: '2026-11-20 09:00', lateMinutes: 30, status: 'ready', countLate: true, remainingLate: 0, allocations: [entry] }],
   balances: [
     { name: '调休假', id: 'comp', hours: 0, available: true, used: 0, remaining: 0 },
@@ -269,6 +269,16 @@ async function main() {
     await page.locator('.el-message', { hasText: '请假提交已停止，请打开「一键请假」查看结果' }).waitFor({ timeout: 5000 })
     await page.waitForFunction(() => !document.querySelector('.app-menu .nav-ico.is-loading'), null, { timeout: 5000 })
     check('中途停止时警告提示并撤下转圈', await spinners.count() === 0)
+
+    await page.clock.setFixedTime(new Date('2026-11-20T16:01:00Z'))
+    await leaveItem.click()
+    const attendanceEnd = page.locator('.leave-range input').nth(1)
+    await attendanceEnd.waitFor()
+    await page.waitForFunction(() => document.querySelectorAll('.leave-range input')[1]?.value === '2026-11-21')
+    await page.clock.setFixedTime(new Date('2026-11-21T16:01:00Z'))
+    await leaveItem.click()
+    await page.waitForFunction(() => document.querySelectorAll('.leave-range input')[1]?.value === '2026-11-22')
+    check('跨日切回页面和重选同一侧栏入口时，日期均更新到上海当天', await attendanceEnd.inputValue() === '2026-11-22')
 
     const fixture = await page.evaluate(() => ({ calls: window.__leaveE2E.calls, unknown: [...new Set(window.__leaveE2E.unknown)] }))
     const leaveCalls = fixture.calls.filter(name => name.startsWith('leave'))
