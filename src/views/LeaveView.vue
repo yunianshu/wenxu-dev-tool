@@ -128,36 +128,32 @@
       </div>
     </section>
 
-    <div v-if="!plan && !busy" class="leave-empty">
-      <el-icon><Calendar /></el-icon>
-      <h2>暂无请假方案</h2>
-    </div>
+    <section class="leave-card leave-detail">
+      <div class="leave-detail-head">
+        <div class="leave-detail-title">
+          <h2>出勤与请假明细<el-icon v-if="replanning" class="is-loading leave-replan-spin"><Loading /></el-icon></h2>
+          <span v-if="plan" class="leave-muted">{{ plan.options.since }} 至 {{ plan.options.until }} · 方案有效 10 分钟</span>
+        </div>
+      </div>
+      <!-- 列宽全部固定：重算方案时不因内容变化重排列，避免点击“计算迟到”时抖动。 -->
+      <el-table :data="plan?.rows || []" row-key="date" class="leave-table leave-table-fixed" :empty-text="plan ? '所选日期暂无出勤记录' : '生成请假方案后显示明细'">
+        <el-table-column prop="date" label="日期" width="106" />
+        <el-table-column label="首打卡" width="170"><template #default="{ row }">{{ row.firstCard || '—' }}</template></el-table-column>
+        <el-table-column label="迟到" width="88"><template #default="{ row }">{{ row.lateMinutes ? `${row.lateMinutes} 分钟` : '—' }}</template></el-table-column>
+        <el-table-column label="请假方案" width="250"><template #default="{ row }">
+          <div v-for="entry in row.allocations" :key="entry.id" class="leave-allocation"><b>{{ entry.typeName }}</b> {{ entry.start.slice(11) }}–{{ entry.end.slice(11) }} · {{ entry.hours }} 小时</div>
+          <span v-if="!row.allocations.length" class="leave-muted">—</span>
+        </template></el-table-column>
+        <el-table-column label="计算迟到" width="88" align="center"><template #default="{ row }">
+          <el-checkbox v-if="row.residualLate > 0 && (row.status === 'ready' || row.status === 'tolerated' || (row.status === 'blocked' && /^所选假种|^平台已拒绝所选假种/.test(row.reason)))" :model-value="row.countLate !== false" :disabled="locked || leave.consumed" @change="value => setCountLate(row, value)" />
+          <span v-else class="leave-muted">—</span>
+        </template></el-table-column>
+        <el-table-column label="剩余迟到" width="88" align="center"><template #default="{ row }">{{ row.remainingLate ? `${row.remainingLate} 分钟` : '—' }}</template></el-table-column>
+        <el-table-column label="状态" width="240"><template #default="{ row }"><span :class="['leave-row-status', `is-${statusOf(row).kind}`]">{{ statusOf(row).text }}</span></template></el-table-column>
+      </el-table>
+    </section>
 
     <template v-if="plan">
-      <section class="leave-card leave-detail">
-        <div class="leave-detail-head">
-          <div class="leave-detail-title">
-            <h2>出勤与请假明细<el-icon v-if="replanning" class="is-loading leave-replan-spin"><Loading /></el-icon></h2>
-            <span class="leave-muted">{{ plan.options.since }} 至 {{ plan.options.until }} · 方案有效 10 分钟</span>
-          </div>
-        </div>
-        <!-- 列宽全部固定：重算方案时不因内容变化重排列，避免点击“计算迟到”时抖动。 -->
-        <el-table :data="plan.rows" row-key="date" class="leave-table leave-table-fixed">
-          <el-table-column prop="date" label="日期" width="106" />
-          <el-table-column label="首打卡" width="170"><template #default="{ row }">{{ row.firstCard || '—' }}</template></el-table-column>
-          <el-table-column label="迟到" width="88"><template #default="{ row }">{{ row.lateMinutes ? `${row.lateMinutes} 分钟` : '—' }}</template></el-table-column>
-          <el-table-column label="请假方案" width="250"><template #default="{ row }">
-            <div v-for="entry in row.allocations" :key="entry.id" class="leave-allocation"><b>{{ entry.typeName }}</b> {{ entry.start.slice(11) }}–{{ entry.end.slice(11) }} · {{ entry.hours }} 小时</div>
-            <span v-if="!row.allocations.length" class="leave-muted">—</span>
-          </template></el-table-column>
-          <el-table-column label="计算迟到" width="88" align="center"><template #default="{ row }">
-            <el-checkbox v-if="row.residualLate > 0 && (row.status === 'ready' || row.status === 'tolerated' || (row.status === 'blocked' && /^所选假种|^平台已拒绝所选假种/.test(row.reason)))" :model-value="row.countLate !== false" :disabled="locked || leave.consumed" @change="value => setCountLate(row, value)" />
-            <span v-else class="leave-muted">—</span>
-          </template></el-table-column>
-          <el-table-column label="剩余迟到" width="88" align="center"><template #default="{ row }">{{ row.remainingLate ? `${row.remainingLate} 分钟` : '—' }}</template></el-table-column>
-          <el-table-column label="状态" width="240"><template #default="{ row }"><span :class="['leave-row-status', `is-${statusOf(row).kind}`]">{{ statusOf(row).text }}</span></template></el-table-column>
-        </el-table>
-      </section>
       <el-alert v-if="leave.results.length" :type="allSucceeded ? 'success' : 'warning'" :closable="false" show-icon :title="allSucceeded ? `已提交 ${leave.results.length} 笔，均已在北森回查确认。` : '本次提交已停止，请查看下方结果；结果待核对的申请不会自动重发。'" />
       <section v-if="leave.results.length" class="leave-card">
         <el-table :data="leave.results" row-key="id" class="leave-table">
@@ -805,9 +801,6 @@ async function resolvePending() {
 .leave-bookmarklet:hover { color: var(--accent-strong); }
 .leave-muted { color: var(--text-muted); font-size: 13px; }
 .leave-phase { display: flex; align-items: center; gap: 8px; color: var(--brand-accent); }
-.leave-empty { text-align: center; color: var(--text-muted); padding: 72px 20px; }
-.leave-empty > .el-icon { font-size: 40px; color: var(--brand-accent); }
-.leave-empty h2 { font-size: 16px; font-weight: 500; color: var(--text-muted); margin: 12px 0 0; }
 /* 卡片少时自动拉伸填满，不留空轨道；汇总条 basis 100% 固定换行。 */
 .leave-stats { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 /* 固定高度并截断副文本：数值变化不会撑高卡片导致页面抖动。 */

@@ -130,6 +130,10 @@ async function main() {
     await leaveItem.click()
     const records = page.locator('.leave-monthly-records')
     await records.getByText('审批中', { exact: true }).waitFor()
+    const attendance = page.locator('.leave-detail')
+    await attendance.getByText('生成请假方案后显示明细', { exact: true }).waitFor()
+    check('首次进入即可看到出勤与请假明细、表头及空态提示', await attendance.getByRole('heading', { name: '出勤与请假明细' }).isVisible() &&
+      await attendance.getByRole('columnheader', { name: '首打卡' }).isVisible())
     const recordMonth = records.locator('input')
     assert.equal(await recordMonth.inputValue(), '2026-11')
     const [recordTitleBox, monthPickerBox] = await Promise.all([
