@@ -49,6 +49,7 @@ function installFixture({ plan }) {
     leaveRestore: async () => ({ ok: true }),
     leaveRecords: async ({ month }) => ({ ok: true, month, records: month === '2026-11' ? [
       { id: 'previous', typeName: '调休假', start: '2026-11-19 08:30', end: '2026-11-19 09:00', hoursText: '0.5 小时', status: '审批中' },
+      { id: 'cross-month', typeName: '年假', start: '2026-10-31 13:00', end: '2026-11-02 00:00', hoursText: '1 天', status: '已通过' },
     ] : [] }),
     leavePlan: async () => ({ ok: true, plan: structuredClone(plan) }),
     leaveReplan: async () => ({ ok: true, plan: structuredClone(plan) }),
@@ -127,10 +128,33 @@ async function main() {
     const recordMonth = records.locator('input')
     assert.equal(await recordMonth.inputValue(), '2026-11')
     assert.equal(await page.evaluate(() => window.__leaveE2E.calls.includes('leavePlan')), false)
+    const dailyButton = records.getByRole('button', { name: '2026-11-19，1 笔请假申请', exact: true })
+    await dailyButton.click()
+    await records.getByText('2026-11-19 · 1 笔', { exact: true }).waitFor()
+    assert.equal(await records.getByText('已通过', { exact: true }).count(), 0)
+    assert.equal(await dailyButton.getAttribute('aria-pressed'), 'true')
+    await records.getByRole('button', { name: '显示整月' }).click()
+    await records.getByText('整月 · 2 笔', { exact: true }).waitFor()
+    await records.getByRole('button', { name: '2026-11-01，1 笔请假申请', exact: true }).click()
+    await records.getByText('已通过', { exact: true }).waitFor()
+    check('月历筛选可清除，并按实际覆盖日期标记跨月申请', await records.getByText('审批中', { exact: true }).count() === 0 &&
+      await records.getByRole('button', { name: /^2026-11-02，/ }).count() === 0)
     await recordMonth.fill('2026-10')
     await recordMonth.press('Enter')
     await records.getByText('该月暂无请假申请记录', { exact: true }).waitFor()
+    assert.equal(await records.getByRole('button', { name: '显示整月' }).count(), 0, '切换月份会清除日期筛选')
     check('生成前默认展示当月请假记录，可以独立切换至无记录的月份', await records.getByText('审批中', { exact: true }).count() === 0)
+    await page.setViewportSize({ width: 1080, height: 860 })
+    const headerLayout = await page.locator('.leave-topbar').evaluate(header => {
+      const items = [...header.children].filter(item => item.getClientRects().length)
+      const centers = items.map(item => { const rect = item.getBoundingClientRect(); return rect.top + rect.height / 2 })
+      const slot = header.parentElement
+      return { offset: Math.max(...centers) - Math.min(...centers), scrollWidth: slot.scrollWidth, clientWidth: slot.clientWidth }
+    })
+    check('1080px 窗口中标题、日期、工作时间和操作按钮在同一行', headerLayout.offset <= 2 && headerLayout.scrollWidth <= headerLayout.clientWidth + 1,
+      `${headerLayout.scrollWidth} / ${headerLayout.clientWidth}px`)
+    assert.equal(await page.getByLabel('默认请假事由').count(), 0)
+    await page.setViewportSize({ width: 1320, height: 860 })
     await page.locator('.page-actions button', { hasText: '生成请假方案' }).click()
     const reviewButton = page.locator('.leave-detail-head button', { hasText: '核对并提交 1 笔' })
     await reviewButton.waitFor()

@@ -1,9 +1,19 @@
 <template>
   <div class="leave-page">
-    <Teleport v-if="topbarReady" to="#app-topbar-slot">
-      <div class="topbar-page">
+    <Teleport :disabled="!topbarReady" to="#app-topbar-slot">
+      <div class="topbar-page leave-topbar">
         <h1 class="topbar-page-title">一键请假</h1>
         <span class="page-scope">北森 · {{ plan?.staffName?.split('(')[0] || '本人出勤' }}</span>
+        <div class="leave-field">
+          <span class="leave-field-label">考勤日期</span>
+          <el-date-picker ref="rangePicker" v-model="range" type="daterange" value-format="YYYY-MM-DD" :clearable="false" :disabled="locked" :disabled-date="futureDate" :shortcuts="shortcuts" range-separator="至" start-placeholder="开始日期" end-placeholder="截止日期" aria-label="考勤日期范围" class="leave-range" @calendar-change="onCalendarRange" />
+        </div>
+        <div class="leave-field">
+          <span class="leave-field-label">工作时间</span>
+          <el-time-select v-model="options.workStart" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="上班时间" class="leave-time" />
+          <span class="leave-time-sep">至</span>
+          <el-time-select v-model="options.workEnd" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="下班时间" class="leave-time" />
+        </div>
         <div class="page-actions">
           <el-button :disabled="locked" @click="showBookmarklet">浏览器书签</el-button>
           <el-button :disabled="locked" @click="connect">连接北森</el-button>
@@ -13,23 +23,6 @@
         </div>
       </div>
     </Teleport>
-
-    <section class="leave-toolbar">
-      <div class="leave-field">
-        <span class="leave-field-label">考勤日期</span>
-        <el-date-picker ref="rangePicker" v-model="range" type="daterange" value-format="YYYY-MM-DD" :clearable="false" :disabled="locked" :disabled-date="futureDate" :shortcuts="shortcuts" range-separator="至" start-placeholder="开始日期" end-placeholder="截止日期" aria-label="考勤日期范围" class="leave-range" @calendar-change="onCalendarRange" />
-      </div>
-      <div class="leave-field">
-        <span class="leave-field-label">工作时间</span>
-        <el-time-select v-model="options.workStart" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="上班时间" class="leave-time" />
-        <span class="leave-time-sep">至</span>
-        <el-time-select v-model="options.workEnd" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="下班时间" class="leave-time" />
-      </div>
-      <div class="leave-field leave-field-reason">
-        <span class="leave-field-label">默认事由</span>
-        <el-input v-model="options.reason" :disabled="locked" maxlength="1000" placeholder="选填" class="leave-reason" aria-label="默认请假事由" />
-      </div>
-    </section>
 
     <div v-if="loginWaiting" class="leave-login" role="status">
       <el-icon class="is-loading"><Loading /></el-icon>
@@ -105,20 +98,30 @@
 
     <section class="leave-card leave-monthly-records">
       <div class="leave-detail-head">
-        <h2>月度请假申请记录</h2>
-        <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
+        <div class="leave-detail-title">
+          <h2>月度请假申请记录</h2>
+          <span v-if="!recordsLoading && !recordsError" class="leave-muted" aria-live="polite">{{ selectedRecordDay ? `${selectedRecordDay} · ` : '整月 · ' }}{{ visibleMonthlyRecords.length }} 笔</span>
+        </div>
+        <div class="leave-record-actions">
+          <el-button v-if="selectedRecordDay" @click="selectedRecordDay = ''">显示整月</el-button>
+          <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
+        </div>
       </div>
       <div v-if="recordsLoading" class="leave-muted" role="status">正在读取请假申请记录…</div>
       <div v-else-if="recordsError" class="leave-muted" role="status">
         {{ recordsError }} <el-button link type="primary" @click="loadMonthlyRecords">重新读取</el-button>
       </div>
-      <el-table v-else :data="monthlyRecords" row-key="id" class="leave-table" max-height="360" empty-text="该月暂无请假申请记录">
-        <el-table-column prop="typeName" label="假种" min-width="100" />
-        <el-table-column prop="start" label="开始时间" min-width="160" />
-        <el-table-column prop="end" label="结束时间" min-width="160" />
-        <el-table-column prop="hoursText" label="申请时长" min-width="90" />
-        <el-table-column prop="status" label="申请状态" min-width="100" />
-      </el-table>
+      <div v-else class="leave-record-grid">
+        <LeaveMonthCalendar v-model="selectedRecordDay" :month="recordMonth" :records="monthlyRecords" :today="recordToday" />
+        <el-table :data="visibleMonthlyRecords" row-key="id" class="leave-table" max-height="280" empty-text="该月暂无请假申请记录">
+          <el-table-column prop="typeName" label="假种" min-width="78" />
+          <el-table-column label="起止时间" min-width="182"><template #default="{ row }">
+            <span>{{ row.start.slice(0, 16) }} 至 {{ row.start.slice(0, 10) === row.end.slice(0, 10) ? row.end.slice(11, 16) : row.end.slice(0, 16) }}</span>
+          </template></el-table-column>
+          <el-table-column prop="hoursText" label="申请时长" min-width="80" />
+          <el-table-column prop="status" label="申请状态" min-width="80" />
+        </el-table>
+      </div>
     </section>
 
     <div v-if="!plan && !busy" class="leave-empty">
@@ -232,7 +235,7 @@
           </template></el-table-column>
           <el-table-column label="剩余迟到" width="90"><template #default="{ row }">{{ row.remainingLate ? `${row.remainingLate} 分钟` : '—' }}</template></el-table-column>
           <el-table-column label="请假事由" min-width="180"><template #default="{ row }">
-            <el-input v-model="dateReasons[row.date]" :disabled="replanning" maxlength="1000" :placeholder="reasonPlaceholder" :aria-label="`${row.date} 请假事由`" />
+            <el-input v-model="dateReasons[row.date]" :disabled="replanning" maxlength="1000" placeholder="选填" :aria-label="`${row.date} 请假事由`" />
           </template></el-table-column>
         </el-table>
         <p class="leave-muted">{{ shownBalances.map(b => b.unlimited ? `${b.name} 本次 ${b.used} 小时（不限）` : `${b.name} ${b.hours} → ${b.remaining} 小时`).join('；') }}</p>
@@ -263,6 +266,7 @@ import { state } from '../store'
 import { toPlain } from '../utils/ipc'
 import { useTopbarReady } from '../composables/useTopbarReady'
 import { ITALENT_URL, ITALENT_LABEL } from '../italent-url'
+import LeaveMonthCalendar, { leaveRecordOccursOn } from '../components/LeaveMonthCalendar.vue'
 
 const topbarReady = useTopbarReady()
 const leave = state.leave
@@ -298,9 +302,14 @@ function onCalendarRange([, end]) {
   if (end) options.monthToDate = false
 }
 const plan = computed(() => leave.plan)
-let currentRecordsMonth = today().slice(0, 7)
+const recordToday = ref(today())
+let currentRecordsMonth = recordToday.value.slice(0, 7)
 const recordMonth = ref(currentRecordsMonth)
 const monthlyRecords = ref([])
+const selectedRecordDay = ref('')
+const visibleMonthlyRecords = computed(() => selectedRecordDay.value
+  ? monthlyRecords.value.filter(record => leaveRecordOccursOn(record, selectedRecordDay.value))
+  : monthlyRecords.value)
 const recordsLoading = ref(true)
 const recordsError = ref('')
 let recordsRequest = 0
@@ -312,14 +321,17 @@ async function loadMonthlyRecords() {
   try {
     const result = await window.gitReport.leaveRecords?.({ month })
     if (!result?.ok) throw new Error(result?.error || '请假申请记录读取失败')
-    if (request === recordsRequest) monthlyRecords.value = result.records
+    if (request === recordsRequest) {
+      monthlyRecords.value = result.records
+      if (selectedRecordDay.value && !visibleMonthlyRecords.value.length) selectedRecordDay.value = ''
+    }
   } catch (error) {
     if (request === recordsRequest) recordsError.value = error.message
   } finally {
     if (request === recordsRequest) recordsLoading.value = false
   }
 }
-watch(recordMonth, loadMonthlyRecords, { flush: 'sync' })
+watch(recordMonth, () => { selectedRecordDay.value = ''; void loadMonthlyRecords() }, { flush: 'sync' })
 watch(() => leave.submitting, submitting => { if (!submitting) void loadMonthlyRecords() })
 const shownBalances = computed(() => (plan.value?.balances || []).filter(balance => balance.available !== false))
 // 「总共请假」= 本次待申请 + 范围内已有申请；分布弹层用的数据随方案一起返回，不额外请求北森。
@@ -385,10 +397,9 @@ const reviewRows = computed(() => (plan.value?.rows || []).filter(row => row.lat
 function toggleDate(date) {
   selectedDates.value = selectedDates.value.includes(date) ? selectedDates.value.filter(item => item !== date) : [...selectedDates.value, date]
 }
-// 确认弹窗里按天覆盖的请假事由；空值回落「默认事由」。
+// 确认弹窗里按天填写的请假事由。
 const dateReasons = ref({})
 const typeOverrides = computed(() => plan.value?.overrides || {})
-const reasonPlaceholder = computed(() => (plan.value?.options.reason ? `默认：${plan.value.options.reason}` : '默认事由选填'))
 const resolveTarget = ref(null)
 const resolveChecked = ref(false)
 const readyDays = computed(() => plan.value?.rows.filter(row => row.status === 'ready').length || 0)
@@ -436,6 +447,7 @@ function refreshAttendanceDate() {
   window.clearTimeout(attendanceTimer)
   const now = Date.now()
   const day = shanghaiDate.format(now)
+  recordToday.value = day
   const month = day.slice(0, 7)
   if (month !== currentRecordsMonth) {
     const followCurrentMonth = recordMonth.value === currentRecordsMonth
@@ -566,7 +578,7 @@ onMounted(async () => {
       const saved = result.plan.options
       if (!saved) return
       const checked = checkedRange(saved)
-      Object.assign(options, { ...saved, ...checked })
+      Object.assign(options, { workStart: saved.workStart ?? options.workStart, workEnd: saved.workEnd ?? options.workEnd, ...checked })
       if (saved.since !== checked.since || saved.until !== checked.until) {
         leave.invalidated = true
         return
@@ -765,13 +777,16 @@ async function resolvePending() {
 .leave-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px 24px 20px; }
 .leave-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 20px; }
 /* 工具栏不套卡片，但要与卡片内文字同一条对齐线（左右各 20px，接在页面 24px 内边距之上） */
-.leave-toolbar { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; padding: 4px 20px; }
-.leave-field { display: flex; align-items: center; gap: 8px; }
+.leave-topbar { gap: 10px; }
+.leave-page > .leave-topbar { overflow-x: auto; }
+.leave-topbar .page-scope { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leave-topbar .page-actions { gap: 6px; }
+.leave-topbar .page-actions :deep(.el-button) { padding-inline: 11px; }
+.leave-topbar .page-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.leave-field { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .leave-field-label { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
-.leave-field-reason { flex: 1; min-width: 240px; }
-.leave-field-reason .leave-reason { flex: 1; max-width: 480px; }
-.leave-range { width: 280px; }
-.leave-time { width: 110px; }
+.leave-field :deep(.leave-range) { --el-date-editor-daterange-width: 236px; width: 236px; }
+.leave-field .leave-time { width: 80px; }
 .leave-time-sep { color: var(--text-muted); }
 .leave-login { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border: 1px solid var(--accent-soft); border-radius: var(--radius-md); background: var(--accent-soft); color: var(--ink-soft); font-size: 13px; }
 .leave-login > .el-icon { color: var(--brand-accent); }
@@ -826,7 +841,9 @@ async function resolvePending() {
 .leave-confirm-missing :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
 .leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.leave-detail-head > .leave-record-month { width: 132px; }
+.leave-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.leave-record-actions .leave-record-month { width: 132px; }
+.leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); align-items: start; gap: 12px; }
 .leave-table { width: 100%; }
 .leave-allocation { line-height: 1.9; font-variant-numeric: tabular-nums; }
 .leave-review-table :deep(td .cell) { vertical-align: top; }
@@ -846,5 +863,10 @@ async function resolvePending() {
 @media (max-width: 900px) {
   .leave-stat { flex-basis: 100%; }
   .leave-connect-group { margin-left: 0; }
+  .leave-record-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1240px) {
+  .leave-topbar { gap: 8px; }
+  .leave-topbar .page-scope, .leave-topbar .leave-field-label { display: none; }
 }
 </style>

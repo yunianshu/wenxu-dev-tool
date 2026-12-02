@@ -330,18 +330,21 @@ async function main() {
       const { plan } = await env.service.plan({})
       const legacy = store.load()
       delete legacy.publicPlan.options.monthToDate
+      legacy.publicPlan.options.reason = '旧版默认事由'
       store.save(legacy)
       // 模拟后台重启：同一留存目录上的新服务实例。
       const reborn = setupService(env.data, { appliedEntries: [{ ...plan.entries[0], date: '2026-10-15' }] }, createPlanStore(directory))
       const restored = await reborn.service.restore()
       assert.equal(restored.plan.id, plan.id)
       assert.equal(restored.plan.options.monthToDate, true, '兼容旧版留存的本月至今天范围')
+      assert.equal(Object.hasOwn(restored.plan.options, 'reason'), false, '恢复时丢弃旧版默认事由')
       assert.deepEqual(restored.plan.entries.map(item => [item.date, item.typeName]), [['2026-10-15', plan.entries[0].typeName]])
       const adjusted = await reborn.service.replan({ planId: restored.plan.id, overrides: { '2026-10-15': { countLate: false } } })
       assert.equal(adjusted.plan.entries[0].hours, 1, '恢复后仍可调整计算迟到')
       reborn.changes.appliedEntries = adjusted.plan.entries
       const result = await reborn.service.submit({ planId: restored.plan.id, confirmed: true })
       assert.equal(result.completed, true)
+      assert.equal(reborn.preparedReasons[0].reason, '', '未填写时不能提交旧版默认事由')
       assert.equal(result.plan.rows[0].status, 'covered', '提交后返回平台最新方案，已提交日期不再计入待申请')
       assert.equal(result.plan.entries.length, 0)
       assert.equal((await setupService(env.data, {}, createPlanStore(directory)).service.restore()).plan.entries.length, 0, '提交后留存不再复活已提交条目')
@@ -454,14 +457,15 @@ async function main() {
     assert.deepEqual(env.ledger.load(), [])
     await assert.rejects(env.service.submit({ planId: plan.id, confirmed: true }), /变化/)
   })
-  await test('确认时可按条覆盖请假事由，未覆盖与空值回落默认事由', async () => {
+  await test('确认时可按天或按条填写请假事由，留空提交空事由', async () => {
     const env = setupService(source([card('13'), card('15')], 10))
     const { plan } = await env.service.plan({ reason: '默认事由' })
+    assert.equal(Object.hasOwn(plan.options, 'reason'), false)
     env.changes.appliedEntries = plan.entries
     env.preparedReasons.length = 0
     const result = await env.service.submit({ planId: plan.id, confirmed: true, reasons: { [plan.entries[1].id]: ' 家里有事 ', [plan.entries[0].id]: '', unknown: '方案外条目' } })
     assert.equal(result.completed, true)
-    assert.deepEqual(env.preparedReasons, [{ date: '2026-10-13', reason: '默认事由' }, { date: '2026-10-15', reason: '家里有事' }])
+    assert.deepEqual(env.preparedReasons, [{ date: '2026-10-13', reason: '' }, { date: '2026-10-15', reason: '家里有事' }])
     const strict = setupService()
     const next = (await strict.service.plan({ reason: '默认' })).plan
     await assert.rejects(strict.service.submit({ planId: next.id, confirmed: true, reasons: { [next.entries[0].id]: '长'.repeat(1001) } }), /1000/)

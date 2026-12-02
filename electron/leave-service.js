@@ -63,11 +63,10 @@ const shanghaiDate = (ms = Date.now()) => new Intl.DateTimeFormat('sv-SE', { tim
 
 function normalizeOptions(input = {}, now = Date.now()) {
   const today = shanghaiDate(now)
-  const result = { since: input.since || `${today.slice(0, 7)}-01`, until: input.until || today, workStart: input.workStart || '08:30', workEnd: input.workEnd || '17:30', reason: String(input.reason || '').trim() }
+  const result = { since: input.since || `${today.slice(0, 7)}-01`, until: input.until || today, workStart: input.workStart || '08:30', workEnd: input.workEnd || '17:30' }
   if (!validDate(result.since) || !validDate(result.until) || result.since > result.until || result.until > today) throw new Error('请选择有效的历史日期范围，截止日期不能晚于今天')
   result.monthToDate = input.monthToDate ?? (!input.since && !input.until)
   if (!validTime(result.workStart) || !validTime(result.workEnd) || result.workStart >= result.workEnd) throw new Error('上下班时间应为同一天内的有效时间，且下班晚于上班')
-  if (result.reason.length > 1000) throw new Error('请假事由不能超过 1000 字')
   return result
 }
 
@@ -483,6 +482,7 @@ class LeaveService {
         return { plan: null, notice: '旧方案未核对完整月份，请重新生成请假方案' }
       }
       const options = { ...saved.publicPlan.options }
+      delete options.reason
       if (options.monthToDate == null) {
         // 旧版只保存起止日期。用生成日识别当时的默认范围，恢复后仍能随日期更新。
         const generatedDay = Number.isFinite(saved.publicPlan.createdAt) ? shanghaiDate(saved.publicPlan.createdAt) : ''
@@ -588,7 +588,7 @@ class LeaveService {
         chosen = plan.entries.filter((entry) => wanted.has(entry.date))
         if (!chosen.length) throw new Error('请至少选择一天提交')
       }
-      // 确认时可按天覆盖请假事由：兼容按条目 ID 传入，空值回落默认事由。
+      // 确认时按天填写请假事由，兼容按条目 ID 传入。
       const reasons = {}
       if (input.reasons != null) {
         if (typeof input.reasons !== 'object' || Array.isArray(input.reasons)) throw new Error('请假事由格式不正确')
@@ -616,7 +616,7 @@ class LeaveService {
           const balance = current.balances.find((item) => item.id === result.typeId)
           if (!balance) throw new Error('假期余额已变化，请重新生成方案')
           if (!balance.unlimited && (balance.hours ?? -1) < result.hours) throw new Error('假期余额已不足，请重新生成方案')
-          const prepared = await this.adapter.prepare({ staffId: plan.staffId, entry: result, reason: reasons[result.id] || options.reason })
+          const prepared = await this.adapter.prepare({ staffId: plan.staffId, entry: result, reason: reasons[result.id] ?? '' })
           this.verifyPrepared(result, prepared)
           const marker = { key, staffId: plan.staffId, typeId: result.typeId, date: result.date, typeName: result.typeName, start: result.start, end: result.end, hours: result.hours, at: new Date(this.now()).toISOString() }
           ledger.push(marker)

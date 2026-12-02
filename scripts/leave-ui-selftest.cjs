@@ -162,11 +162,12 @@ async function main() {
       assert.deepEqual(setup.range.value, ['2026-11-01', '2026-11-01'], '非法日期、倒序或未来日期均修正为默认范围')
     }
     state.leave.invalidated = false
-    window.gitReport.leaveRestore = async () => ({ ok: true, plan: { ...plan, options: { since: '2026-10-01', until: '2026-10-15', monthToDate: true, reason: '留存事由' } } })
+    window.gitReport.leaveRestore = async () => ({ ok: true, plan: { ...plan, options: { since: '2026-10-01', until: '2026-10-15', monthToDate: true, workStart: '08:00', workEnd: '17:00', reason: '留存事由' } } })
     app.unmount(); app = mount()
     await vue.nextTick()
     assert.equal(state.leave.plan, null, '后端留存的旧默认范围不能覆盖本月')
-    assert.equal(setup.options.reason, '留存事由', '跨月恢复仍保留其他配置')
+    assert.equal(setup.options.workStart, '08:00', '跨月恢复仍保留工作时间')
+    assert.equal(Object.hasOwn(setup.options, 'reason'), false, '旧版留存的默认事由不会恢复到界面')
     delete window.gitReport.leaveRestore
     clock = Date.parse('2026-10-15T06:00:00Z')
     setup.checkAttendanceRange()
