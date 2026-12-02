@@ -3,6 +3,7 @@
     class="app-shell"
     :class="{
       'is-immersive': state.ui.fullscreen,
+      'is-work-overview': view === 'dashboard',
       'is-sidebar-collapsed': state.ui.sidebarCollapsed,
       'is-sidebar-animatable': sidebarAnimatable,
     }"

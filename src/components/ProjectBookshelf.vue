@@ -107,7 +107,7 @@ async function onBookKey(event, id) {
 .shelf-count button:disabled { opacity: .4; cursor: default; }
 .shelf { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px clamp(10px, 1.65cqi, 26px); }
 .book { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
-.cover { container-type: inline-size; position: relative; isolation: isolate; display: block; width: 100%; aspect-ratio: 240 / 266; overflow: hidden; background: var(--stock); color: var(--print); border: 1px solid color-mix(in srgb, var(--print) 29%, var(--stock)); border-radius: 1px 2px 1px 1px; box-shadow: 1px 2px 0 #8c8e7b80, 2px 4px 4px #373c2119; transform-origin: 8% 97%; transition: transform .18s ease, box-shadow .18s ease; }
+.cover { container-type: inline-size; position: relative; isolation: isolate; display: block; width: 100%; aspect-ratio: 240 / 266; overflow: hidden; background: var(--stock); color: var(--print); border: 1px solid color-mix(in srgb, var(--print) 29%, var(--stock)); border-radius: 1px 2px 1px 1px; box-shadow: 1px 2px 0 #8c8e7b80, 2px 4px 4px #373c2119; transition: box-shadow .18s ease; }
 .cover::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3.8%; z-index: 2; background: color-mix(in srgb, var(--print) 9%, transparent); border-right: 1px solid color-mix(in srgb, var(--print) 24%, transparent); }
 .cover::after { content: ''; position: absolute; inset: 0; opacity: .1; pointer-events: none; mix-blend-mode: multiply; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='115' height='115'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.83' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23545146' filter='url(%23g)' d='M0 0h115v115H0z'/%3E%3C/svg%3E"); }
 .cover img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -130,7 +130,7 @@ async function onBookKey(event, id) {
 .book[aria-pressed=true] .caption { border-bottom: 3px solid var(--book-ink); padding-bottom: 3px; }
 .book[aria-pressed=true] .choice { background: var(--book-ink); color: var(--book-paper); border-radius: 2px; }
 @media (hover: hover) {
-  .book:hover .cover { transform: translateY(-3px) rotate(-.4deg); box-shadow: 2px 5px 6px #373c2133; }
+  .book:hover .cover { box-shadow: 1px 2px 0 #8c8e7b80, 2px 4px 7px #373c2140; }
 }
 @container bookshelf (max-width: 700px) {
   .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 12px; }
@@ -138,6 +138,5 @@ async function onBookKey(event, id) {
 }
 @media (prefers-reduced-motion: reduce) {
   .cover { transition: none; }
-  .book:hover .cover { transform: none; }
 }
 </style>

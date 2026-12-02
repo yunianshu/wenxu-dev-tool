@@ -19,7 +19,7 @@
       </li>
     </ul>
 
-    <el-dialog v-model="dialog" :title="selected ? '发布详情' : '全部发布'" width="min(640px, 92vw)">
+    <el-dialog v-model="dialog" :title="selected ? '发布详情' : '全部发布'" modal-class="bookshelf-overlay" width="min(640px, 92vw)">
       <p class="dialog-project">{{ project.name }}</p>
       <el-descriptions v-if="selected" :column="1" border>
         <el-descriptions-item label="版本">{{ selected.version || '未标记版本' }}</el-descriptions-item>
@@ -29,7 +29,7 @@
         <el-descriptions-item v-if="selected.message" label="说明">{{ selected.message }}</el-descriptions-item>
       </el-descriptions>
       <p v-else-if="emptyText" role="status">{{ emptyText }}</p>
-      <el-table v-else :data="rows" row-key="id" max-height="45vh" size="small" aria-label="当前项目全部发布">
+      <el-table v-else :data="rows" row-key="id" max-height="45vh" size="small" :scrollbar-tabindex="0" aria-label="当前项目全部发布">
         <el-table-column label="时间" min-width="145"><template #default="{ row }">{{ fmtTime(row.startedAt) }}</template></el-table-column>
         <el-table-column label="版本" min-width="90"><template #default="{ row }"><el-button link type="primary" @click="showRecord(row)">{{ row.version || '未标记版本' }}</el-button></template></el-table-column>
         <el-table-column label="环境" min-width="100"><template #default="{ row }">{{ row.targetName || '默认环境' }}</template></el-table-column>

@@ -51,7 +51,7 @@
       </section>
     </div>
 
-    <el-dialog v-if="currentProject" v-model="reviewOpen" title="写复盘" width="min(520px, 92vw)"
+    <el-dialog v-if="currentProject" v-model="reviewOpen" title="写复盘" modal-class="bookshelf-overlay" width="min(520px, 92vw)"
       :close-on-click-modal="false" :show-close="!savingReview" :close-on-press-escape="!savingReview">
       <label class="review-label" for="shelf-review">{{ currentProject.name }}</label>
       <el-input id="shelf-review" v-model="reviewText" type="textarea" :rows="5" :disabled="savingReview"

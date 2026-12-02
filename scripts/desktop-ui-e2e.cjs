@@ -442,9 +442,22 @@ async function main() {
     }
     if (process.argv.includes('--overview-only')) {
       const covers = page.getByRole('group', { name: '项目封面' })
+      await page.setViewportSize({ width: page.viewportSize().width, height: 820 })
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await page.locator('.recent-releases .release').first().waitFor()
+      const shelfSize = () => page.locator('.content-area').evaluate(main => ({
+        scrolls: main.scrollHeight > main.clientHeight,
+        scrollbar: getComputedStyle(main).scrollbarWidth,
+        cover: main.querySelector('.cover').getBoundingClientRect().width,
+      }))
+      const withHistory = await shelfSize()
       await covers.getByRole('button', { name: '组件文档站', exact: true }).click()
       await page.getByRole('heading', { name: '组件文档站', exact: true }).waitFor()
       await page.getByText('暂无发布记录', { exact: true }).waitFor()
+      const withoutHistory = await shelfSize()
+      assert(withHistory.scrolls && !withoutHistory.scrolls, '覆盖内容刚好超出和刚好放得下两种高度')
+      assert.equal(withHistory.scrollbar, 'none', '书架滚动条隐藏')
+      assert.equal(withHistory.cover, withoutHistory.cover, '滚动状态改变时封面宽度稳定')
       await page.getByRole('button', { name: /^写复盘.*1 条知识记录/ }).click()
       await page.getByRole('dialog').getByRole('textbox').fill('组件文档站的书架复盘')
       await page.getByRole('button', { name: '保存复盘', exact: true }).click()
