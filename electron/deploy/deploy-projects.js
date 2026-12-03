@@ -58,6 +58,7 @@ function normalizeDb(raw) {
     container: String(d.container ?? '').trim(),
     name: String(d.name ?? '').trim(),
     user: String(d.user ?? '').trim(),
+    keepBackups: Number.isInteger(d.keepBackups) && d.keepBackups >= 1 && d.keepBackups <= 50 ? d.keepBackups : null,
   }
 }
 

@@ -203,6 +203,11 @@
             <el-input v-model="activeTarget.db.user" placeholder="用户(可选)" style="width: 130px" :disabled="!activeTarget.db.enabled" />
           </div>
           </template>
+          <div class="f-row">
+            <span class="f-label">数据库备份保留</span>
+            <el-input-number v-model="activeTarget.db.keepBackups" :min="1" :max="50" :step-strictly="true" :placeholder="String(form.deploy.keepBackups ?? 10)" controls-position="right" style="width: 90px" />
+            <span class="f-mini">份，留空时沿用部署选项</span>
+          </div>
         </template>
               </el-card>
 

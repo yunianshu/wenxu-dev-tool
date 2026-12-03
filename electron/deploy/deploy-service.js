@@ -339,6 +339,7 @@ function buildDeployArgs(project, target, pack, version) {
     args.push('--no-health')
   }
   args.push('--keep-releases', String(d.keepReleases ?? 10), '--keep-backups', String(d.keepBackups ?? 10))
+  if (target.db?.keepBackups != null) args.push('--keep-db-backups', String(target.db.keepBackups))
   args.push(d.deleteUploadAfterSuccess ? '--delete-upload' : '--keep-upload')
   // 多环境项目留存原始发布包：环境同步据此把已验证的版本原样搬到其他环境
   if (keepsReleasePackage(project)) args.push('--keep-package')

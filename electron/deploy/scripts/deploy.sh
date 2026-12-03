@@ -42,6 +42,7 @@ OPENCLAW_SYNC=0
 BACKUP_CODE=1 BACKUP_DB=0 DB_TYPE="postgres" DB_CONTAINER="" DB_SERVICE="" DB_NAME="" DB_USER=""
 AUTO_ROLLBACK=1 HEALTH_URL="" HEALTH_TIMEOUT=90 HEALTH_INTERVAL=3
 KEEP_RELEASES=10 KEEP_BACKUPS=10 DELETE_UPLOAD=1
+KEEP_DB_BACKUPS=""
 BOOTSTRAP_JAVA=0 BOOTSTRAP_PGDUMP=0
 KEEP_PACKAGE=0
 
@@ -79,6 +80,7 @@ while [ $# -gt 0 ]; do
     --no-health)       HEALTH_URL=""; shift ;;
     --keep-releases) KEEP_RELEASES="$2"; shift 2 ;;
     --keep-backups)  KEEP_BACKUPS="$2"; shift 2 ;;
+    --keep-db-backups) KEEP_DB_BACKUPS="$2"; shift 2 ;;
     --delete-upload) DELETE_UPLOAD=1; shift ;;
     --keep-upload)   DELETE_UPLOAD=0; shift ;;
     --keep-package)  KEEP_PACKAGE=1; shift ;;
@@ -94,6 +96,9 @@ if [ -n "$PROJECT_NAME" ]; then
   export COMPOSE_PROJECT_NAME="$PROJECT_NAME"
 fi
 if [ -n "$RELEASE_ID" ]; then [[ "$RELEASE_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.+~-]*$ ]] || fail_now "版本目录无效"; fi
+if [ -n "$KEEP_DB_BACKUPS" ]; then
+  [[ "$KEEP_DB_BACKUPS" =~ ^([1-9]|[1-4][0-9]|50)$ ]] || fail_now "数据库备份保留数须为 1 到 50"
+fi
 
 # ───────────────────────── 全局状态 ─────────────────────────
 APP_HOME="$HOME_DIR"
@@ -107,9 +112,11 @@ LOCK_ACQUIRED=0
 OLD_RELEASE=""
 OLD_CURRENT_NAME=""   # 脚本部署：升级前的 CURRENT 指向（回滚目标）
 NEW_RELEASE=""
+DB_BACKUP_PENDING=""
 TS="$(date +%Y%m%d_%H%M%S)"
 
 cleanup() {
+  if [ -n "$DB_BACKUP_PENDING" ]; then rm -f -- "$DB_BACKUP_PENDING"; fi
   [ "$LOCK_ACQUIRED" = "1" ] && rm -rf "$LOCK_DIR" 2>/dev/null
   return 0
 }
@@ -612,23 +619,26 @@ backup_db() {
   fi
   mkdir -p "$BACKUPS"
   local out="$BACKUPS/db_${TS}.sql"
+  DB_BACKUP_PENDING="$out.partial"
   case "$DB_TYPE" in
     postgres)
-      docker exec "$DB_CONTAINER" pg_dump -U "${DB_USER:-postgres}" "$DB_NAME" > "$out" \
+      (umask 077; docker exec "$DB_CONTAINER" pg_dump -U "${DB_USER:-postgres}" "$DB_NAME" > "$DB_BACKUP_PENDING") \
         || fail_rollback "PostgreSQL 备份失败（容器: $DB_CONTAINER 库: $DB_NAME）"
       ;;
     mysql)
       if [ -n "$DB_USER" ]; then
-        docker exec "$DB_CONTAINER" mysqldump -u"$DB_USER" "$DB_NAME" > "$out" \
+        (umask 077; docker exec "$DB_CONTAINER" mysqldump -u"$DB_USER" "$DB_NAME" > "$DB_BACKUP_PENDING") \
           || fail_rollback "MySQL 备份失败（容器: $DB_CONTAINER 库: $DB_NAME）"
       else
         # 未配置用户时使用容器内 MYSQL_ROOT_PASSWORD 环境变量
-        docker exec "$DB_CONTAINER" sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" "$0"' "$DB_NAME" > "$out" \
+        (umask 077; docker exec "$DB_CONTAINER" sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" "$0"' "$DB_NAME" > "$DB_BACKUP_PENDING") \
           || fail_rollback "MySQL 备份失败（容器: $DB_CONTAINER 库: $DB_NAME）"
       fi
       ;;
     *) fail_rollback "不支持的数据库类型: $DB_TYPE" ;;
   esac
+  mv -T -- "$DB_BACKUP_PENDING" "$out" || fail_rollback "保存数据库备份失败"
+  DB_BACKUP_PENDING=""
   ok "数据库已备份: $out"
 }
 
@@ -647,7 +657,8 @@ backup_compose_db() {
   container="$1"
   mkdir -p "$BACKUPS"
   out="$BACKUPS/db_${TS}.sql"
-  if ! (umask 077; docker exec -i "$container" sh -s -- "$DB_TYPE" > "$out" <<'DB_BACKUP'
+  DB_BACKUP_PENDING="$out.partial"
+  if ! (umask 077; docker exec -i "$container" sh -s -- "$DB_TYPE" > "$DB_BACKUP_PENDING" <<'DB_BACKUP'
 read_setting() {
   value=$(printenv "$1" 2>/dev/null || true)
   if [ -n "$value" ]; then printf '%s' "$value"; return; fi
@@ -680,9 +691,10 @@ case "$1" in
 esac
 DB_BACKUP
   ); then
-    rm -f "$out"
     fail_rollback "当前项目数据库备份失败，已停止发布（运行版本未变）"
   fi
+  mv -T -- "$DB_BACKUP_PENDING" "$out" || fail_rollback "保存数据库备份失败"
+  DB_BACKUP_PENDING=""
   ok "当前项目数据库已备份: $out"
 }
 
@@ -794,12 +806,17 @@ remove_expired_plminsight_images() {
 
 cleanup_backups() {
   [ -d "$BACKUPS" ] || return 0
-  # 代码备份与数据库备份分别保留 KEEP_BACKUPS 份
   ls -1t "$BACKUPS"/app_*.tar.gz 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | while read -r f; do
     rm -f "$f"; log "清理旧代码备份: $(basename "$f")"
   done
-  ls -1t "$BACKUPS"/db_*.sql 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | while read -r f; do
-    rm -f "$f"; log "清理旧数据库备份: $(basename "$f")"
+  cleanup_db_backups
+}
+
+cleanup_db_backups() {
+  local keep="${KEEP_DB_BACKUPS:-$KEEP_BACKUPS}"
+  ls -1t "$BACKUPS"/db_*.sql 2>/dev/null | tail -n +$((keep + 1)) | while IFS= read -r f; do
+    if rm -f -- "$f"; then log "清理旧数据库备份: $(basename "$f")"
+    else warn "清理旧数据库备份失败: $(basename "$f")"; fi
   done
 }
 

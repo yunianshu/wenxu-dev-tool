@@ -311,7 +311,7 @@ test('自定义：前导 / 锚定项目根，不误伤深层同名目录', () =>
         id: 't1', name: '测试', remotePath: '/opt/apps/demo',
         health: { enabled: true, url: 'http://x', timeout: 30, interval: 2 },
         // 数据库备份配置按部署目标存放（数据库实例随环境不同）
-        db: { enabled: true, type: 'postgres', container: 'pg', name: 'db', user: 'u' },
+        db: { enabled: true, type: 'postgres', container: 'pg', name: 'db', user: 'u', keepBackups: 3 },
       }],
     }
     const args = buildDeployArgs(
@@ -340,6 +340,8 @@ test('自定义：前导 / 锚定项目根，不误伤深层同名目录', () =>
     assert.strictEqual(args[args.indexOf('--db-name') + 1], 'db', '库名应取当前目标')
     assert.strictEqual(args[args.indexOf('--db-type') + 1], 'postgres')
     assert.strictEqual(args[args.indexOf('--db-user') + 1], 'u')
+    assert.strictEqual(args[args.indexOf('--keep-db-backups') + 1], '3')
+    assert.strictEqual(args[args.indexOf('--keep-backups') + 1], '5')
   })
 
   test('数据库备份配置按环境独立：各目标各自读取、不串台', () => {
@@ -347,7 +349,7 @@ test('自定义：前导 / 锚定项目根，不误伤深层同名目录', () =>
       name: 'demo',
       deploy: { backupCode: true, autoRollback: true, deleteUploadAfterSuccess: true, keepReleases: 5, keepBackups: 5 },
       targets: [
-        { id: 't1', name: '测试', remotePath: '/opt/apps/demo-test', health: { enabled: false }, db: { enabled: true, type: 'postgres', container: 'pg-test', name: 'db_test', user: 'ut' } },
+        { id: 't1', name: '测试', remotePath: '/opt/apps/demo-test', health: { enabled: false }, db: { enabled: true, type: 'postgres', container: 'pg-test', name: 'db_test', user: 'ut', keepBackups: 3 } },
         { id: 't2', name: '生产', remotePath: '/opt/apps/demo-prod', health: { enabled: false }, db: { enabled: false, type: 'postgres', container: '', name: '', user: '' } },
       ],
     }
@@ -355,8 +357,10 @@ test('自定义：前导 / 锚定项目根，不误伤深层同名目录', () =>
     const argsProd = buildDeployArgs(p, p.targets[1], { fileName: 'a.zip', sha256: 'c'.repeat(64) }, '1.0.0')
     assert.strictEqual(argsTest[argsTest.indexOf('--db-container') + 1], 'pg-test', '测试环境取自身容器名')
     assert.strictEqual(argsTest[argsTest.indexOf('--db-name') + 1], 'db_test')
+    assert.strictEqual(argsTest[argsTest.indexOf('--keep-db-backups') + 1], '3')
     assert.ok(argsProd.includes('--no-backup-db'), '未启用备份的环境不得执行数据库备份')
     assert.ok(!argsProd.includes('--db-container'), '生产环境不得带上测试环境的数据库参数')
+    assert.ok(!argsProd.includes('--keep-db-backups'), '生产环境应沿用自己的备份保留设置')
   })
 
   // ═══════════ 部署形态：compose 文件名兼容 ═══════════

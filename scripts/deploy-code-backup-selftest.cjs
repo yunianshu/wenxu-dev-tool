@@ -106,6 +106,32 @@ echo '错误：备份失败后仍继续发布'; exit 99`)
   result = run(full, 'BACKUP_CODE=0; PACKAGE=missing.zip; backup_code')
   assert.equal(result.status, 0, result.stdout + result.stderr)
   console.log('PASS 真实代码备份：新包规则首次接管、配置/业务文件保留、独立数据库备份、失败详情和清理、未配置时完整备份')
+
+  const retention = { dir: path.join(root, 'retention'), old: full.old }
+  retention.home = path.join(retention.dir, 'home')
+  const backups = path.join(retention.home, 'backups')
+  for (let n = 1; n <= 5; n += 1) {
+    for (const file of [`db_${n}.sql`, `app_${n}.tar.gz`]) {
+      write(backups, file, '完整备份')
+      fs.utimesSync(path.join(backups, file), 10 * n, 10 * n)
+    }
+  }
+  result = run(retention, 'KEEP_BACKUPS=4; cleanup_backups')
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.deepStrictEqual(fs.readdirSync(backups).filter(file => file.startsWith('db_')).sort(), ['db_2.sql', 'db_3.sql', 'db_4.sql', 'db_5.sql'])
+  result = run(retention, 'KEEP_BACKUPS=4; KEEP_DB_BACKUPS=3; cleanup_backups')
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const retained = ['app_2.tar.gz', 'app_3.tar.gz', 'app_4.tar.gz', 'app_5.tar.gz', 'db_3.sql', 'db_4.sql', 'db_5.sql']
+  assert.deepStrictEqual(fs.readdirSync(backups).sort(), retained)
+
+  result = run(retention, `KEEP_BACKUPS=4; KEEP_DB_BACKUPS=3
+BACKUP_DB=1; DB_CONTAINER=database; DB_NAME=app; DB_USER=app
+docker() { printf '未完成转储'; return 2; }
+backup_db
+exit 99`)
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.deepStrictEqual(fs.readdirSync(backups).sort(), retained, '失败转储应保留原来的三份备份')
+  console.log('PASS 数据库保留份数按环境覆盖，代码备份独立计数，转储失败不替换已有备份')
 }
 
 main().catch(e => { console.error(e); process.exitCode = 1 }).finally(() => {
