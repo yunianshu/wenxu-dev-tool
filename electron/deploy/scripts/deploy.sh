@@ -813,7 +813,15 @@ cleanup_backups() {
 }
 
 cleanup_db_backups() {
-  local keep="${KEEP_DB_BACKUPS:-$KEEP_BACKUPS}"
+  local keep="$KEEP_DB_BACKUPS" policy="$SHARED/keep-db-backups"
+  # 保留目标机的默认值，兼容仍未传数据库保留参数的发布客户端。
+  if [ -z "$keep" ] && { [ -e "$policy" ] || [ -L "$policy" ]; }; then
+    if [ -L "$policy" ] || [ ! -f "$policy" ] || ! keep=$(cat -- "$policy") || ! [[ "$keep" =~ ^([1-9]|[1-4][0-9]|50)$ ]]; then
+      warn "数据库备份保留配置无效，跳过数据库备份清理"
+      return 0
+    fi
+  fi
+  keep="${keep:-$KEEP_BACKUPS}"
   ls -1t "$BACKUPS"/db_*.sql 2>/dev/null | tail -n +$((keep + 1)) | while IFS= read -r f; do
     if rm -f -- "$f"; then log "清理旧数据库备份: $(basename "$f")"
     else warn "清理旧数据库备份失败: $(basename "$f")"; fi

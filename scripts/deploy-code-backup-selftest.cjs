@@ -118,8 +118,19 @@ echo '错误：备份失败后仍继续发布'; exit 99`)
   }
   result = run(retention, 'KEEP_BACKUPS=4; cleanup_backups')
   assert.equal(result.status, 0, result.stdout + result.stderr)
-  assert.deepStrictEqual(fs.readdirSync(backups).filter(file => file.startsWith('db_')).sort(), ['db_2.sql', 'db_3.sql', 'db_4.sql', 'db_5.sql'])
-  result = run(retention, 'KEEP_BACKUPS=4; KEEP_DB_BACKUPS=3; cleanup_backups')
+  const fourDumps = ['db_2.sql', 'db_3.sql', 'db_4.sql', 'db_5.sql']
+  const listDumps = () => fs.readdirSync(backups).filter(file => file.startsWith('db_')).sort()
+  assert.deepStrictEqual(listDumps(), fourDumps)
+  write(retention.home, 'shared/keep-db-backups', 'invalid\n')
+  result = run(retention, 'KEEP_BACKUPS=3; cleanup_db_backups')
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /数据库备份保留配置无效/)
+  assert.deepStrictEqual(listDumps(), fourDumps)
+  write(retention.home, 'shared/keep-db-backups', '3\n')
+  result = run(retention, 'KEEP_BACKUPS=4; KEEP_DB_BACKUPS=4; cleanup_db_backups')
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.deepStrictEqual(listDumps(), fourDumps)
+  result = run(retention, 'KEEP_BACKUPS=4; cleanup_backups')
   assert.equal(result.status, 0, result.stdout + result.stderr)
   const retained = ['app_2.tar.gz', 'app_3.tar.gz', 'app_4.tar.gz', 'app_5.tar.gz', 'db_3.sql', 'db_4.sql', 'db_5.sql']
   assert.deepStrictEqual(fs.readdirSync(backups).sort(), retained)
@@ -131,7 +142,7 @@ backup_db
 exit 99`)
   assert.equal(result.status, 1, result.stdout + result.stderr)
   assert.deepStrictEqual(fs.readdirSync(backups).sort(), retained, '失败转储应保留原来的三份备份')
-  console.log('PASS 数据库保留份数按环境覆盖，代码备份独立计数，转储失败不替换已有备份')
+  console.log('PASS 数据库保留份数按环境覆盖，兼容服务器默认值，代码备份独立计数，转储失败不替换已有备份')
 }
 
 main().catch(e => { console.error(e); process.exitCode = 1 }).finally(() => {
