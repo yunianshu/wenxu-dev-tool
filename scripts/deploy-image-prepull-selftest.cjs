@@ -1,4 +1,4 @@
-/** 真实 Bash 验证镜像预拉取与脚本部署；用隔离 Docker 桩，不访问网络或服务器。 */
+/** 通过真实 Bash 验证镜像处理和脚本部署，Docker 调用使用隔离桩。 */
 const assert = require('assert'), fs = require('fs'), path = require('path'), os = require('os')
 const { spawnSync } = require('child_process')
 const repo = path.resolve(__dirname, '..')
@@ -282,7 +282,56 @@ bash ${quote(posix(deployFile))} deploy --mode script --app secwatch --home ${qu
     assert.strictEqual(fs.readFileSync(path.join(home, 'CURRENT'), 'utf8').trim(), versionDir, '版本指针应指向新发布包')
   })
 
-  console.log(`镜像预拉取自测：${passed} 项通过（真实 Bash，隔离 Docker 与网络）`)
+  test('PlmInsight 清理过期镜像时保护当前版本、可回滚版本和容器引用', () => {
+    const home = path.join(root, 'image-retention')
+    const rollback = path.join(home, 'releases', '1.2.80-0123456789ab')
+    const current = path.join(home, 'releases', '1.2.91')
+    const wrapper = path.join(home, 'check.sh')
+    write(path.join(rollback, 'docker-compose.yml'), 'plminsight-cache-api:1.2.80-aaaaaaa\n')
+    write(path.join(current, 'docker-compose.yml'), 'plminsight-cache-api:1.2.91-bbbbbbb\n')
+    write(wrapper, `#!/usr/bin/env bash
+set -- inspect --app PlmInsight --home ${quote(posix(home))}
+source ${quote(posix(lib))}
+CURRENT=${quote(posix(current))}
+NEW_RELEASE="$CURRENT"
+docker() {
+  case "$1 $2" in
+    'ps -a') printf '%s\\n' "\${OWNER:-$CURRENT}" ;;
+    'compose -f') cat docker-compose.yml ;;
+    'image ls')
+      printf 'sha256:%064d plminsight-cache-api:1.2.%s\\n' 1 80-aaaaaaa 2 91-bbbbbbb 3 60-ccccccc 4 61-ddddddd 5 62-eeeeeee
+      printf 'sha256:%064d plminsight-cache-api:latest\\n' 6
+      ;;
+    'image inspect')
+      case "\${!#}" in
+        *3) echo plminsight-cache-api:1.2.60-ccccccc ;;
+        *4) echo plminsight-cache-api:1.2.61-ddddddd ;;
+        *5) printf '%s\\n' plminsight-cache-api:1.2.62-eeeeeee another-project:stable ;;
+        *) return 99 ;;
+      esac
+      ;;
+    'ps -aq') if [[ "\${!#}" = *4 ]]; then echo stopped-container; fi ;;
+    'image rm') [ "$3" = --no-prune ] && [ "$4" = "$(printf 'sha256:%064d' 3)" ] || exit 98 ;;
+    *) return 99 ;;
+  esac
+}
+eligible=$(list_expired_plminsight_images) || exit 91
+remove_expired_plminsight_images <<< "$eligible"
+APP_NAME=OtherProject
+[ -z "$(list_expired_plminsight_images)" ] || exit 92
+APP_NAME=PlmInsight
+OWNER="$APP_HOME/other-project"
+if list_expired_plminsight_images; then exit 93; fi
+unset OWNER
+mv ${quote(posix(path.join(rollback, 'docker-compose.yml')))} ${quote(posix(path.join(rollback, 'unavailable.yml')))}
+if list_expired_plminsight_images; then exit 94; fi
+exit 0
+`)
+    const output = execute(wrapper)
+    assert.deepStrictEqual(output.match(/已清理过期镜像 .+$/gm), ['已清理过期镜像 plminsight-cache-api:1.2.60-ccccccc'])
+  })
+
+  console.log(`发布镜像自测：${passed} 项通过（真实 Bash，隔离 Docker 与网络）`)
 } catch (error) {
   if (recordBefore) {
     const reproduction = path.join(repo, '.sdd/bugs/image502/reproduction-before.txt')

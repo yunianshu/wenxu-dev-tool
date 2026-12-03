@@ -739,6 +739,59 @@ cleanup_releases() {
   done
 }
 
+list_expired_plminsight_images() {
+  [ "${APP_NAME,,}" = plminsight ] || return 0
+  local release images retained='' current owners owner candidates id ref tags
+  local image_pattern='^plminsight-cache-api:[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z][0-9A-Za-z.-]*)?-[a-f0-9]{7}$'
+  current=$(readlink -f -- "$CURRENT") || return 1
+  [ -d "$current" ] && [ "$current" = "$(readlink -f -- "$NEW_RELEASE")" ] || return 1
+
+  # 固定的镜像仓库和 Compose 项目标识属于 PlmInsight 发布链。其他目录运行同名项目时跳过。
+  owners=$(docker ps -a --filter 'label=com.docker.compose.project=plminsight' \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}') || return 1
+  [ -n "$owners" ] || return 1
+  while IFS= read -r owner; do
+    [ "$(readlink -f -- "$owner")" = "$current" ] || return 1
+  done <<< "$owners"
+
+  # 直接读取保留版本实际引用的镜像，兼容同一版本多次发布与带运行 ID 的目录。
+  for release in "$RELEASES"/*; do
+    [ -d "$release" ] || continue
+    [ ! -L "$release" ] && [ -f "$release/$COMPOSE_FILE" ] || return 1
+    images=$(cd "$release" && docker compose -f "$COMPOSE_FILE" config --images) || return 1
+    printf '%s\n' "$images" | grep -Eq "$image_pattern" || return 1
+    retained+="$images"$'\n'
+  done
+  [ -n "$retained" ] || return 1
+
+  candidates=$(docker image ls --no-trunc --filter 'reference=plminsight-cache-api:*' \
+    --filter 'label=com.docker.compose.project=plminsight' \
+    --filter 'label=com.docker.compose.service=cache-api' \
+    --format '{{.ID}} {{.Repository}}:{{.Tag}}') || return 1
+  while read -r id ref; do
+    [[ "$id" =~ ^sha256:[a-f0-9]{64}$ && "$ref" =~ $image_pattern ]] || continue
+    printf '%s' "$retained" | grep -Fxq -- "$ref" && continue
+    tags=$(docker image inspect --format '{{range .RepoTags}}{{println .}}{{end}}' "$id" 2>/dev/null) || continue
+    [ "$tags" = "$ref" ] || continue
+    printf '%s %s\n' "$id" "$ref"
+  done <<< "$candidates"
+}
+
+remove_expired_plminsight_images() {
+  local id ref containers
+  while read -r id ref; do
+    [ -n "$id" ] || continue
+    containers=$(docker ps -aq --filter "ancestor=$id") || { warn "无法核验镜像引用，跳过 $ref"; continue; }
+    [ -z "$containers" ] || continue
+    # 用完整镜像 ID，Docker 拒绝移除仍被容器引用或新增别名的镜像。
+    if docker image rm --no-prune "$id" >/dev/null; then
+      log "已清理过期镜像 $ref"
+    else
+      warn "清理过期镜像失败 $ref"
+    fi
+  done
+}
+
 cleanup_backups() {
   [ -d "$BACKUPS" ] || return 0
   # 代码备份与数据库备份分别保留 KEEP_BACKUPS 份
@@ -1036,6 +1089,12 @@ do_deploy() {
   ok "current -> releases/$VERSION"
 
   cleanup_releases
+  local expired_images
+  if expired_images=$(list_expired_plminsight_images); then
+    remove_expired_plminsight_images <<< "$expired_images"
+  else
+    warn "无法完整确认 PlmInsight 的可回滚镜像，跳过镜像清理"
+  fi
   cleanup_backups
   cleanup_packages
   dispose_upload "${RELEASE_ID:-$VERSION}"
