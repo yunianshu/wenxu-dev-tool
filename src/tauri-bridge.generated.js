@@ -251,6 +251,8 @@ contextBridge.exposeInMainWorld('gitReport', {
   leaveSubmit: (payload) => ipcRenderer.invoke('leave:submit', toPlain(payload)),
   leaveResolve: (payload) => ipcRenderer.invoke('leave:resolve', toPlain(payload)),
   // ─── 一键填报模块（Git 提交 → 工时计划 → 禅道任务工时） ───
+  // 某天北森首打卡对应的上班时间档位（读不到时 startTime 为空，页面沿用默认值）
+  fillFirstCard: (date) => ipcRenderer.invoke('fill:firstCard', String(date)),
   fillPlan: (payload) => ipcRenderer.invoke('fill:plan', toPlain(payload)),
   fillSubmit: (payload) => ipcRenderer.invoke('fill:submit', toPlain(payload)),
   fillLog: (limit) => ipcRenderer.invoke('fill:log', limit),

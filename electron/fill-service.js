@@ -68,6 +68,18 @@ function isCrossDay(startTime, endTime) {
   return hm(endTime) < hm(startTime)
 }
 
+/**
+ * 北森首打卡 → 上班时间档位（30 分钟）：尾数不满 16 分钟舍去、满 16 分钟进位
+ * （08:45 到岗仍按 08:30，08:46 起按 09:00），且不早于默认上班时间——早到照旧从
+ * 默认时间起算。firstCard 为空或非法时返回空串。
+ */
+function workStartForCard(firstCard, workStart) {
+  if (!validHM(firstCard)) return ''
+  const base = validHM(workStart) ? hm(workStart) : hm('08:30')
+  const start = Math.min(Math.max(Math.floor((hm(firstCard) + 14) / 30) * 30, base), 23 * 60 + 30)
+  return `${String(Math.floor(start / 60)).padStart(2, '0')}:${String(start % 60).padStart(2, '0')}`
+}
+
 // ─── 按项目聚合（一个项目一条工时记录，内容为简洁编号列表） ───
 
 /** Conventional Commits 前缀剥离（与活动报告「复制」按钮的口径一致） */
@@ -1171,6 +1183,7 @@ module.exports = {
   workMinutes,
   resolveEndTime,
   isCrossDay,
+  workStartForCard,
   stripPrefix,
   distributeByProject,
   parseTimedLines,

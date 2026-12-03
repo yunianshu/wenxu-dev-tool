@@ -188,6 +188,7 @@ class ItalentEmbedded {
 
   read(options) { return this.evaluate('read', options) }
   records(options) { return this.evaluate('records', options) }
+  attendance(options) { return this.evaluate('attendance', options) }
   prepare(options) { return this.evaluate('prepare', options) }
   apply(options) { return this.evaluate('apply', options) }
 

@@ -60,6 +60,8 @@ const SUITES = [
   'git-recent-commits-selftest.cjs',
   'fill-report-selftest.cjs',
   'fill-consistency-selftest.cjs',
+  // 一键填报界面：按北森首打卡自动带出上班时间的状态流转（挂载真实 Vue setup，桩 IPC）
+  'fill-ui-selftest.cjs',
   'leave-selftest.cjs',
   'leave-ui-selftest.cjs',
   'harness-defaults-selftest.cjs',

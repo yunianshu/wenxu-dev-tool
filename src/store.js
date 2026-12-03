@@ -138,6 +138,8 @@ export const state = reactive({
     plan: null, // 最近一次 fill:plan 结果（planned/tasks/bindings 等）
     date: '', // 填报日期 YYYY-MM-DD
     startTime: '', // 实际上班时间 HH:MM（空则用设置页默认）
+    startTimePickedFor: '', // 手动选择上班时间时所在的填报日期；该日期内不再被北森首打卡覆盖
+    startTimeAuto: null, // { date, card }：当前上班时间由北森首打卡自动带出（card 为首打卡 HH:MM）；null=非自动值
     endTime: '', // 下班/加班结束时间 HH:MM（空则取点击生成报告的时刻；早于上班时间按次日跨夜）
     selectedIds: null, // 所选填报项目 id 数组；null=尚未选择过（首次进入按已绑定项目自动选中）
     running: false, // 生成/提交进行中

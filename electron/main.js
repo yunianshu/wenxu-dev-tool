@@ -22,7 +22,7 @@ const deployHistory = require('./deploy/history')
 const releaseNotes = require('./deploy/release-notes')
 const aiDeploy = require('./deploy/ai-deploy')
 const fillService = require('./fill-service')
-const { LeaveService, createFileLedger, createPlanStore, readLeaveRecords } = require('./leave-service')
+const { LeaveService, createFileLedger, createPlanStore, readLeaveRecords, readFirstCard } = require('./leave-service')
 const { ItalentBrowser, ATTENDANCE_URL } = require('./italent-browser')
 const { ItalentEmbedded, ItalentBookmarklet } = require('./italent-embedded')
 const { ItalentAdapter } = require('./italent-adapter')
@@ -937,6 +937,17 @@ function registerIpc() {
   }
 
   // ─── 一键填报模块（Git 提交 → 工时计划 → 禅道任务工时） ───
+  // 读某天北森首打卡并换算成上班时间档位：填报页进页面、改日期时自动带出。
+  // 复用一键请假的通道；未连接或读不到时由页面沿用默认值，不阻断填报。
+  ipcMain.handle('fill:firstCard', async (_e, date) => {
+    try {
+      const firstCard = await readFirstCard(leaveAdapter, String(date || ''))
+      const workStart = (store.load().zentao || {}).workStart
+      return { ok: true, date: String(date || ''), firstCard, startTime: firstCard ? fillService.workStartForCard(firstCard, workStart) : '' }
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) }
+    }
+  })
   ipcMain.handle('fill:plan', async (_e, payload) => {
     try {
       return { ok: true, ...(await fillService.plan(payload)) }

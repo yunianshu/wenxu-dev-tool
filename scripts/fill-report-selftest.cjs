@@ -188,6 +188,27 @@ await test('isCrossDay：终点早于上班时间即按次日跨夜', () => {
   assert.strictEqual(fill.isCrossDay('20:00', '04:00'), true)   // 夜班
 })
 
+await test('workStartForCard：北森首打卡按 30 分钟档位带出上班时间，08:45 仍按 08:30、08:46 起进位', () => {
+  // 默认 08:30：尾数不满 16 分钟舍去（与请假侧 15 分钟容忍同界），满 16 分钟进位
+  const expected = { '07:50': '08:30', '08:13': '08:30', '08:30': '08:30', '08:44': '08:30', '08:45': '08:30', '08:46': '09:00', '08:47': '09:00', '09:00': '09:00', '09:15': '09:00', '09:16': '09:30', '13:31': '13:30', '13:45': '13:30', '13:46': '14:00' }
+  for (const [card, start] of Object.entries(expected)) assert.strictEqual(fill.workStartForCard(card, '08:30'), start, `首打卡 ${card}`)
+})
+
+await test('workStartForCard：早到不早于默认上班时间；默认值缺失或不在档位上时以默认值为下限', () => {
+  assert.strictEqual(fill.workStartForCard('06:05', '08:30'), '08:30')            // 很早到也照旧从 08:30 起算
+  assert.strictEqual(fill.workStartForCard('08:30', undefined), '08:30')        // 老配置没有 workStart
+  assert.strictEqual(fill.workStartForCard('08:40', '08:45'), '08:45')           // 默认 08:45：早到按下限
+  assert.strictEqual(fill.workStartForCard('09:10', '08:45'), '09:00')           // 默认 08:45：迟到仍按实际档位
+})
+
+await test('workStartForCard：空值/非法首打卡返回空串；深夜档位不越过当天', () => {
+  assert.strictEqual(fill.workStartForCard('', '08:30'), '')
+  assert.strictEqual(fill.workStartForCard(undefined, '08:30'), '')
+  assert.strictEqual(fill.workStartForCard('25:99', '08:30'), '')
+  assert.strictEqual(fill.workStartForCard('23:50', '08:30'), '23:30')
+  assert.ok(fill.workStartForCard('23:50') <= '23:59')
+})
+
 await test('用户场景复现：昨天 08:30 上班、次日 00:30 加班结束 → 15h（而非 8h）', () => {
   const list = fill.distributeByProject([
     { time: '09:12', msg: 'feat: A', projectId: 'p1', projectName: 'P1' },

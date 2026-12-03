@@ -100,6 +100,19 @@ async function readLeaveRecords(adapter, input, now = Date.now()) {
 function activeLeave(leave) {
   return ['1', '2'].includes(leave.status) && leave.revocation !== '已销假'
 }
+
+/**
+ * 某天的考勤首打卡 HH:MM（供一键填报自动带出上班时间）：只读当天出勤列表。
+ * 当天没有记录、还没打卡，或首打卡不在当天（跨夜班次）时返回空串，由调用方沿用默认值。
+ */
+async function readFirstCard(adapter, date, now = Date.now()) {
+  if (!validDate(date) || date > shanghaiDate(now)) throw new Error('请选择有效的考勤日期')
+  const { attendance } = await adapter.attendance({ since: date, until: date })
+  const rows = (Array.isArray(attendance) ? attendance : []).filter((row) => row?.date === date)
+  if (rows.length > 1) throw new Error('同一天存在多条出勤记录，请在北森核对')
+  const firstCard = String(rows[0]?.firstCard || '')
+  return firstCard.slice(0, 10) === date && validTime(firstCard.slice(11, 16)) ? firstCard.slice(11, 16) : ''
+}
 const overlap = (a, b, c, d) => a < d && c < b
 const entryKey = (staffId, entry) => [staffId, entry.typeId, entry.start, entry.end].join('|')
 const preparedKey = (entry) => JSON.stringify([entry.typeId, entry.start, entry.end, entry.hours])
@@ -683,4 +696,4 @@ class LeaveService {
   }
 }
 
-module.exports = { LeaveService, createFileLedger, createPlanStore, buildPlan, normalizeOptions, readLeaveRecords, stamp, fingerprint }
+module.exports = { LeaveService, createFileLedger, createPlanStore, buildPlan, normalizeOptions, readLeaveRecords, readFirstCard, stamp, fingerprint }

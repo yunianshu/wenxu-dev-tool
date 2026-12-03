@@ -4,7 +4,7 @@ const vm = require('node:vm')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { LeaveService, createFileLedger, createPlanStore, buildPlan, normalizeOptions, readLeaveRecords, stamp } = require('../electron/leave-service')
+const { LeaveService, createFileLedger, createPlanStore, buildPlan, normalizeOptions, readLeaveRecords, readFirstCard, stamp } = require('../electron/leave-service')
 const { italentPage } = require('../electron/italent-page')
 const { ItalentBrowser } = require('../electron/italent-browser')
 const { ItalentEmbedded, ItalentBookmarklet } = require('../electron/italent-embedded')
@@ -45,7 +45,7 @@ function setupService(data = source(), changes = {}, planStore = { load: () => n
   return { service, adapter, data, calls, changes, ledger, preparedReasons }
 }
 
-function pageFixture({ count = 2, balance = '1.5 小时', applyStatus = 200, applyError = '', pageFunction = italentPage } = {}) {
+function pageFixture({ count = 2, balance = '1.5 小时', applyStatus = 200, applyError = '', pageFunction = italentPage, firstCard = '2026/10/15 09:29:00' } = {}) {
   const calls = []
   const att = 'Attendance.AttendanceStatistics'
   const vac = 'Attendance.AttendanceVacationInfo'
@@ -88,7 +88,7 @@ function pageFixture({ count = 2, balance = '1.5 小时', applyStatus = 200, app
       const page = body.table_data.paging.page
       const rows = Array.from({ length: Math.max(0, Math.min(100, size - page * 100)) }, (_, index) => {
         const id = page * 100 + index
-        return { _id: field('_id', `row-${id}`), StaffId: field('StaffId', owner), SwipingCardDate: field('SwipingCardDate', '2026/10/15'), ActualForFirstCard: field('ActualForFirstCard', '2026/10/15 09:29:00'), DateType: field('DateType', '1') }
+        return { _id: field('_id', `row-${id}`), StaffId: field('StaffId', owner), SwipingCardDate: field('SwipingCardDate', '2026/10/15'), ActualForFirstCard: field('ActualForFirstCard', firstCard), DateType: field('DateType', '1') }
       })
       data = { cmp_data: { paging: { total: size }, ext_data: { SortCursor: 'cursor-from-platform' } }, biz_data: rows }
     } else if (url.pathname.endsWith('/FormView')) {
@@ -743,6 +743,7 @@ async function main() {
     }
     const browser = new ItalentBrowser({ fetchImpl })
     await assert.rejects(browser.records(OPTIONS), /连接北森/)
+    await assert.rejects(browser.attendance({ since: '2026-10-15', until: '2026-10-15' }), /连接北森/)
     assert.equal(sessions.length, 0, '自动读取记录不会打开浏览器')
     const entry = buildPlan(source(), OPTIONS).entries[0]
     const prepared = await browser.prepare({ entry, staffId: 'staff-test' })
@@ -792,6 +793,40 @@ async function main() {
     await adapter.apply({ key: prepared.key, confirmed: true, staffId: 'staff-test' })
     assert.equal(fixture.calls.filter(item => item.path.endsWith('/ApplyVacation')).length, 1)
     assert.equal(fixture.calls.some(item => item.path.includes('/AgainVerify/')), true)
+  })
+  const pageHost = (fixture) => {
+    // 与上面的内嵌用例相同：北森接口走夹具，127.0.0.1 回调走真实网络送回适配器。
+    const realFetch = globalThis.fetch.bind(globalThis)
+    const pageFetch = fixture.context.fetch
+    fixture.context.fetch = (input, opts) => String(input).startsWith('http://127.0.0.1') ? realFetch(input, { ...opts, headers: { ...opts?.headers, Origin: fixture.context.location.origin } }) : pageFetch(input, opts)
+    return new ItalentEmbedded({ host: { call: async (_action, payload) => { vm.runInContext(payload.code, fixture.context) } }, timeout: 8000 })
+  }
+  await test('attendance 动作只读当天出勤列表：读首打卡不触发请假、余额与调休请求', async () => {
+    const fixture = pageFixture({ count: 1, firstCard: '2026/10/15 08:47:00' })
+    const adapter = pageHost(fixture)
+    const data = await adapter.attendance({ since: '2026-10-15', until: '2026-10-15' })
+    assert.deepEqual([data.staffId, data.attendance.length, data.attendance[0].firstCard], ['staff-test', 1, '2026-10-15 08:47:00'])
+    assert.equal(await readFirstCard(adapter, '2026-10-15', NOW), '08:47')
+    assert.equal(fixture.calls.some(item => /FormView|datasource|ExchangeLeave|FieldChange/.test(item.path)), false, '只读考勤列表')
+    assert.equal(fixture.calls.filter(item => item.path.endsWith('/TableList')).every(item => item.query.metaObjName === 'Attendance.AttendanceStatistics'), true)
+    const filter = fixture.calls.filter(item => item.path.endsWith('/TableList')).flatMap(item => item.body.search_data.items).find(item => item.name.endsWith('SwipingCardDate'))
+    assert.equal(filter.value, '2026/10/15-2026/10/15', '日期范围收敛到当天')
+    assert.equal(await readFirstCard(pageHost(pageFixture({ count: 0 })), '2026-10-15', NOW), '', '当天没有出勤记录')
+  })
+  await test('readFirstCard：还没打卡或首打卡不在当天时返回空串；重复记录与无效日期报错', async () => {
+    const DAY = '2026-10-15'
+    const rows = (firstCard, date = DAY) => ({ attendance: [{ date, firstCard, dayType: '1' }] })
+    const read = (result) => readFirstCard({ attendance: async () => result }, DAY, NOW)
+    assert.equal(await read(rows('')), '', '还没打卡')
+    assert.equal(await read({ attendance: null }), '', '结构缺字段不当成有打卡')
+    assert.equal(await read(rows('2026-10-14 22:00:00')), '', '跨夜班次的首打卡在前一天')
+    assert.equal(await read(rows('08:47', '2026-10-14')), '', '别的日期的记录不串')
+    assert.equal(await read(rows('n/a')), '', '非法时间')
+    const options = []
+    assert.equal(await readFirstCard({ attendance: async (input) => { options.push(input); return rows(`${DAY} 08:47:00`) } }, DAY, NOW), '08:47')
+    assert.deepEqual(options, [{ since: DAY, until: DAY }], '只查当天')
+    await assert.rejects(read({ attendance: [...rows(`${DAY} 08:47:00`).attendance, ...rows(`${DAY} 08:50:00`).attendance] }), /多条/)
+    for (const date of ['2026-10-16', '2026-02-30', 'abc']) await assert.rejects(readFirstCard({ attendance: async () => rows(`${DAY} 08:47:00`) }, date, NOW), /日期/)
   })
   await test('内嵌适配器保留未提交状态、隐藏请求地址并区分窗口未开与超时', async () => {
     const fixture = pageFixture({ applyError: '平台拒绝本次申请' })
@@ -877,6 +912,13 @@ async function main() {
     const forcedResult = await forced.connect()
     assert.equal(forcedResult.mode, 'browser')
     assert.equal(forcedResult.loggedIn, true)
+    // 考勤读取（一键填报自动带出上班时间）同样按通道链分发：书签桥已连接时走书签桥。
+    const seen = []
+    const routes = { attendance: async () => { seen.push('embedded'); return { attendance: [] } }, connect: async () => ({ connected: true, origin: 'https://cloud.italent.cn', loggedIn: false }) }
+    const reading = make({ connect: async () => { throw new Error('不应执行') }, run: async () => { throw new Error('不应执行') } }, { ensureServer: async () => {}, attached: () => true, evaluate: async () => ({ loggedIn: true }), attendance: async () => { seen.push('bookmarklet'); return { attendance: [] } }, href: () => 'javascript:5' })
+    Object.assign(embeddedStub, routes)
+    assert.deepEqual(await reading.attendance({ since: '2026-10-15', until: '2026-10-15' }), { attendance: [] })
+    assert.deepEqual(seen, ['bookmarklet'])
   })
   await test('Chrome 历史捕获：新签名 URL 触发回调，旧的忽略，超时返回空', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leave-sso-'))

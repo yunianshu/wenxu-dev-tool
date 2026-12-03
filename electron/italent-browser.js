@@ -54,7 +54,8 @@ class ItalentBrowser {
   }
 
   async run(action, options) {
-    try { await this.select(action !== 'records') } catch (error) { if (action === 'apply') error.submissionState = 'notSubmitted'; throw error }
+    // records / attendance 是只读旁路：没有现成页面也不自动开标签页。
+    try { await this.select(action !== 'records' && action !== 'attendance') } catch (error) { if (action === 'apply') error.submissionState = 'notSubmitted'; throw error }
     const code = `(async()=>{try{if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));return JSON.stringify({success:true,data:await (${italentPage.toString()})(${JSON.stringify(action)},${JSON.stringify(options || {})})})}catch(e){return JSON.stringify({success:false,message:String(e.message||'北森操作失败').replace(/https?:\\/\\/\\S+/g,'[请求地址已隐藏]').slice(0,300),submissionState:e.submissionState==='notSubmitted'?'notSubmitted':'unknown'})}})()`
     const result = await this.command('evaluate', { code })
     if (result?.type !== 'string') throw new Error('北森页面返回异常，请重新连接')
@@ -70,6 +71,7 @@ class ItalentBrowser {
 
   read(options) { return this.run('read', options) }
   records(options) { return this.run('records', options) }
+  attendance(options) { return this.run('attendance', options) }
   prepare(options) { return this.run('prepare', options) }
   apply(options) { return this.run('apply', options) }
 }

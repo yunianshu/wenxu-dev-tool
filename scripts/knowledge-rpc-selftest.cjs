@@ -10,7 +10,7 @@ const { transformSync } = require('esbuild')
 
 const projectRoot = path.resolve(__dirname, '..')
 const methods = ['knowledgeList', 'knowledgeSave', 'knowledgeTrash', 'knowledgeRestore', 'knowledgeImport', 'knowledgeExport', 'knowledgeDelete']
-const channels = ['knowledge:list', 'knowledge:save', 'knowledge:trash', 'knowledge:restore', 'knowledge:import', 'knowledge:export', 'knowledge:delete', 'leave:connect', 'leave:records', 'leave:plan', 'leave:replan', 'leave:restore', 'leave:submit', 'leave:resolve']
+const channels = ['knowledge:list', 'knowledge:save', 'knowledge:trash', 'knowledge:restore', 'knowledge:import', 'knowledge:export', 'knowledge:delete', 'leave:connect', 'leave:records', 'leave:plan', 'leave:replan', 'leave:restore', 'leave:submit', 'leave:resolve', 'fill:firstCard']
 
 async function startBackend(userData) {
   // 当前主进程读 PROJECT_MANAGER_USER_DATA；同时设置 PLM 名称以兼容宿主后续统一。
@@ -158,6 +158,10 @@ async function main() {
       const result = await api.leaveConnect()
       assert.equal(result.channel, 'leave:connect')
       assert.equal(result.payload, createApi === tauriApi ? null : undefined)
+      // 一键填报按北森首打卡带出上班时间：两种桥接都只传填报日期字符串。
+      const card = await api.fillFirstCard('2026-12-03')
+      assert.equal(card.channel, 'fill:firstCard')
+      assert.equal(card.payload, '2026-12-03')
     }
     for (const api of [electron, tauri]) {
       assert.equal(typeof api.leaveConnect, 'function')
@@ -167,8 +171,14 @@ async function main() {
       assert.equal((await api.leaveRestore()).plan, null)
       assert.match((await api.leaveSubmit({ confirmed: false })).error, /确认/)
       assert.match((await api.leaveResolve({ confirmedMissing: false })).error, /确认/)
+      assert.match((await api.fillFirstCard('2026-02-30')).error, /日期/)
+      // 真实主进程：北森窗口不可用时回报失败而不是抛错，页面据此沿用默认上班时间。
+      const offline = await api.fillFirstCard('2026-12-03')
+      assert.equal(offline.ok, false)
+      assert.match(offline.error, /北森/)
+      assert.equal(offline.startTime, undefined)
     }
-    console.log('  ✓ Electron/Tauri 请假桥接的日期校验与提交确认门（未连接真实平台）')
+    console.log('  ✓ Electron/Tauri 请假桥接的日期校验与提交确认门；首打卡读取在北森不可用时回报失败（未连接真实平台）')
     const first = await exercise(electron, 'Electron preload', userData)
     const second = await exercise(tauri, 'Tauri bridge', userData)
     const parallel = await Promise.all([

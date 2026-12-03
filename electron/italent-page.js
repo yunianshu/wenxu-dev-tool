@@ -183,7 +183,13 @@ async function italentPage(action, options = {}) {
       leaves: leaves.rows.map((row) => ({ id: value(row, '_id'), typeId: value(row, 'OIdVacationType'), typeName: text(row, 'OIdVacationType'), start: date(value(row, 'VacationStartDateTime')), end: date(value(row, 'VacationStopDateTime')), hoursText: text(row, 'VacationDurationIncludeUnit'), status: value(row, 'ApproveStatus'), statusText: text(row, 'ApproveStatus'), revocation: text(row, 'RevocationStatus'), documentType: value(row, 'DocumentType') })).filter((row) => row.start.slice(0, 10) <= options.until && row.end.slice(0, 10) >= options.since),
     }
   }
+  const attendanceRow = (row) => ({ id: value(row, '_id'), date: date(value(row, 'SwipingCardDate')).slice(0, 10), firstCard: date(value(row, 'ActualForFirstCard')), lastCard: date(value(row, 'ActualForLastCard')), dayType: value(row, 'DateType'), status: text(row, 'AttendanceStatusDetail'), remark: text(row, 'RetroactiveRemark') || value(row, 'RetroactiveRemark') })
   if (action === 'records') return (await readLeaves()).leaves
+  if (action === 'attendance') {
+    // 只读出勤列表（一键填报按首打卡带出上班时间），不带请假、余额与调休。
+    const source = await list('attendance')
+    return { staffId: String(source.staffId), staffName: source.staffName, attendance: source.rows.map(attendanceRow) }
+  }
   if (action === 'read') {
     // 四组读取互不依赖：并发往返缩短生成时间；组内分页仍按顺序，读完再统一核对账号。
     const [source, leaveData, form, compEntries] = await Promise.all([list('attendance'), readLeaves(), getForm(), exchange(options)])
@@ -192,7 +198,7 @@ async function italentPage(action, options = {}) {
     options.staffId = staffId
     return {
       staffId, staffName: source.staffName,
-      attendance: source.rows.map((row) => ({ id: value(row, '_id'), date: date(value(row, 'SwipingCardDate')).slice(0, 10), firstCard: date(value(row, 'ActualForFirstCard')), lastCard: date(value(row, 'ActualForLastCard')), dayType: value(row, 'DateType'), status: text(row, 'AttendanceStatusDetail'), remark: text(row, 'RetroactiveRemark') || value(row, 'RetroactiveRemark') })),
+      attendance: source.rows.map(attendanceRow),
       leaves: leaveData.leaves,
       balances: balances(form.types),
       compEntries: compEntries.entries,

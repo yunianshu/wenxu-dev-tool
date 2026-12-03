@@ -14,7 +14,7 @@
       <section class="fill-toolbar">
         <div class="fill-group">
           <el-date-picker v-model="fillDate" type="date" value-format="YYYY-MM-DD" :clearable="false" :disabled="state.fillReport.submitting" :disabled-date="(d) => d.getTime() > Date.now()" :shortcuts="dateShortcuts" aria-label="填报日期" class="fill-date" />
-          <el-select v-model="startTime" :clearable="false" :disabled="state.fillReport.submitting" filterable default-first-option placeholder="上班时间" aria-label="上班时间" class="fill-start" popper-class="fill-time-popper" @change="rememberStartTime">
+          <el-select v-model="startTime" :clearable="false" :disabled="state.fillReport.submitting" filterable default-first-option placeholder="上班时间" aria-label="上班时间" :title="startTimeTitle" class="fill-start" popper-class="fill-time-popper" @change="pickStartTime">
             <el-option v-for="opt in startTimeOptions" :key="opt.value" :value="opt.value" :label="opt.value" :class="opt.tone ? `is-time-${opt.tone}` : ''" />
           </el-select>
           <span class="time-separator">至</span>
@@ -318,10 +318,46 @@ const startTimeOptions = computed(() => {
   return ranked.map((item) => ({ value: item.value, tone: item.count > 0 && tone < 3 ? ++tone : 0 }))
 })
 
-/** 实际上班时间（默认取设置页配置，可按天临时调整） */
+/** 实际上班时间（默认取设置页配置，可按天临时调整；进页面、改日期时按北森首打卡自动带出） */
 const startTime = computed({
   get: () => state.fillReport.startTime || (state.config.zentao?.workStart || '08:30'),
   set: (v) => { state.fillReport.startTime = v },
+})
+
+/** 手动选择上班时间：当天以此为准，不再被北森首打卡覆盖 */
+function pickStartTime(value) {
+  rememberStartTime(value)
+  state.fillReport.startTimePickedFor = fillDate.value
+  state.fillReport.startTimeAuto = null
+}
+/**
+ * 按填报日期读北森首打卡，自动带出对应的上班时间档位。
+ * 当天手动选过、或已带出过当天的值时跳过；读不到（未连接北森、当天还没有首打卡）时
+ * 沿用默认值且不提示——填报不依赖北森。前一天自动带出的值不沿用到新日期。
+ */
+let firstCardRequest = 0
+async function autoStartTime() {
+  const date = fillDate.value
+  const picked = () => state.fillReport.startTimePickedFor === date && !!state.fillReport.startTime
+  if (picked() || state.fillReport.startTimeAuto?.date === date) return
+  if (state.fillReport.startTimeAuto) {
+    state.fillReport.startTime = ''
+    state.fillReport.startTimeAuto = null
+  }
+  const request = ++firstCardRequest
+  let r = null
+  try { r = await window.gitReport?.fillFirstCard(date) } catch { return }
+  // 请求期间改了日期或手动选了时间：这次结果作废
+  if (request !== firstCardRequest || date !== fillDate.value || picked()) return
+  if (!r?.ok || !r.startTime) return
+  state.fillReport.startTime = r.startTime
+  state.fillReport.startTimePickedFor = ''
+  state.fillReport.startTimeAuto = { date, card: r.firstCard }
+}
+/** 自动带出时悬停可见首打卡原值，便于核对档位取整 */
+const startTimeTitle = computed(() => {
+  const auto = state.fillReport.startTimeAuto
+  return auto && auto.date === fillDate.value ? `北森首打卡 ${auto.card}` : ''
 })
 /**
  * 下班/加班结束时间（留空则取点击「生成报告」的当前时刻，与填报日期无关）。
@@ -465,9 +501,13 @@ watch([startTime, endTime], () => {
 })
 onBeforeUnmount(() => clearTimeout(timeWatchTimer))
 
+/** 改填报日期 → 按新日期的北森首打卡重新带出上班时间 */
+watch(fillDate, () => { void autoStartTime() })
+
 onMounted(async () => {
   loadProjects()
   loadLogs()
+  void autoStartTime()
   try {
     bindings.value = await window.gitReport.fillBindings()
   } catch { /* noop */ }
@@ -696,6 +736,9 @@ function failRecompute(reason) {
 }
 
 async function generate() {
+  if (state.fillReport.running) return
+  // 页面开着放了一天才来生成：先把当天刚打上的首打卡带进上班时间
+  await autoStartTime()
   if (state.fillReport.running) return
   rememberStartTime(startTime.value)
   pendingRecompute = false
