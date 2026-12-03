@@ -84,6 +84,7 @@ async function main() {
   assert(r.stdout.includes('首次发布，无旧版本'), '应判定为首次发布')
   assert(!/当前运行版本目录: current/.test(r.stdout), '不得把不存在的 current 当成运行中的版本目录')
   assert(r.stdout.includes('首次发布，数据库容器 test-db 尚未创建，跳过数据库备份'), '数据库容器尚未创建时应跳过备份')
+  assert(r.stdout.includes('构建缓存清理跳过：未启用主机级策略'), '默认应跳过构建缓存清理')
   assert(r.stdout.includes('__DEPLOY_OK__:1.0.0'), '发布应完成')
   assert(fs.existsSync(path.join(fresh.home, 'releases/1.0.0/app.js')), '新版本应解压')
   assert(!fs.existsSync(path.join(fresh.home, 'backups')) || !fs.readdirSync(path.join(fresh.home, 'backups')).some((n) => n.startsWith('db_')), '不应产生数据库备份文件')
@@ -92,8 +93,10 @@ async function main() {
 
   // ── 2. 全新服务器 + 沿用已存在的数据库容器：照常备份 ──
   const external = await fixture('external-db', { existingDb: 'external-db' })
+  write(path.join(external.home, 'shared/build-cache-cleanup'), 'project 20GiB 168h\n')
   r = runDeploy(external)
   assert.equal(r.status, 0, `沿用已有数据库的首次部署应成功：${describe(r)}`)
+  assert(r.stdout.includes('构建缓存清理跳过：shared/build-cache-cleanup'), '无法识别归属的项目级策略应跳过')
   const dumps = fs.existsSync(path.join(external.home, 'backups')) ? fs.readdirSync(path.join(external.home, 'backups')).filter((n) => /^db_[\w.-]+\.sql$/.test(n)) : []
   assert.equal(dumps.length, 1, `数据库容器已存在时应先备份：${describe(r)}`)
   assert.equal(fs.readFileSync(path.join(external.home, 'backups', dumps[0]), 'utf8').trim(), '-- 模拟数据库备份')

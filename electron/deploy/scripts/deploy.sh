@@ -483,8 +483,8 @@ health_docker() {
 
 run_health() {
   local dir="$1"
-  if [ -n "$PROJECT_NAME" ]; then health_docker "$dir" || return 1; fi
   if [ -n "$HEALTH_URL" ]; then
+    if [ -n "$PROJECT_NAME" ]; then health_docker "$dir" || return 1; fi
     health_http
   else
     health_docker "$dir"
@@ -810,6 +810,91 @@ remove_expired_plminsight_images() {
     fi
   done
 }
+
+log_build_cache_disk_usage() {
+  local phase="$1" docker_root="$2" usage line
+  if usage=$(LC_ALL=C timeout -k 2s 5s df -kP -- "$docker_root" 2>&1); then
+    log "构建缓存清理${phase}磁盘用量（Docker 数据目录所在分区，单位 KiB）"
+    while IFS= read -r line; do log "$line"; done <<< "$usage"
+  else
+    warn "构建缓存清理${phase}磁盘用量读取失败: $usage"
+  fi
+}
+
+prepare_build_cache_cleanup() {
+  local policy="$SHARED/build-cache-cleanup" settings connection context endpoint builder
+  local format='^host[[:blank:]]+([1-9][0-9]{0,5}[MG]iB)[[:blank:]]+([1-9][0-9]{0,5}[smh])$'
+  if [ ! -e "$policy" ] && [ ! -L "$policy" ]; then
+    log '构建缓存清理跳过：未启用主机级策略'
+    return 0
+  fi
+  if [ -L "$SHARED" ] || [ -L "$policy" ] || [ ! -f "$policy" ] || ! settings=$(cat -- "$policy") || ! [[ "$settings" =~ $format ]]; then
+    warn '构建缓存清理跳过：shared/build-cache-cleanup 须为普通文件，内容格式示例为 host 20GiB 168h'
+    return 0
+  fi
+  local capacity="${BASH_REMATCH[1]}" retention="${BASH_REMATCH[2]}"
+  command -v timeout >/dev/null 2>&1 || { warn '构建缓存清理跳过：服务器缺少 timeout'; return 0; }
+  if ! connection=$(cd "$NEW_RELEASE" && timeout -k 2s 5s docker context inspect --format '{{.Name}} {{.Endpoints.docker.Host}}' 2>&1); then
+    warn "构建缓存清理跳过：无法读取 Docker 连接信息: $connection"
+    return 0
+  fi
+  read -r context endpoint <<< "$connection"
+  if ! [[ "$endpoint" == unix:///* && -S "${endpoint#unix://}" ]]; then
+    warn '构建缓存清理跳过：主机级策略要求本机 Docker Unix 套接字'
+    return 0
+  fi
+  if [ "${DOCKER_BUILDKIT:-1}" = 0 ] || ! builder=$(cd "$NEW_RELEASE" && timeout -k 2s 5s docker buildx inspect 2>&1); then
+    warn '构建缓存清理跳过：无法确认发布使用的 BuildKit builder'
+    return 0
+  fi
+  local builder_name driver
+  builder_name=$(awk '$1 == "Name:" { print $2; exit }' <<< "$builder")
+  driver=$(awk '$1 == "Driver:" { print $2; exit }' <<< "$builder")
+  if [[ "$driver" != docker || "$builder_name" != "$context" ]]; then
+    warn '构建缓存清理跳过：发布使用外置 builder 或无法确认其属于本机 Docker Engine'
+    return 0
+  fi
+  local compose_help
+  if ! compose_help=$(cd "$NEW_RELEASE" && timeout -k 2s 5s docker compose build --help 2>&1) || ! grep -q -- '--builder' <<< "$compose_help"; then
+    warn '构建缓存清理跳过：当前 Compose 无法显式指定 builder'
+    return 0
+  fi
+  # 构建和清理均使用同一 Unix 套接字上的内置 builder。
+  build_docker=(docker --host "$endpoint")
+  build_args=(--builder default)
+  cache_capacity="$capacity"
+  cache_retention="$retention"
+}
+
+cleanup_build_cache() (
+  [ -n "$cache_capacity" ] || return 0
+  local docker_root output reclaimed status line
+  cd "$NEW_RELEASE" || { warn '构建缓存清理跳过：无法进入新版本目录'; return 0; }
+  if ! docker_root=$(timeout -k 2s 5s "${build_docker[@]}" info --format '{{.DockerRootDir}}' 2>&1) || [[ "$docker_root" != /* || "$docker_root" == *$'\n'* ]]; then
+    warn "构建缓存清理跳过：无法确认 Docker 数据目录: $docker_root"
+    return 0
+  fi
+  log "触发主机级构建缓存清理：Docker Engine 内置 builder（包含各项目的候选缓存），容量目标 $cache_capacity，保留最近 $cache_retention 用过的缓存"
+  log_build_cache_disk_usage 前 "$docker_root"
+  # private 是值为空的存在性字段。显式空字符串兼容要求 name=value 的 Buildx 版本。
+  # BuildKit 在回收时保护使用中的记录，省略 --all 以保留内部和前端缓存。
+  if output=$(LC_ALL=C timeout -k 5s 90s "${build_docker[@]}" buildx prune "${build_args[@]}" --force \
+    --filter 'private=""' --filter "until=$cache_retention" --max-used-space "$cache_capacity" 2>&1); then
+    reclaimed=$(sed -nE 's/^Total( reclaimed space)?:[[:space:]]+(.+)$/\2/p' <<< "$output" | tail -n 1)
+    ok "构建缓存清理完成，Buildx 报告回收 ${reclaimed:-未知}"
+  else
+    status=$?
+    case "$status" in
+      124|137) warn '构建缓存清理超时（90 秒），发布保持成功' ;;
+      *) warn "构建缓存清理失败（退出码 $status），发布保持成功" ;;
+    esac
+    tail -n 5 <<< "$output" | while IFS= read -r line; do
+      if [ -n "$line" ]; then warn "Buildx: $line"; fi
+    done
+  fi
+  log_build_cache_disk_usage 后 "$docker_root"
+  return 0
+)
 
 cleanup_backups() {
   [ -d "$BACKUPS" ] || return 0
@@ -1177,8 +1262,11 @@ do_deploy() {
   stage build
   (cd "$NEW_RELEASE" && docker compose -f "$COMPOSE_FILE" config --quiet) || fail_rollback "Compose 配置校验失败"
   check_compose_owner
+  local build_docker=(docker) build_args=()
+  local cache_capacity="" cache_retention=""
+  prepare_build_cache_cleanup
   log "Docker 镜像构建中（docker compose build）…"
-  (cd "$NEW_RELEASE" && docker compose -f "$COMPOSE_FILE" build) \
+  (cd "$NEW_RELEASE" && "${build_docker[@]}" compose -f "$COMPOSE_FILE" build "${build_args[@]}") \
     || fail_rollback "Docker 镜像构建失败（旧版本保持运行）"
   ok "Docker 镜像构建完成"
   sync_data_before_start
@@ -1195,17 +1283,18 @@ do_deploy() {
 
   # 健康检查（方案 §13）：容器存活 + 业务 HTTP
   stage health
-  if [ -z "$HEALTH_URL" ]; then
-    if health_docker "$NEW_RELEASE"; then ok "容器状态健康（未配置 HTTP 健康检查）"
-    else do_rollback "容器启动状态异常"; fi
+  if run_health "$NEW_RELEASE"; then
+    if [ -z "$HEALTH_URL" ]; then ok "容器状态健康（未配置 HTTP 健康检查）"
+    else ok "健康检查通过: $HEALTH_URL"; fi
   else
-    if run_health "$NEW_RELEASE"; then ok "健康检查通过: $HEALTH_URL"
+    log '构建缓存清理跳过：新版本健康检查未通过'
+    if [ -z "$HEALTH_URL" ]; then do_rollback "容器启动状态异常"
     else do_rollback "健康检查失败: $HEALTH_URL"; fi
   fi
 
   # 切换 current 软链接 → 新版本生效
   sync_openclaw "$NEW_RELEASE" || do_rollback 'OpenClaw 插件或 Skill 同步失败'
-  link_current "$NEW_RELEASE"
+  link_current "$NEW_RELEASE" || do_rollback '当前版本切换失败'
   ok "current -> releases/$VERSION"
 
   cleanup_releases
@@ -1222,6 +1311,9 @@ do_deploy() {
   find "$UPLOADS" -maxdepth 1 -name '*.zip' -mmin +60 -delete 2>/dev/null
   find "$UPLOADS" -maxdepth 1 -name '*.tar.gz' -mmin +60 -delete 2>/dev/null
   write_history "success"
+  # 版本已生效，清理期间断开连接也无需回滚业务版本。
+  trap 'warn "发布已生效，构建缓存清理期间收到中断信号"' HUP INT TERM
+  cleanup_build_cache
 
   echo "__DEPLOY_OK__:$VERSION"
   exit 0
