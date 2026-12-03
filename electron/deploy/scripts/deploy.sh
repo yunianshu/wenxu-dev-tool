@@ -113,10 +113,17 @@ OLD_RELEASE=""
 OLD_CURRENT_NAME=""   # 脚本部署：升级前的 CURRENT 指向（回滚目标）
 NEW_RELEASE=""
 DB_BACKUP_PENDING=""
+SCRIPT_DB_KEEP=""
+SCRIPT_DB_BACKUPS_BEFORE=""
+SCRIPT_UPGRADE_FINISHED=0
 TS="$(date +%Y%m%d_%H%M%S)"
 
 cleanup() {
   if [ -n "$DB_BACKUP_PENDING" ]; then rm -f -- "$DB_BACKUP_PENDING"; fi
+  # 启动失败时先由原流程恢复服务，再核验新备份并轮换。发布锁一直持有。
+  if [ "$SCRIPT_UPGRADE_FINISHED" = 1 ]; then
+    cleanup_script_db_backups "$SCRIPT_DB_KEEP" "$SCRIPT_DB_BACKUPS_BEFORE"
+  fi
   [ "$LOCK_ACQUIRED" = "1" ] && rm -rf "$LOCK_DIR" 2>/dev/null
   return 0
 }
@@ -812,15 +819,20 @@ cleanup_backups() {
   cleanup_db_backups
 }
 
-cleanup_db_backups() {
+db_backup_keep() {
   local keep="$KEEP_DB_BACKUPS" policy="$SHARED/keep-db-backups"
   # 保留目标机的默认值，兼容仍未传数据库保留参数的发布客户端。
   if [ -z "$keep" ] && { [ -e "$policy" ] || [ -L "$policy" ]; }; then
     if [ -L "$policy" ] || [ ! -f "$policy" ] || ! keep=$(cat -- "$policy") || ! [[ "$keep" =~ ^([1-9]|[1-4][0-9]|50)$ ]]; then
-      warn "数据库备份保留配置无效，跳过数据库备份清理"
-      return 0
+      return 1
     fi
   fi
+  printf '%s\n' "$keep"
+}
+
+cleanup_db_backups() {
+  local keep
+  keep=$(db_backup_keep) || { warn "数据库备份保留配置无效，跳过数据库备份清理"; return 0; }
   keep="${keep:-$KEEP_BACKUPS}"
   ls -1t "$BACKUPS"/db_*.sql 2>/dev/null | tail -n +$((keep + 1)) | while IFS= read -r f; do
     if rm -f -- "$f"; then log "清理旧数据库备份: $(basename "$f")"
@@ -905,6 +917,75 @@ cleanup_releases_script() {
   done
 }
 
+# 只识别项目脚本生成的完整快照，兼容按发布分组的历史路径。
+list_script_db_backups() {
+  local root directories relative stamp dir file
+  root=$(realpath -e -- "$APP_HOME") || return 1
+  [ ! -L "$BACKUPS" ] && [ "$(realpath -e -- "$BACKUPS")" = "$root/backups" ] || return 1
+  directories=$(find "$BACKUPS" -xdev -mindepth 1 -maxdepth 2 -type d -printf '%P\n') || return 1
+  while IFS= read -r relative; do
+    [[ "$relative" =~ ^([[:alnum:]][[:alnum:]_.+-]*/)?([0-9]{14})$ ]] || continue
+    stamp="${BASH_REMATCH[2]}"
+    dir="$BACKUPS/$relative"
+    if [ -L "$dir/clickhouse" ] || [ -e "$dir/INCOMPLETE_DO_NOT_USE_FOR_FULL_RESTORE.txt" ]; then continue; fi
+    for file in manifest.json SHA256SUMS postgres.dump shared-files.tar.gz clickhouse/index.json; do
+      [[ -f "$dir/$file" && -s "$dir/$file" && ! -L "$dir/$file" ]] || continue 2
+    done
+    printf '%s %s\n' "$stamp" "$relative"
+  done <<< "$directories" | LC_ALL=C sort -r
+}
+
+cleanup_script_db_backups() {
+  local keep="$1" before="$2" after latest added missing retained snapshot dir unexpected
+  [ -n "$keep" ] || return 0
+  after=$(list_script_db_backups) || { warn "无法核对脚本备份，保留现有备份"; return 0; }
+  [ -n "$after" ] || return 0
+  retained=$(printf '%s\n' "$after" | wc -l)
+  latest=${after%%$'\n'*}
+  latest=${latest#* }
+  added=$(LC_ALL=C comm -13 <(printf '%s\n' "$before" | LC_ALL=C sort) <(printf '%s\n' "$after" | LC_ALL=C sort))
+  missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$before" | sed '/^$/d' | LC_ALL=C sort) <(printf '%s\n' "$after" | LC_ALL=C sort))
+  if [ -n "$missing" ] || [ "$added" != "${after%%$'\n'*}" ]; then
+    if [ "$retained" -gt "$keep" ]; then warn "无法确认本次新增的唯一完整备份，保留现有备份"; fi
+    return 0
+  fi
+  dir="$BACKUPS/$latest"
+  # 校验清单仅读取快照内的常规文件。完整性失败保留原恢复点。
+  if ! unexpected=$(find "$dir" -xdev ! -type f ! -type d -print -quit) || [ -n "$unexpected" ] || ! (
+    cd -- "$dir" &&
+    listed=$(awk '
+      length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || NF != 2 { exit 1 }
+      { p=$2; sub(/^\*/, "", p); sub(/^\.\//, "", p) }
+      p !~ /^(manifest\.json|postgres\.dump|shared-files\.tar\.gz|clickhouse\/[A-Za-z0-9_./-]+)$/ || p ~ /(^|\/)\.\.?($|\/)/ { exit 1 }
+      seen[p]++ { exit 1 }
+      { print p }
+      END { if (!(seen["manifest.json"] && seen["postgres.dump"] && seen["shared-files.tar.gz"] && seen["clickhouse/index.json"])) exit 1 }
+    ' SHA256SUMS) &&
+    actual=$(find . -xdev -type f ! -path './SHA256SUMS' -printf '%P\n' | LC_ALL=C sort) &&
+    [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$actual" ] &&
+    sha256sum --check --quiet --strict SHA256SUMS
+  ); then
+    if [ "$(realpath -e -- "$dir")" = "$(realpath -e -- "$BACKUPS")/$latest" ]; then
+      (set -o noclobber; printf '%s\n' 'OneDeploy 校验未通过，请核对校验和及文件清单。' > "$dir/INCOMPLETE_DO_NOT_USE_FOR_FULL_RESTORE.txt") || true
+    fi
+    warn "新脚本备份 $latest 校验失败，保留现有备份"
+    return 0
+  fi
+  [ "$retained" -gt "$keep" ] || return 0
+
+  while IFS= read -r snapshot; do
+    snapshot=${snapshot#* }
+    dir="$BACKUPS/$snapshot"
+    if [ "$(realpath -e -- "$dir")" = "$(realpath -e -- "$BACKUPS")/$snapshot" ] &&
+       ! mountpoint -q -- "$dir" 2>/dev/null && rm -r --one-file-system -- "$dir"; then
+      log "已淘汰旧数据库备份: $snapshot"
+      if [[ "$snapshot" == */* ]]; then rmdir -- "$BACKUPS/${snapshot%/*}" 2>/dev/null || true; fi
+    else
+      warn "清理旧数据库备份失败: $snapshot"
+    fi
+  done < <(printf '%s\n' "$after" | tail -n +$((keep + 1)))
+}
+
 do_deploy_script() {
   [ -n "$APP_NAME" ] || fail_now "缺少 --app"
   [ -n "$HOME_DIR" ] || fail_now "缺少 --home"
@@ -979,8 +1060,22 @@ do_deploy_script() {
   prepull_release_images
   stage start
   log "执行升级脚本 $UPGRADE_SCRIPT（INSTALL_ROOT=$APP_HOME）…"
-  local uprc=0 cur
+  local uprc=0 cur backup_candidates snapshot
+  if ! SCRIPT_DB_KEEP=$(db_backup_keep); then
+    warn "数据库备份保留配置无效，跳过数据库备份清理"
+  elif [ -n "$SCRIPT_DB_KEEP" ]; then
+    if SCRIPT_DB_BACKUPS_BEFORE=$(list_script_db_backups); then
+      backup_candidates=$(printf '%s\n' "$SCRIPT_DB_BACKUPS_BEFORE" | sed '/^$/d' | tail -n +"$SCRIPT_DB_KEEP")
+      while IFS= read -r snapshot; do
+        [ -n "$snapshot" ] && log "新备份校验通过后将淘汰: ${snapshot#* }"
+      done <<< "$backup_candidates"
+    else
+      warn "无法登记升级前的备份，跳过本次备份清理"
+      SCRIPT_DB_KEEP=""
+    fi
+  fi
   ( cd "$NEW_RELEASE" && INSTALL_ROOT="$APP_HOME" bash "./$UPGRADE_SCRIPT" ) || uprc=$?
+  SCRIPT_UPGRADE_FINISHED=1
   if [ "$uprc" -ne 0 ]; then
     err "升级脚本执行失败（退出码 $uprc）"
     # 升级脚本可能已自行回滚；这里再按 CURRENT 幂等拉起一次当前版本兜底

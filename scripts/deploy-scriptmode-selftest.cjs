@@ -119,7 +119,9 @@ const deployProjects = require('../electron/deploy/deploy-projects')
 const deployService = require('../electron/deploy/deploy-service')
 
 // ── fake 项目（Vantage 形态）：VERSION + release/ 产物目录 ──
-function makeFakeArtifact(projectDir, name, behaviour) {
+const snapshotFiles = ['manifest.json', 'postgres.dump', 'shared-files.tar.gz', 'clickhouse/index.json', 'clickhouse/000001.native']
+
+function makeFakeArtifact(projectDir, name, behaviour, snapshot = '') {
   const stage = path.join(projectDir, '.staging', name)
   fs.mkdirSync(stage, { recursive: true })
   fs.writeFileSync(path.join(stage, 'VERSION'), `${name.split('-v')[1].split('-')[0]}\n`)
@@ -131,6 +133,13 @@ function makeFakeArtifact(projectDir, name, behaviour) {
     'echo "[env] java=$(command -v java 2>/dev/null || echo none) pgdump=${PG_DUMP:-none}"',
     `if [ "${behaviour}" = "fail" ]; then echo "[fake-upgrade] 模拟升级失败"; exit 7; fi`,
     'mkdir -p "$IR/backups"; touch "$IR/backups/backup-$(date +%s%N).tar.gz"',
+    ...(snapshot ? [
+      `backup="$IR/backups/${snapshot}"`,
+      'mkdir -p "$backup/clickhouse"',
+      `( cd "$backup"; for f in ${snapshotFiles.join(' ')}; do printf '%s\\n' "$f" > "$f"; done; sha256sum ${snapshotFiles.join(' ')} > SHA256SUMS )`,
+      `if [ "${behaviour}" = "bad-backup" ]; then printf '损坏' >> "$backup/postgres.dump"; fi`,
+      `if [ "${behaviour}" = "fail-after-backup" ]; then exit 8; fi`,
+    ] : []),
     'if [ -f "$IR/CURRENT" ]; then old="$(cat "$IR/CURRENT")"; [ -f "$IR/releases/$old/stop.sh" ] && INSTALL_ROOT="$IR" bash "$IR/releases/$old/stop.sh" || true; fi',
     'printf \'%s\\n\' "$(basename -- "$SD")" > "$IR/CURRENT"',
     'INSTALL_ROOT="$IR" bash "$SD/start.sh"',
@@ -768,6 +777,56 @@ async function main() {
     deployProjects.remove(proj9.id)
     passed += 1
     console.log('  ✓ 无约定项目零打扰：不建目录、不写文件、日志无动作')
+
+    // 14. 实际脚本模式入口轮换整目录快照，保留无关文件和不完整备份。
+    const retentionDir = path.join(tmpRoot, 'proj-retention')
+    const retentionId = seedScriptProject(retentionDir)
+    const backups = path.join(SERVER_ROOT, 'backups')
+    const oldSnapshots = ['legacy/20261201010000', '20261202010000', 'previous/20261203010000']
+    for (const snapshot of oldSnapshots) {
+      const dir = path.join(backups, snapshot)
+      fs.mkdirSync(path.join(dir, 'clickhouse'), { recursive: true })
+      for (const file of snapshotFiles) fs.writeFileSync(path.join(dir, file), file)
+      fs.writeFileSync(path.join(dir, 'SHA256SUMS'), snapshotFiles.map(file => `${crypto.createHash('sha256').update(file).digest('hex')}  ./${file}\n`).join(''))
+    }
+    const partial = path.join(backups, '20261130120000')
+    fs.mkdirSync(partial)
+    fs.writeFileSync(path.join(partial, 'postgres.dump'), '未完成备份')
+    fs.writeFileSync(path.join(backups, 'db_unrelated.sql'), '其他备份类型')
+    fs.writeFileSync(path.join(SERVER_ROOT, 'shared', 'keep-db-backups'), '3\n')
+
+    const firstNew = '20261203120000'
+    makeFakeArtifact(retentionDir, 'app-v1.0.0-901', 'success', firstNew)
+    const rotated = await runDeploy(retentionId)
+    assert.equal(rotated.record.status, 'success', rotated.record.message)
+    assert.ok(rotated.events.logs.some(({ text }) => text.includes(`新备份校验通过后将淘汰: ${oldSnapshots[0]}`)))
+    assert.ok(!fs.existsSync(path.join(backups, oldSnapshots[0])), `删除排序最早的分组快照\n${rotated.events.logs.map(({ text }) => text).join('\n')}`)
+    for (const item of [...oldSnapshots.slice(1), firstNew, 'db_unrelated.sql']) assert.ok(fs.existsSync(path.join(backups, item)), item)
+    assert.ok(fs.existsSync(partial), '未完成备份原样保留')
+
+    const failedNew = '20261203130000'
+    makeFakeArtifact(retentionDir, 'app-v1.0.0-902', 'fail-after-backup', failedNew)
+    const failedWithBackup = await runDeploy(retentionId)
+    assert.equal(failedWithBackup.record.status, 'failed')
+    assert.ok(!fs.existsSync(path.join(backups, oldSnapshots[1])), '新快照可恢复时轮换最早一份')
+    for (const item of [oldSnapshots[2], firstNew, failedNew]) assert.ok(fs.existsSync(path.join(backups, item)), item)
+
+    const corruptNew = '20261203140000'
+    makeFakeArtifact(retentionDir, 'app-v1.0.0-903', 'bad-backup', corruptNew)
+    const corrupt = await runDeploy(retentionId)
+    assert.equal(corrupt.record.status, 'success', corrupt.record.message)
+    assert.ok(corrupt.events.logs.some(({ text }) => text.includes(`新脚本备份 ${corruptNew} 校验失败`)))
+    for (const item of [oldSnapshots[2], firstNew, failedNew]) assert.ok(fs.existsSync(path.join(backups, item)), '损坏的新备份不得替代 ' + item)
+    assert.ok(fs.existsSync(path.join(backups, corruptNew, 'INCOMPLETE_DO_NOT_USE_FOR_FULL_RESTORE.txt')))
+
+    const recoveryNew = '20261203150000'
+    makeFakeArtifact(retentionDir, 'app-v1.0.0-904', 'success', recoveryNew)
+    const recovered = await runDeploy(retentionId)
+    assert.equal(recovered.record.status, 'success', recovered.record.message)
+    assert.ok(!fs.existsSync(path.join(backups, oldSnapshots[2])), '恢复后继续轮换最早的可用快照')
+    for (const item of [firstNew, failedNew, recoveryNew]) assert.ok(fs.existsSync(path.join(backups, item)), '损坏备份不得占用有效份数 ' + item)
+    passed += 1
+    console.log('  ✓ 目录备份轮换：新备份校验、最旧目录淘汰、失败回滚点、无关文件保护')
 
     console.log(`\n脚本部署形态编排自测通过（${passed} 组断言）`)
   } finally {
