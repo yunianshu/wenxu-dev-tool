@@ -48,18 +48,27 @@ if (process.platform === 'linux') {
     if (result.status !== 0) throw new Error(`Linux node-pty 编译失败：exit=${result.status}`)
   }
 }
-// 仅在本任务生成的运行时目录内裁剪其他平台的 PTY 二进制和 Windows 调试符号。
+// 仅裁剪生成的运行时目录。AppImage 会尝试对每个 ELF 文件运行 ldd，因此 Linux 包不能带入 Bare 的其他平台二进制。
 const workspace = fs.realpathSync(root)
 const generated = fs.realpathSync(out)
 if (!generated.startsWith(workspace + path.sep)) throw new Error('运行时目录不在项目工作区内，拒绝裁剪')
-const prebuilds = path.join(generated, 'node_modules', 'node-pty', 'prebuilds')
-if (fs.existsSync(prebuilds)) {
+const modules = path.join(generated, 'node_modules')
+const prebuildDirs = [path.join(modules, 'node-pty', 'prebuilds')]
+if (process.platform === 'linux') {
+  for (const entry of fs.readdirSync(modules, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name === 'prebuilds' && path.basename(entry.parentPath).startsWith('bare-')) {
+      prebuildDirs.push(path.join(entry.parentPath, entry.name))
+    }
+  }
+}
+const current = `${process.platform}-${process.arch}`
+for (const prebuilds of prebuildDirs) {
+  if (!fs.existsSync(prebuilds)) continue
   const actual = fs.realpathSync(prebuilds)
-  if (actual !== prebuilds) throw new Error('PTY 预编译目录不是预期路径，拒绝裁剪')
-  const current = `${process.platform}-${process.arch}`
+  if (actual !== prebuilds) throw new Error(`预编译目录不是预期路径，拒绝裁剪：${prebuilds}`)
   for (const item of fs.readdirSync(actual, { withFileTypes: true })) {
     const target = path.join(actual, item.name)
-    if (path.dirname(fs.realpathSync(target)) !== actual) throw new Error('PTY 裁剪目标越界')
+    if (path.dirname(fs.realpathSync(target)) !== actual) throw new Error(`预编译文件裁剪目标越界：${target}`)
     if (item.isDirectory() && item.name !== current) fs.rmSync(target, { recursive: true, force: true })
     else if (item.name === current && item.isDirectory() && process.platform === 'win32') {
       for (const file of fs.readdirSync(target)) {
