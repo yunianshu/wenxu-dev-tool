@@ -59,18 +59,22 @@
       <section class="deploy-stages" aria-label="部署阶段">
         <div class="run-heading">
           <div class="run-heading-title"><span class="run-status-dot" :class="runTrackClass" /><h2>{{ runTitle }}</h2></div>
-          <span v-if="hasRun" class="run-elapsed mono">{{ fmtElapsed(elapsedMs) }}</span>
+          <span v-if="hasRun && !checkingPatchVersion" class="run-elapsed mono">{{ fmtElapsed(elapsedMs) }}</span>
         </div>
-        <div v-if="run.running" class="run-live" role="status" aria-live="polite">
+        <div v-if="run.running || checkingPatchVersion" class="run-live" role="status" aria-live="polite">
           <div class="run-live-main">
             <div class="run-loader" aria-hidden="true">
-              <svg viewBox="0 0 80 80"><circle class="run-loader-track" cx="40" cy="40" r="34" /><circle class="run-loader-fill" cx="40" cy="40" r="34" pathLength="100" :style="{ strokeDasharray: `${progress.percent} 100` }" /></svg>
+              <svg viewBox="0 0 80 80"><circle class="run-loader-track" cx="40" cy="40" r="34" /><circle v-if="run.running" class="run-loader-fill" cx="40" cy="40" r="34" pathLength="100" :style="{ strokeDasharray: `${progress.percent} 100` }" /></svg>
               <span class="run-loader-spin" />
-              <span class="run-loader-count mono">{{ progress.doneCount }}<small>/{{ progress.stageTotal }}</small></span>
+              <span v-if="run.running" class="run-loader-count mono">{{ progress.doneCount }}<small>/{{ progress.stageTotal }}</small></span>
             </div>
-            <div class="run-live-copy"><span>{{ run.targetName || '当前阶段' }}</span><strong>{{ activeStageLabel }}</strong><span>{{ activeStageDetail }}</span></div>
+            <div v-if="run.running" class="run-live-copy"><span>{{ run.targetName || '当前阶段' }}</span><strong>{{ activeStageLabel }}</strong><span>{{ activeStageDetail }}</span></div>
+            <div v-else class="run-live-copy">
+              <strong>{{ activeTarget?.name || '当前环境' }}</strong>
+              <span>{{ activeTarget?.remotePath ? '正在读取本地版本、发布记录和服务器版本' : '正在读取本地版本和发布记录' }}</span>
+            </div>
           </div>
-          <div class="run-live-footer"><span>{{ progress.counts.success }} 已完成<span v-if="progress.counts.skipped"> · {{ progress.counts.skipped }} 已跳过</span></span><span>发布日志实时更新</span></div>
+          <div v-if="run.running" class="run-live-footer"><span>{{ progress.counts.success }} 已完成<span v-if="progress.counts.skipped"> · {{ progress.counts.skipped }} 已跳过</span></span><span>发布日志实时更新</span></div>
         </div>
         <template v-else>
           <div class="run-summary">
@@ -329,6 +333,7 @@ const runFailed = computed(() => ['failed', 'rolled_back'].includes(run.value.st
 const runTitle = computed(() => {
   if (run.value.queued) return '排队中'
   if (run.value.running) return restoringDb.value ? '正在恢复' : rollingBack.value ? '正在回滚' : promoting.value ? '正在同步环境' : '正在发布'
+  if (checkingPatchVersion.value) return '正在核对发布版本'
   if (!hasRun.value) return promoting.value ? '环境同步阶段' : '发布阶段'
   if (run.value.status === 'canceled') return '任务已取消'
   if (run.value.status === 'rolled_back') return '已自动回滚'
@@ -340,7 +345,7 @@ const runTitle = computed(() => {
 })
 
 const runTrackClass = computed(() => {
-  if (run.value.running) return 'is-running'
+  if (run.value.running || checkingPatchVersion.value) return 'is-running'
   if (!hasRun.value) return 'is-idle'
   return runFailed.value ? 'is-failed' : 'is-done'
 })
@@ -394,6 +399,7 @@ async function publishPatch() {
     remotePath,
   }
   checkingPatchVersion.value = true
+  let version
   try {
     const localVersionRequest = props.form.version.strategy === 'auto'
       ? window.gitReport.deployDetectVersion({ localPath: plan.localPath, version: { strategy: 'auto' } }).catch(() => null)
@@ -402,14 +408,14 @@ async function publishPatch() {
       localVersionRequest, loadHistoryVersions(), remotePath ? queryReleases(true) : null,
     ])
     if (!isCurrentSelection(selection) || run.value !== previousRun) return
-    const version = bumpVersion(highestReleaseVersion(detected?.version ?? props.publishVersion), 'patch')
+    version = bumpVersion(highestReleaseVersion(detected?.version ?? props.publishVersion), 'patch')
     if (!version) return ElMessage.warning('请先通过「新版本」设置三段版本号，如 1.2.3')
     const blockedReason = publishBlocker(props.form, props.activeTarget, version, { dirty: props.dirty, busy: run.value.running })
     if (blockedReason) return ElMessage.warning(blockedReason)
-    await startPublish(selection, name, { ...plan, versionOverride: version, expectedVersion: version })
   } finally {
     if (isCurrentSelection(selection)) checkingPatchVersion.value = false
   }
+  await startPublish(selection, name, { ...plan, versionOverride: version, expectedVersion: version })
 }
 
 async function startPublish(selection, targetName, releasePlan) {

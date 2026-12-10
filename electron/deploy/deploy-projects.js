@@ -114,6 +114,7 @@ function defaultProject() {
     // 默认自动发布；docker/script 保留显式 Compose 与项目脚本部署。
     deployMode: 'auto',
     productionTargetId: '',
+    defaultTargetId: '',
     autoDeploy: { port: 0 },
     composeFile: 'docker-compose.yml',
     // Docker 形态内容门禁：开启后发布目录根必须含 release-evidence.json 且版本一致，
@@ -243,6 +244,7 @@ function normalizeProject(p) {
     dataSync: normalizeDataSync(t.dataSync),
     openclaw: normalizeOpenClaw(t.openclaw),
   }))
+  if (!c.targets.some((target) => target.id === c.defaultTargetId)) c.defaultTargetId = ''
   delete c.server
   delete c.health
   delete c.remotePath

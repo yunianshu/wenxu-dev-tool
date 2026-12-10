@@ -384,15 +384,24 @@ async function main() {
       form: patchForm, activeTarget: patchTarget, activeTargetId: patchTarget.id, publishVersion: '1.1.36', dirty: false,
     }))
     const previousReleases = api.deployReleases
-    api.deployReleases = async () => ({ ok: true, current: '1.1.36', releases: ['1.1.36'] })
+    const releaseLookup = deferred()
+    let releaseLookups = 0
+    api.deployReleases = () => { releaseLookups += 1; return releaseLookup.promise }
     const patchDone = patchPanel.setup.publishPatch()
     await settle()
+    assert.equal(patchPanel.setup.runTitle.value, '正在核对发布版本', '服务器版本未返回时应有即时反馈')
+    assert.equal(publishRequests.has(patchForm.id), false, '核对完成前不能提交版本')
+    const repeatedPatch = patchPanel.setup.publishPatch()
+    assert.equal(releaseLookups, 1, '核对期间重复点击只发起一次查询')
+    releaseLookup.resolve({ ok: true, current: '1.1.36', releases: ['1.1.38', '1.1.36'] })
+    await settle()
     const patchRequest = publishRequests.get(patchForm.id)
-    assert.equal(patchRequest?.releasePlan.versionOverride, '1.1.37')
-    assert.equal(patchPanel.setup.inFlightVersion?.value, '1.1.37', '发布任务进行中应立即显示本次版本')
+    assert.equal(patchRequest?.releasePlan.versionOverride, '1.1.39')
+    assert.equal(patchPanel.setup.runTitle.value, '正在发布')
+    assert.equal(patchPanel.setup.inFlightVersion?.value, '1.1.39', '发布任务进行中应立即显示本次版本')
     assert.equal(patchPanel.setup.onlineVersion.value, '1.1.36', '线上版本应反映当前运行版本')
     patchRequest.resolve({ ok: false })
-    await patchDone
+    await Promise.all([patchDone, repeatedPatch])
     assert.equal(patchPanel.setup.inFlightVersion.value, '', '任务结束后应恢复配置版本展示')
     assert.equal(patchPanel.setup.onlineVersion.value, '1.1.36', '未发布成功时保持线上版本')
     api.deployReleases = previousReleases

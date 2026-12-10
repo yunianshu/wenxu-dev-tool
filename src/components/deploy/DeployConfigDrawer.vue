@@ -33,6 +33,13 @@
           <el-input v-model="form.localPath" placeholder="D:\projects\myapp" style="flex: 1" />
           <el-button @click="browseLocal"><el-icon><Folder /></el-icon></el-button>
         </div>
+        <div v-if="form.targets.length > 1" class="f-row">
+          <label class="f-label" for="deploy-default-target">默认环境</label>
+          <el-select id="deploy-default-target" v-model="form.defaultTargetId" :empty-values="[null, undefined]" style="flex: 1">
+            <el-option label="自动选择" value="" />
+            <el-option v-for="t in form.targets" :key="t.id" :value="t.id" :label="t.name || '未命名环境'" />
+          </el-select>
+        </div>
         <template v-if="form.configMode === 'quick' && activeTarget">
           <!-- 多环境：先指明在改哪个环境，下面的服务器与项目地址都跟着它走 -->
           <div v-if="form.targets.length > 1" class="f-row">
@@ -500,6 +507,7 @@ async function removeTarget() {
   } catch { return }
   const i = props.form.targets.indexOf(t)
   props.form.targets.splice(i, 1)
+  if (props.form.defaultTargetId === t.id) props.form.defaultTargetId = ''
   if (props.activeTargetId === t.id) emit('update:activeTargetId', props.form.targets[Math.max(0, i - 1)].id)
   ElMessage.success('已删除目标')
 }

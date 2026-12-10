@@ -40,6 +40,7 @@ export function emptyProject() {
     // 部署形态：docker = Compose 编排；script = 项目自带脚本（发布包 + upgrade.sh）
     deployMode: 'auto',
     productionTargetId: '',
+    defaultTargetId: '',
     autoDeploy: { port: 0 },
     composeFile: 'docker-compose.yml',
     // 与主进程 normalizeProject 的默认值镜像：docker 形态发布副本凭证校验，默认关；服务器镜像构建时限，0 为不限
@@ -56,6 +57,7 @@ export function emptyProject() {
 export function preferredDeployTarget(project, preferredId = '') {
   const targets = project?.targets || []
   return targets.find((target) => preferredId && target.id === preferredId)
+    || targets.find((target) => target.id === project.defaultTargetId)
     || targets.find((target) => target.id === project.productionTargetId)
     || targets.find((target) => target.server?.host)
     || targets[0]

@@ -359,6 +359,7 @@ async function saveProject(successMsg = '配置已保存') {
   if (!form.name) { ElMessage.warning('请填写项目名称'); return false }
   const payload = JSON.parse(JSON.stringify(form))
   const oldTargets = loadedConfig.value?.targets || []
+  const oldDefaultTargetId = loadedConfig.value?.defaultTargetId || ''
   if (!payload.targets.length) payload.targets = [emptyTarget()]
   // 部署目录留空时按目标随名称自动建议，用户仍可随时修改
   for (const t of payload.targets) {
@@ -379,7 +380,7 @@ async function saveProject(successMsg = '配置已保存') {
     selectProject(r.id) // 保存后切到该项目，并同步写回「上次选中」偏好
     const p = state.deploy.projects.find((x) => x.id === r.id)
     if (p) {
-      fillForm(p, activeTargetId.value) // 保存不切换当前选中的部署环境
+      fillForm(p, p.defaultTargetId === oldDefaultTargetId ? activeTargetId.value : '')
     }
     configOpen.value = false
     return true
