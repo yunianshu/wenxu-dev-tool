@@ -23,6 +23,10 @@ const SUITES = [
   'deploy-servers-selftest.cjs',
   'deploy-auto-shell-selftest.cjs',
   'deploy-recovery-selftest.cjs',
+  // 取消发布：客户端协议（SSH 替身）与服务器脚本（真实 Bash + Docker 替身）；构建进度提示与构建时限
+  'deploy-cancel-selftest.cjs',
+  'deploy-cancel-shell-selftest.cjs',
+  'deploy-build-progress-selftest.cjs',
   'deploy-rollback-state-selftest.cjs',
   'deploy-code-backup-selftest.cjs',
   'deploy-auto-db-selftest.cjs',

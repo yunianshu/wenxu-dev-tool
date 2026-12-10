@@ -226,6 +226,11 @@
           <el-input-number v-model="form.deploy.keepBackups" :min="1" :max="50" controls-position="right" style="width: 90px" />
           <span class="f-mini">份备份</span>
         </div>
+        <div v-if="form.deployMode !== 'script' && form.docker" class="f-row">
+          <span class="f-label">构建超时</span>
+          <el-input-number v-model="form.docker.buildTimeoutMin" :min="0" :max="720" controls-position="right" style="width: 90px" />
+          <span class="f-mini">分钟，0 为不限；超时自动取消发布，运行中的版本不受影响</span>
+        </div>
               </el-card>
 
       <el-card v-if="form.configMode !== 'quick'" shadow="never" class="card">

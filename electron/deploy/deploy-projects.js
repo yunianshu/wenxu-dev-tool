@@ -119,7 +119,8 @@ function defaultProject() {
     // Docker 形态内容门禁：开启后发布目录根必须含 release-evidence.json 且版本一致，
     // 即只允许上传项目自有发布链（prepare→deploy）产出的发布副本，拒绝工作区直传；
     // 准备命令：无匹配副本时在项目根先执行它生成副本（{version} 占位符=本次发布版本）
-    docker: { requireReleaseEvidence: false, prepareCommand: '', prepareTimeoutSec: 900 },
+    // 构建时限：服务器上镜像构建超过多少分钟按取消处理（0 为不限），运行中的版本不受影响
+    docker: { requireReleaseEvidence: false, prepareCommand: '', prepareTimeoutSec: 900, buildTimeoutMin: 0 },
     // 脚本部署：产物目录（相对项目根，放 tar.gz/tgz/zip 发布包）与升级入口脚本名；
     // 环境引导开关：服务器缺 Java17 / pg_dump 时自动装用户态环境（不动系统）；
     // 打包命令：配置后每次在隔离项目副本中执行（如 bash package.sh）；
@@ -204,6 +205,9 @@ function normalizeProject(p) {
   c.docker.prepareCommand = String(c.docker.prepareCommand || '').trim().slice(0, 500)
   const pt = Number(c.docker.prepareTimeoutSec)
   c.docker.prepareTimeoutSec = Number.isFinite(pt) && pt >= 30 ? Math.min(Math.floor(pt), 3600) : 900
+  // 构建时限（分钟）：0 为不限；超出 0~720 的值按不限处理
+  const bt = Number(c.docker.buildTimeoutMin)
+  c.docker.buildTimeoutMin = Number.isFinite(bt) && bt > 0 ? Math.min(Math.floor(bt), 720) : 0
   c.name = String(c.name || '').trim()
   c.description = String(c.description || '')
   c.localPath = String(c.localPath || '')

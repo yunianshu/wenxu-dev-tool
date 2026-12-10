@@ -13,7 +13,9 @@
 #
 # 与客户端的协议：
 #   阶段标记  __STAGE__:<name>        （backup-code / backup-db / extract / build / start / health / rollback）
-#   结果标记  __DEPLOY_OK__:<msg>     __DEPLOY_FAIL__:<msg>
+#   结果标记  __DEPLOY_OK__:<msg>     __DEPLOY_FAIL__:<msg>     __DEPLOY_CANCEL__:<msg>
+#   子命令 cancel：请求尚未开始切换服务的发布在安全点停止（旧版本保持运行，不回滚），
+#                 答复 __CANCEL_OK__ / __CANCEL_PENDING__ / __CANCEL_LATE__ / __CANCEL_NONE__
 #   日志等级  [INFO] [OK] [WARN] [ERROR]
 # ============================================================================
 set -uo pipefail
@@ -23,7 +25,11 @@ log()  { echo "[INFO]  $*"; }
 ok()   { echo "[OK]    $*"; }
 warn() { echo "[WARN]  $*"; }
 err()  { echo "[ERROR] $*"; }
-stage(){ echo "__STAGE__:$1"; }
+stage() {
+  echo "__STAGE__:$1"
+  # 记录当前阶段，cancel 子命令据此判断发布是否已开始切换服务。文件放在发布锁目录里，随锁一起清理。
+  if [ "$LOCK_ACQUIRED" = "1" ]; then printf '%s\n' "$1" > "$LOCK_DIR/stage" 2>/dev/null || true; fi
+}
 
 fail_now() { # 前置检查失败（尚未改动任何服务器状态），直接报告失败
   err "$1"
@@ -117,6 +123,9 @@ SCRIPT_DB_KEEP=""
 SCRIPT_DB_BACKUPS_BEFORE=""
 SCRIPT_UPGRADE_FINISHED=0
 TS="$(date +%Y%m%d_%H%M%S)"
+SWITCHING=0    # 已开始停止旧容器或执行项目升级脚本：此后被中断必须回滚
+BUILD_PID=""   # 后台执行的镜像构建进程
+FRESH_RELEASE=0  # NEW_RELEASE 是本次发布刚解压出来的目录（未启用，可以删）；回滚命令里它是已有的目标版本
 
 cleanup() {
   if [ -n "$DB_BACKUP_PENDING" ]; then rm -f -- "$DB_BACKUP_PENDING"; fi
@@ -147,6 +156,7 @@ acquire_lock() {
   fi
   LOCK_ACQUIRED=1
   printf '%s\n' "$$" > "$LOCK_DIR/pid" || fail_now "无法记录发布锁持有者"
+  printf '%s\n' "$CMD" > "$LOCK_DIR/cmd" 2>/dev/null || true
 }
 
 check_expected_current() {
@@ -552,9 +562,48 @@ do_rollback() {
   exit 1
 }
 
-on_signal() { # SSH 连接被客户端取消/断开时触发
+# 发布锁目录里的 cancel 文件由 cancel 子命令创建。发布脚本只在还没开始切换服务时检查它。
+cancel_requested() { [ -e "$LOCK_DIR/cancel" ]; }
+
+# 结束后台构建：先 TERM，让 compose 通知 BuildKit 取消构建；5 秒内没退出再 KILL。
+stop_background_build() {
+  local pid="$BUILD_PID" kids="" i
+  BUILD_PID=""
+  [ -n "$pid" ] || return 0
+  kill -0 "$pid" 2>/dev/null || return 0
+  kids="$(ps -o pid= --ppid "$pid" 2>/dev/null | tr -s '[:space:]' ' ')"
+  kill -TERM $kids "$pid" 2>/dev/null
+  for i in 1 2 3 4 5; do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 1
+  done
+  kill -KILL $kids "$pid" 2>/dev/null
+  return 0
+}
+
+# 在不影响运行版本的阶段停止发布。旧版本一直没被碰过，所以不回滚（回滚会把正常的旧版本
+# 停掉再启动一遍），只结束构建、清理本次发布的临时产物。
+cancel_exit() {
+  trap '' HUP INT TERM
+  stop_background_build
+  write_history "canceled"
+  warn "$1"
+  cleanup_backups
+  if [ "$FRESH_RELEASE" = 1 ] && [ -n "$NEW_RELEASE" ] && [ -d "$NEW_RELEASE" ] && [ "$(readlink -f -- "$NEW_RELEASE" 2>/dev/null)" != "$(current_release)" ]; then
+    rm -rf -- "$NEW_RELEASE"
+    log "已删除未启用的版本目录: releases/$(basename -- "$NEW_RELEASE")"
+  fi
+  echo "__DEPLOY_CANCEL__:$1"
+  exit 2
+}
+
+on_signal() { # SSH 连接被客户端取消/断开，或运维人员手工 kill 时触发
   # 恢复过程中不再接受中断，避免第二次信号打断旧服务恢复。
   trap '' HUP INT TERM
+  # 还没开始切换服务：运行中的版本没被碰过，停止并清理即可。
+  if [ "$SWITCHING" != 1 ]; then
+    cancel_exit "发布被中断，已停止（运行中的版本未受影响）"
+  fi
   if [ "$MODE" = "script" ]; then
     do_rollback_script "发布被中断（连接断开/取消）"
   else
@@ -866,6 +915,31 @@ prepare_build_cache_cleanup() {
   cache_retention="$retention"
 }
 
+# 镜像构建放后台执行，期间每秒看一次取消请求，需要停止时就结束构建进程。
+# 以前构建是前台命令：客户端取消只断开 SSH 连接，服务器上的构建照常跑完，发布还会继续切换版本；
+# 中断信号也要等构建结束才被处理。
+run_docker_build() {
+  local sleeper="" status=0
+  ( cd "$NEW_RELEASE" && "${build_docker[@]}" compose -f "$COMPOSE_FILE" build "${build_args[@]}" ) &
+  BUILD_PID=$!
+  printf '%s\n' "$BUILD_PID" > "$LOCK_DIR/build-pid" 2>/dev/null || true
+  while kill -0 "$BUILD_PID" 2>/dev/null; do
+    if cancel_requested; then
+      warn "收到取消请求，正在结束镜像构建……"
+      stop_background_build
+      return 147
+    fi
+    # 用 wait 等这一秒：中断信号一到就处理，不用等到这一秒结束
+    sleep 1 &
+    sleeper=$!
+    wait "$sleeper"
+  done
+  wait "$BUILD_PID"
+  status=$?
+  BUILD_PID=""
+  return "$status"
+}
+
 cleanup_build_cache() (
   [ -n "$cache_capacity" ] || return 0
   local docker_root output reclaimed status line
@@ -1112,6 +1186,7 @@ do_deploy_script() {
     fail_rollback "发布包必须只含一个顶层目录（实际 ${n} 项）"
   fi
   NEW_RELEASE="$RELEASES/$entries"
+  FRESH_RELEASE=1
   # 同版本守卫：线上正运行同一 release 目录时，继续会删除并覆盖运行中版本，
   # 项目升级脚本也会拒绝重复升级——在改动任何服务器状态前直接失败
   if [ -n "$OLD_CURRENT_NAME" ] && [ "$OLD_CURRENT_NAME" = "$entries" ]; then
@@ -1144,6 +1219,9 @@ do_deploy_script() {
   # 备份/停旧/切指针/启动/健康检查/失败回滚 均由项目升级脚本负责
   prepull_release_images
   stage start
+  # 升级脚本会停止旧版本：这是最后一个可以安全停止的位置，此后被中断必须回滚。
+  if cancel_requested; then cancel_exit "发布已取消：升级脚本尚未执行，运行中的版本未受影响"; fi
+  SWITCHING=1
   log "执行升级脚本 $UPGRADE_SCRIPT（INSTALL_ROOT=$APP_HOME）…"
   local uprc=0 cur backup_candidates snapshot
   if ! SCRIPT_DB_KEEP=$(db_backup_keep); then
@@ -1240,6 +1318,7 @@ do_deploy() {
   if [ -n "$OLD_RELEASE" ] && [ "$OLD_RELEASE" = "$NEW_RELEASE" ]; then fail_now "当前版本目录正在运行，请生成新的发布版本"; fi
   rm -rf "$NEW_RELEASE"
   mkdir -p "$NEW_RELEASE"
+  FRESH_RELEASE=1
   extract_release "$pkg" "$NEW_RELEASE" || fail_rollback "解压失败: $pkg"
   ok "新版本已解压: releases/$VERSION"
 
@@ -1265,14 +1344,22 @@ do_deploy() {
   local build_docker=(docker) build_args=()
   local cache_capacity="" cache_retention=""
   prepare_build_cache_cleanup
+  if cancel_requested; then cancel_exit "发布已取消（镜像构建尚未开始），运行中的版本未受影响"; fi
   log "Docker 镜像构建中（docker compose build）…"
-  (cd "$NEW_RELEASE" && "${build_docker[@]}" compose -f "$COMPOSE_FILE" build "${build_args[@]}") \
-    || fail_rollback "Docker 镜像构建失败（旧版本保持运行）"
+  local build_rc=0
+  run_docker_build || build_rc=$?
+  [ "$build_rc" -ne 147 ] || cancel_exit "发布已取消：镜像构建已停止，运行中的版本未受影响"
+  [ "$build_rc" -eq 0 ] || fail_rollback "Docker 镜像构建失败（旧版本保持运行）"
   ok "Docker 镜像构建完成"
+  if cancel_requested; then cancel_exit "发布已取消：新版本尚未启用，运行中的版本未受影响"; fi
   sync_data_before_start
+  if cancel_requested; then cancel_exit "发布已取消：新版本尚未启用，运行中的版本未受影响"; fi
 
   # 启动服务：先停旧容器释放端口，再启动新版本
   stage start
+  # 从停止旧容器开始会改动运行中的服务，此后被中断必须回滚；这是最后一个可以安全停止的位置。
+  if cancel_requested; then cancel_exit "发布已取消：新版本尚未启用，运行中的版本未受影响"; fi
+  SWITCHING=1
   if [ -n "$OLD_RELEASE" ] && [ -d "$OLD_RELEASE" ]; then
     log "停止旧版本容器…"
     (cd "$OLD_RELEASE" && docker compose -f "$COMPOSE_FILE" down >/dev/null 2>&1) || true
@@ -1323,6 +1410,8 @@ do_deploy() {
 do_rollback_cmd() {
   [ -n "$HOME_DIR" ] || fail_now "缺少 --home"
   [ -n "$VERSION" ]  || fail_now "缺少 --version"
+  # 回滚从第一步起就在切换版本：被中断时要恢复操作前的版本，不能按「还没切换」直接退出
+  SWITCHING=1
 
   [ -d "$RELEASES/$VERSION" ] || fail_now "目标版本不存在: releases/$VERSION"
   acquire_lock
@@ -1367,6 +1456,7 @@ do_rollback_cmd_script() {
   [ -n "$VERSION" ]  || fail_now "缺少 --version"
   [ -d "$RELEASES/$VERSION" ] || fail_now "目标版本不存在: releases/$VERSION"
   [ -f "$RELEASES/$VERSION/start.sh" ] || fail_now "目标版本缺少 start.sh"
+  SWITCHING=1  # 同 do_rollback_cmd：回滚全程都在切换版本，被中断时恢复操作前的版本
   acquire_lock
   bootstrap_env_script
 
@@ -1398,8 +1488,58 @@ do_rollback_cmd_script() {
   exit 0
 }
 
+# ═════════════════════════ 子命令: cancel ═════════════════════════
+# 请求正在进行的发布在安全点停止。只有尚未开始切换服务的发布可以取消：那时运行中的版本没有被
+# 碰过，发布脚本结束构建、清理临时产物后退出，不回滚。已开始切换的发布答复「无法取消」，客户端如实
+# 显示并继续等待发布完成或自动回滚。
+cancel_too_late() { case "$1" in start|health|openclaw|rollback) return 0 ;; esac; return 1; }
+
+cancel_stage_label() {
+  case "$1" in
+    backup-code|backup-db) printf '备份' ;;
+    extract) printf '解压新版本' ;;
+    datasync) printf '数据同步' ;;
+    *) printf '镜像构建' ;;
+  esac
+}
+
+do_cancel() {
+  [ -n "$HOME_DIR" ] || fail_now "缺少 --home"
+  local pid="" current=""
+  if [ -f "$LOCK_DIR/pid" ]; then read -r pid < "$LOCK_DIR/pid" || pid=""; fi
+  if ! [[ "$pid" =~ ^[1-9][0-9]*$ ]] || ! kill -0 "$pid" 2>/dev/null; then
+    echo "__CANCEL_NONE__:服务器上没有正在进行的发布"
+    exit 0
+  fi
+  if [ "$(cat -- "$LOCK_DIR/cmd" 2>/dev/null || true)" != deploy ]; then
+    echo "__CANCEL_LATE__:服务器上正在执行回滚，无法取消；请等待回滚完成"
+    exit 3
+  fi
+  current="$(cat -- "$LOCK_DIR/stage" 2>/dev/null || true)"
+  if cancel_too_late "$current"; then
+    echo "__CANCEL_LATE__:发布已开始切换服务，无法取消；本次发布会继续完成，失败时自动回滚"
+    exit 3
+  fi
+  : > "$LOCK_DIR/cancel" || fail_now "无法写入取消请求: $LOCK_DIR/cancel"
+  # 构建阶段每秒检查一次请求；其他阶段的当前步骤结束后才会看到。按墙钟时间最多等 15 秒。
+  local deadline=$(( SECONDS + 15 ))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    kill -0 "$pid" 2>/dev/null || { echo "__CANCEL_OK__:发布已取消，运行中的版本未受影响"; exit 0; }
+    current="$(cat -- "$LOCK_DIR/stage" 2>/dev/null || true)"
+    if cancel_too_late "$current"; then
+      rm -f -- "$LOCK_DIR/cancel"
+      echo "__CANCEL_LATE__:发布已开始切换服务，无法取消；本次发布会继续完成，失败时自动回滚"
+      exit 3
+    fi
+    sleep 0.5
+  done
+  echo "__CANCEL_PENDING__:已请求取消，服务器会在当前步骤（$(cancel_stage_label "$current")）结束后停止；运行中的版本未受影响"
+  exit 4
+}
+
 case "$CMD" in
   deploy)   if [ "$MODE" = "script" ]; then do_deploy_script; else do_deploy; fi ;;
   rollback) if [ "$MODE" = "script" ]; then do_rollback_cmd_script; else do_rollback_cmd; fi ;;
-  *) fail_now "未知子命令: $CMD（支持 deploy / rollback）" ;;
+  cancel)   do_cancel ;;
+  *) fail_now "未知子命令: $CMD（支持 deploy / rollback / cancel）" ;;
 esac

@@ -21,11 +21,17 @@ const aiDeploy = require('./ai-deploy')
 const moduleDataSync = require('./data-sync')
 const moduleOpenClaw = require('./openclaw-sync')
 const workspace = require('./build-workspace')
+const { createBuildProgress } = require('./build-progress')
 const { validateArtifact } = require('./artifact-check')
 const { detectVersion, bumpVersionFiles, syncBackVersion } = require('./version-detector')
 
 /** 服务端脚本随应用分发（asar 内也可 readFileSync） */
 const DEPLOY_SCRIPT_PATH = path.join(__dirname, 'scripts', 'deploy.sh')
+
+/** 取消发布：等待服务器答复、脚本恰好结束时等待其收尾的上限，以及服务器同意取消后等待它自行结束的上限（超时断开连接） */
+const CANCEL_REPLY_TIMEOUT_MS = 30 * 1000
+const CANCEL_GRACE_MS = 3000
+const CANCEL_GIVEUP_MS = 30 * 60 * 1000
 
 /** 发布阶段；直接挂载的数据在启动前同步，导入钩子在应用健康后执行。 */
 const STAGES = [
@@ -86,6 +92,12 @@ function newStageTracker(publish) {
   return { state, begin, end }
 }
 
+/** 断开一次任务用到的全部连接 */
+function disconnect(operation) {
+  ssh.close(operation.conn)
+  for (const conn of operation.auxConns || []) ssh.close(conn)
+}
+
 /** 无项目 id 的旧调用仅在任务唯一时可取消，避免误伤其他项目。 */
 function cancel(projectId, runId) {
   if (!projectId && activeRuns.size > 1) return { ok: false, error: '请指定要取消发布的项目' }
@@ -94,9 +106,19 @@ function cancel(projectId, runId) {
   if (operation.controller.signal.aborted) return { ok: true }
   operation.controller.abort()
   if (operation.pkgChild) killTree(operation.pkgChild)
-  ssh.close(operation.conn)
-  for (const conn of operation.auxConns || []) ssh.close(conn)
+  // 服务器脚本执行中改为向服务器发取消请求：只断开连接并不能停掉服务器上的构建，发布脚本还会继续切换版本。
+  // 等到答复再决定是否断开（见 runDeployment 的 requestRemoteCancel）。
+  if (operation.requestCancel) requestCancel(operation)
+  else disconnect(operation)
   return { ok: true }
+}
+
+/** 请求服务器在安全点停止发布；operation.requestCancel 由 runDeployment 在服务器脚本执行期间提供。 */
+function requestCancel(operation) {
+  if (!operation.requestCancel) return
+  operation.cancelSettled = Promise.resolve(operation.requestCancel()).catch((error) => {
+    operation.log('warn', `取消请求处理失败：${(error && error.message) || error}`)
+  })
 }
 
 function isBusy(projectId) {
@@ -187,8 +209,8 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
     record.logFile = history.writeLog(id, lines.join('\n'))
     history.add(record)
   } finally {
-    ssh.close(operation.conn)
-    for (const conn of operation.auxConns) ssh.close(conn)
+    if (operation.cancelDrop) clearTimeout(operation.cancelDrop)
+    disconnect(operation)
     activeRuns.delete(projectId)
     release()
   }
@@ -241,6 +263,9 @@ function parseMarker(line, tracker, resultBox, log) {
   if (okM) { resultBox.ok = true; resultBox.message = okM[1] || '发布成功'; return null }
   const failM = line.match(/^__DEPLOY_FAIL__:(.*)$/)
   if (failM) { resultBox.ok = false; resultBox.message = failM[1] || '发布失败'; resultBox.rolledBack = /已自动回滚到/.test(resultBox.message); return null }
+  // 服务器在切换服务前停止了发布（取消或被中断）：运行中的版本没有被碰过，不需要回滚
+  const cancelM = line.match(/^__DEPLOY_CANCEL__:(.*)$/)
+  if (cancelM) { resultBox.canceled = true; resultBox.ok = false; resultBox.message = cancelM[1] || '发布已取消'; return null }
   return line
 }
 
@@ -259,17 +284,22 @@ function pipeScriptOutput(chunk, tracker, resultBox, log) {
   }
 }
 
-/** SSH 数据包不等于完整行，分别缓冲两条流，避免结果标记被拆开后漏报。 */
-async function execDeployScript(conn, command, tracker, resultBox, log) {
+/** SSH 数据包不等于完整行，分别缓冲两条流，避免结果标记被拆开后漏报。
+ *  progress（可选）只读脚本输出来判断镜像构建的进度，见 build-progress.js。 */
+async function execDeployScript(conn, command, tracker, resultBox, log, progress) {
   const pending = { stdout: '', stderr: '' }
+  const report = (text) => {
+    pipeScriptOutput(text, tracker, resultBox, log)
+    if (progress) progress.observe(tracker.state.build.status, text)
+  }
   const result = await ssh.exec(conn, command, (chunk, stream = 'stdout') => {
     pending[stream] += String(chunk)
     const end = pending[stream].lastIndexOf('\n')
     if (end < 0) return
-    pipeScriptOutput(pending[stream].slice(0, end + 1), tracker, resultBox, log)
+    report(pending[stream].slice(0, end + 1))
     pending[stream] = pending[stream].slice(end + 1)
   })
-  for (const tail of Object.values(pending)) if (tail) pipeScriptOutput(tail, tracker, resultBox, log)
+  for (const tail of Object.values(pending)) if (tail) report(tail)
   return result
 }
 
@@ -953,9 +983,12 @@ function run(projectId, targetId, requestId, releasePlan) {
 async function runDeployment(operation) {
   const { project, target, record, tracker, log, publish, finish, controller, releasePlan, id: runId } = operation
   const { projectId } = record
-  const isCanceled = () => controller.signal.aborted
+  // 服务器答复「已开始切换服务，无法取消」后不再按已取消处理：发布会继续完成，失败时由服务器自动回滚
+  let cancelRefused = false
+  const isCanceled = () => controller.signal.aborted && !cancelRefused
   const creds = projects.getCredentials(projectId, target.id) || { password: '', passphrase: '' }
-  const resultBox = { ok: false, message: '', rolledBack: false, oldVersion: '' }
+  const resultBox = { ok: false, message: '', rolledBack: false, oldVersion: '', canceled: false, buildTimedOut: false }
+  const buildTimeoutMin = Math.round(Number((project.docker || {}).buildTimeoutMin) || 0)
   let conn = null
   let pack = null
   let dataPack = null
@@ -966,6 +999,88 @@ async function runDeployment(operation) {
     conn = operation.conn = c
     if (isCanceled()) throw new Error('发布已取消')
   }
+
+  /** 向服务器发取消请求（deploy.sh 的 cancel 子命令）。服务器同意或已记下请求时保留连接，等脚本自己收尾后
+   *  按它报告的结果结束；服务器上没有发布在跑、或请求送不到时才断开连接。 */
+  const requestRemoteCancel = async (scriptDone) => {
+    const command = operation.cancelCommand
+    let reply
+    let timer
+    try {
+      reply = await Promise.race([
+        ssh.exec(conn, command),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`${CANCEL_REPLY_TIMEOUT_MS / 1000} 秒内没有答复`)), CANCEL_REPLY_TIMEOUT_MS)
+          if (typeof timer.unref === 'function') timer.unref()
+        }),
+      ])
+    } catch (error) {
+      log('warn', `取消请求未能送达服务器（${(error && error.message) || error}），已断开连接`)
+      return disconnect(operation)
+    } finally {
+      clearTimeout(timer)
+    }
+    const text = `${reply.stdout || ''}\n${reply.stderr || ''}`
+    const message = (text.match(/^__CANCEL_[A-Z]+__:(.*)$/m) || [])[1] || ''
+    if (/^__CANCEL_(OK|PENDING)__:/m.test(text)) {
+      log('warn', message || '已向服务器请求取消')
+      // 服务器迟迟不结束时仍断开连接，任务不会一直挂着
+      operation.cancelDrop = setTimeout(disconnect, CANCEL_GIVEUP_MS, operation)
+      if (typeof operation.cancelDrop.unref === 'function') operation.cancelDrop.unref()
+      return
+    }
+    if (/^__CANCEL_LATE__:/m.test(text)) {
+      cancelRefused = true
+      log('warn', message || '服务器已开始切换服务，无法取消；本次发布会继续完成，失败时自动回滚')
+      return
+    }
+    if (/^__CANCEL_NONE__:/m.test(text)) log('warn', '服务器上没有正在进行的发布脚本')
+    else log('warn', `服务器未接受取消请求：${message || text.trim() || '无答复'}`)
+    // 脚本恰好在这时跑完（比如结果已经发出来了）就不算断连，结果照常读取
+    let scriptEnded = false
+    scriptDone.then(() => { scriptEnded = true })
+    await Promise.race([
+      scriptDone,
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, CANCEL_GRACE_MS)
+        if (typeof timer.unref === 'function') timer.unref()
+      }),
+    ])
+    if (scriptEnded) return
+    log('warn', '已断开连接')
+    disconnect(operation)
+  }
+
+  /** 执行服务器脚本。脚本执行期间取消交给 requestRemoteCancel（由 cancel() 调用）。 */
+  const runRemoteScript = async (command, cancelCommand) => {
+    let markDone = () => {}
+    const scriptDone = new Promise((resolve) => { markDone = resolve })
+    operation.cancelCommand = cancelCommand
+    operation.requestCancel = () => requestRemoteCancel(scriptDone)
+    try {
+      return await execDeployScript(conn, command, tracker, resultBox, log, progress)
+    } finally {
+      operation.requestCancel = null
+      markDone()
+    }
+  }
+
+  /** 脚本已结束时取消请求可能还在路上：等服务器答复再判定结果（服务器可能答复「已开始切换服务，无法取消」） */
+  const settleCancel = async () => {
+    if (controller.signal.aborted && operation.cancelSettled) await operation.cancelSettled
+  }
+
+  const progress = createBuildProgress({
+    log,
+    timeoutMs: buildTimeoutMin * 60 * 1000,
+    onTimeout: () => {
+      // 构建阶段还在进行才会触发：此时服务器尚未切换服务，取消不会影响运行中的版本
+      if (controller.signal.aborted) return
+      resultBox.buildTimedOut = true
+      controller.abort()
+      requestCancel(operation)
+    },
+  })
 
   try {
     // ── 阶段 1：本地检查 ─────────────────────────────
@@ -1262,10 +1377,12 @@ async function runDeployment(operation) {
 
     // ── 阶段 4~8：服务器端执行 deploy.sh ────────────
     if (isCanceled()) throw new Error('发布已取消')
-    const cmd = `${target.autoSudo && autoMode ? 'sudo -n ' : ''}bash ${quoteArg(scriptRemote)} ${buildDeployArgs(project, target, pack, ver.version).map(quoteArg).join(' ')}`
-    let res = await execDeployScript(conn, cmd, tracker, resultBox, log)
+    const withSudo = (args) => `${target.autoSudo && autoMode ? 'sudo -n ' : ''}bash ${quoteArg(scriptRemote)} ${args}`
+    let res = await runRemoteScript(
+      withSudo(buildDeployArgs(project, target, pack, ver.version).map(quoteArg).join(' ')),
+      withSudo(`cancel --home ${quoteArg(remoteHome)}`))
     // 自动方案的构建失败可用真实错误修正一次；此时服务器尚未停止旧服务。
-    if (autoMode && !resultBox.ok && !isCanceled() && tracker.state.build.status === 'running' && tracker.state.start.status === 'waiting' && tracker.state.datasync.status === 'waiting') {
+    if (autoMode && !resultBox.ok && !resultBox.canceled && !isCanceled() && tracker.state.build.status === 'running' && tracker.state.start.status === 'waiting' && tracker.state.datasync.status === 'waiting') {
       log('warn', '构建未通过，正在依据构建日志自动修复部署方案并重试一次…')
       const fixed = await automatic.prepare(project, target, {
         conn, uploadText: uploadTextFile, log, signal: controller.signal, releaseId: project.releaseId,
@@ -1289,10 +1406,13 @@ async function runDeployment(operation) {
       await prepareStartupSync()
       tracker.end('upload', 'success')
       Object.assign(resultBox, { ok: false, message: '', rolledBack: false })
-      const retryCmd = `${target.autoSudo ? 'sudo -n ' : ''}bash ${quoteArg(scriptRemote)} ${buildDeployArgs(project, target, pack, ver.version).map(quoteArg).join(' ')}`
-      res = await execDeployScript(conn, retryCmd, tracker, resultBox, log)
+      const retryWithSudo = (args) => `${target.autoSudo ? 'sudo -n ' : ''}bash ${quoteArg(scriptRemote)} ${args}`
+      res = await runRemoteScript(
+        retryWithSudo(buildDeployArgs(project, target, pack, ver.version).map(quoteArg).join(' ')),
+        retryWithSudo(`cancel --home ${quoteArg(remoteHome)}`))
     }
 
+    await settleCancel()
     if (resultBox.ok && res.code === 0) {
       // 补齐脚本未显式标记的阶段（backup/health 可能仍处于 running，统一收尾）
       for (const s of ['backup', 'extract', 'build', 'start', 'health']) {
@@ -1358,7 +1478,11 @@ async function runDeployment(operation) {
       }
       // 全部发布步骤成功后才推进源项目版本与打标，避免失败/回滚留下已推进的版本号；
       // 标签固定到开始时采集的提交，不受写回版本产生的工作区改动影响。
-      if (isCanceled()) return finish('canceled', '用户取消')
+      if (isCanceled()) {
+        // 服务器没有拒绝取消，却报告发布完成：取消请求到达时它已经切换完了。按「取消不打标签」的约定记为已取消。
+        log('warn', '取消请求到达时服务器已完成切换：新版本已在运行。本次记为已取消、不打标签，请查询线上版本确认')
+        return finish('canceled', resultBox.buildTimedOut ? '构建超时后请求取消，但服务器已完成切换；本次记为已取消，请查询线上版本确认' : '用户取消')
+      }
       if (!resultBox.rolledBack && !isCanceled()) {
         const backNote = syncBackAfterRelease(project, ver)
         if (backNote) log(backNote.startsWith('已将') ? 'success' : 'warn', backNote)
@@ -1377,8 +1501,21 @@ async function runDeployment(operation) {
       }
       return finish(resultBox.rolledBack ? 'rolled_back' : 'success', resultBox.message)
     }
+    if (resultBox.canceled) {
+      // 服务器在切换服务前停止了发布：运行中的版本没有被碰过，不涉及回滚
+      if (tracker.state.datasync.status === 'waiting') tracker.end('datasync', 'skipped')
+      for (const s of STAGES) {
+        if (tracker.state[s.id].status === 'running') tracker.end(s.id, 'failed')
+      }
+      if (resultBox.buildTimedOut) {
+        log('error', `${resultBox.message}（超过设定的 ${buildTimeoutMin} 分钟）`)
+        return finish('failed', `镜像构建超过 ${buildTimeoutMin} 分钟仍未完成，已自动停止；运行中的版本不受影响`)
+      }
+      log('warn', resultBox.message)
+      return finish('canceled', resultBox.message)
+    }
     if (isCanceled()) {
-      log('warn', '发布已取消，服务器脚本将自动回滚')
+      log('warn', '发布已取消')
       return finish('canceled', '用户取消')
     }
     if (tracker.state.datasync.status === 'waiting') tracker.end('datasync', 'skipped')
@@ -1389,8 +1526,12 @@ async function runDeployment(operation) {
     return finish(resultBox.rolledBack ? 'rolled_back' : 'failed', resultBox.message || '发布失败')
   } catch (err) {
     if (isCanceled()) {
-      log('warn', '发布已取消')
-      return finish('canceled', '用户取消')
+      // 走到这里说明连接已断开（取消请求没送到，或服务器上已没有发布脚本在跑）：服务器上的收尾结果需要登录确认
+      const msg = resultBox.buildTimedOut
+        ? `镜像构建超过 ${buildTimeoutMin} 分钟仍未完成，已停止本次发布；运行中的版本不受影响`
+        : '已取消并断开连接；服务器上的发布若已开始切换服务会自动回滚，否则直接停止，当前版本以服务器为准'
+      log('warn', msg)
+      return finish(resultBox.buildTimedOut ? 'failed' : 'canceled', msg)
     }
     const msg = (err && err.message) || String(err)
     log('error', `发布异常: ${msg}`)
@@ -1399,6 +1540,7 @@ async function runDeployment(operation) {
     }
     return finish('failed', msg)
   } finally {
+    progress.stop()
     // 清理本地残留 zip（失败场景；成功路径已在 finish 前删除；脚本形态产物包保留）
     try { if (pack && !pack.keepLocal && fs.existsSync(pack.zipPath)) fs.unlinkSync(pack.zipPath) } catch { /* noop */ }
     try { if (dataPack && fs.existsSync(dataPack.zipPath)) fs.unlinkSync(dataPack.zipPath) } catch { /* 临时数据包清理失败不改变发布结果 */ }

@@ -425,7 +425,7 @@ async function cancelRun() {
   const action = cancelAction.value
   try {
     await ElMessageBox.confirm(
-      `确认对「${props.form.name}」执行${action}？${type === 'deploy' ? '若服务器已开始执行，将按配置的自动回滚策略处理。' : ''}${type === 'promote' ? '目标环境已开始发布时按自动回滚策略处理；数据库灌入一旦开始不会撤回，可用同步前的保底备份恢复。' : ''}`,
+      `确认对「${props.form.name}」执行${action}？${type === 'deploy' ? '服务器还没开始切换服务时会直接停止，运行中的版本不受影响；已开始切换服务则无法取消，本次发布会继续完成，失败时自动回滚。' : ''}${type === 'promote' ? '目标环境已开始发布时按自动回滚策略处理；数据库灌入一旦开始不会撤回，可用同步前的保底备份恢复。' : ''}`,
       action, { type: 'warning' },
     )
   } catch { return }
