@@ -24,7 +24,7 @@ jobs:
             command: npm run build:mac
           - os: ubuntu-22.04
             name: linux
-            command: npm run build:linux
+            command: npx --no-install tauri build --bundles deb
     name: 构建 ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -50,8 +50,21 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+      # AppImage 使用独立打包器，失败时仍可发布已经验证的 deb 安装包。
+      - name: 打包 AppImage
+        id: appimage
+        if: matrix.name == 'linux'
+        continue-on-error: true
+        env:
+          NO_STRIP: 'true'
+        run: npx --no-install tauri bundle --bundles appimage --verbose
+      - uses: actions/upload-artifact@v4
+        if: steps.appimage.outcome == 'success'
+        with:
+          name: personnel-plm-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
 
   publish:
@@ -66,4 +79,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: release-files/*
+          files: |
+            release-files/**/*-setup.exe
+            release-files/**/*.dmg
+            release-files/**/*.deb
+            release-files/**/*.AppImage
