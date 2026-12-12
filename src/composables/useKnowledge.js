@@ -29,6 +29,7 @@ export function createKnowledgeStore(api, delay = 600, storage = null) {
         return !!(text || feedback || decision || check || date || evidence.length)
       },
     })
+    let readable = true
     try {
       const raw = storage?.getItem(key)
       if (raw) {
@@ -45,8 +46,12 @@ export function createKnowledgeStore(api, delay = 600, storage = null) {
         const { text, feedback, decision, check, date, evidence } = value
         review.draft = { text, feedback, decision, check, date, evidence }
       }
-    } catch { review.error = '本机复盘草稿读取失败，请检查本地数据。' }
+    } catch {
+      readable = false
+      review.error = '本机复盘草稿读取失败，已保留原内容。新输入仅在当前会话保留，退出前请保存复盘。'
+    }
     function backup() {
+      if (!readable) return
       try {
         if (!storage) throw new Error('无本地存储')
         if (review.hasDraft) storage.setItem(key, JSON.stringify({ projectId, ...review.draft }))

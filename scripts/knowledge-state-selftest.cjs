@@ -89,17 +89,32 @@ const cases = [
     assert.equal(harness(storage).store.reviewFor('a').review.hasDraft, false)
     assert.equal(harness(storage).store.reviewFor('b').review.draft.feedback, '乙的反馈')
   }],
-  ['复盘草稿拒绝跨项目数据，备份失败可继续保存到知识库', async () => {
+  ['复盘草稿拒绝跨项目数据和损坏内容，继续输入或保存都保留原数据', async () => {
     const storage = memoryStorage()
     const a = harness(storage).store.reviewFor('a')
     a.review.draft.text = '甲的内容'
     a.backup()
     const key = [...storage.values.keys()][0]
-    storage.setItem(key, JSON.stringify({ ...a.review.draft, projectId: 'b' }))
+    for (const raw of ['{', JSON.stringify({ ...a.review.draft, projectId: 'b' })]) {
+      storage.setItem(key, raw)
+      const h = harness(storage)
+      const session = h.store.reviewFor('a')
+      assert.equal(session.review.hasDraft, false)
+      assert.match(session.review.error, /读取失败/)
+      session.review.draft.text = '重新记录'
+      session.backup()
+      assert.equal(storage.getItem(key), raw)
+      assert.match(session.review.error, /读取失败/)
+      const saving = session.save({ id: 'a', name: '甲' })
+      h.saved(0)
+      assert.equal((await saving).body, '重新记录')
+      assert.equal(storage.getItem(key), raw)
+    }
+  }],
+  ['复盘草稿备份失败可继续保存到知识库', async () => {
+    const storage = memoryStorage()
     const h = harness(storage)
     const session = h.store.reviewFor('a')
-    assert.equal(session.review.hasDraft, false)
-    assert.match(session.review.error, /读取失败/)
     storage.setItem = () => { throw new Error('容量不足') }
     session.review.draft.text = '新内容'
     session.backup()

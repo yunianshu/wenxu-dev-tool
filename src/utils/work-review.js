@@ -8,8 +8,9 @@ export const reviewDecisions = ['继续', '调整', '停止', '等待验证']
 // 草稿、正文只保留用户看见的摘录，不复制 IPC 载荷、账号、路径、服务器或错误日志。
 function excerpt(value, length = 150) {
   const s = String(value || '').replace(/[\s\u0000-\u001f]+/gu, ' ').trim()
-    .replace(/(?:https?:\/\/|[a-z]:[\\/])\S+/gi, '〔地址已隐藏〕')
-    .replace(/(?:bearer\s+|(?:api[_-]?key|token|password|secret|密码|密钥)\s*[:=：]\s*)\S+/gi, '〔已隐藏〕')
+    .replace(/(?:bearer\s+|authorization["']?\s*[:=：]\s*(?:(?:basic|bearer)\s+)?|(?:api[_-]?key|token|password|secret|密码|密钥)["']?\s*[:=：]\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)/gi, '〔已隐藏〕')
+    .replace(/(?:(?:https?|file):\/\/|[a-z]:[\\/]|\\\\|\/(?:home|users|root|tmp|private|var|etc|opt|srv|mnt|volumes)\/)\S+/gi, '〔地址已隐藏〕')
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '〔邮箱已隐藏〕')
   return s.length > length ? s.slice(0, length) + '…' : s
 }
 
@@ -43,10 +44,24 @@ export function releaseEvidence(rows, projectId) {
 
 export function commitEvidence(groups, paths) {
   const allowed = new Set(paths)
+  const repoName = repo => excerpt(repo.split(/[\\/]/).filter(Boolean).pop())
+  const names = new Set()
+  const duplicates = new Set()
+  for (const repo of allowed) {
+    const name = repoName(repo)
+    if (names.has(name)) duplicates.add(name)
+    names.add(name)
+  }
   const rows = []
   for (const group of groups) {
     if (!allowed.has(group.repo)) continue
-    const name = excerpt(group.repo.split(/[\\/]/).filter(Boolean).pop())
+    let name = repoName(group.repo)
+    // 同名仓库可能含有相同的提交但本地标签不同。用稳定的短标识区分，不把目录写入草稿。
+    if (duplicates.has(name)) {
+      let hash = 2166136261
+      for (const char of group.repo.replace(/\\/g, '/')) hash = Math.imul(hash ^ char.codePointAt(0), 16777619)
+      name += '（' + (hash >>> 0).toString(16) + '）'
+    }
     for (const commit of group.commits || []) {
       if (!commit.hash) continue
       const tags = Array.isArray(commit.tags) ? excerpt(commit.tags.join('、')) : ''

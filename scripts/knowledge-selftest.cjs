@@ -95,7 +95,8 @@ async function main() {
     assert.equal(loadService(userData).save({ ...first.record, body: '旧编辑器内容' }).code, 'REVISION_CONFLICT')
     assert.equal(service.list().records[0].body, edit.record.body)
     const parallel = await concurrentSave(userData, edit.record)
-    assert.equal(parallel.filter((result) => result.ok).length, 1, '两个真实进程基于同一版本只能一个成功')
+    const outcomes = parallel.map(result => result.ok ? '成功' : result.code).join('、')
+    assert.equal(parallel.filter((result) => result.ok).length, 1, `两个真实进程基于同一版本只能一个成功，实际为 ${outcomes}`)
     assert(['REVISION_CONFLICT', 'RECORD_BUSY'].includes(parallel.find((result) => !result.ok).code))
     assert.equal(service.save(edit.record).code, 'REVISION_CONFLICT', '冲突后重试旧版本仍不能覆盖')
     let current = service.list().records.find((record) => record.id === first.record.id)
@@ -235,6 +236,17 @@ async function main() {
     const commits = commitEvidence([{ repo, commits: [commit] }, { repo: '排除仓库', commits: [commit] }], [repo])
     assert.equal(commits.length, 1)
     assert.match(commits[0].summary, /本地标签 v1.2.3.*未核实/)
+    const twins = ['D:/private/example', 'D:/other/example']
+    const repoGroups = twins.map((repo, i) => ({ repo, commits: [{ ...commit, tags: ['v1.0.' + i] }] }))
+    const copies = commitEvidence(repoGroups, twins)
+    assert.equal(new Set(copies.map(row => row.key)).size, 2, '同名仓库中同一提交的本地标签仍可各自勾选')
+    assert.equal(new Set(copies.map(row => row.detail)).size, 2)
+    assert.deepEqual(commitEvidence(repoGroups.slice().reverse(), twins.slice().reverse()), copies, '扫描顺序不改变证据归属')
+    assert.doesNotMatch(JSON.stringify(copies), /private|other/)
+    const sample = '测试账号 sample@example.invalid /home/sample/private Authorization: Basic 样例字段 password="仅供 测试值"'
+    const masked = commitEvidence([{ repo, commits: [{ ...commit, subject: sample }] }], [repo])[0]
+    assert.match(masked.title, /测试账号/)
+    assert.doesNotMatch(masked.title, /sample|private|样例字段|仅供|测试值/)
     const submitted = { date: '2026-10-04', at: '2026-10-04 18:22:33.123', failed: true,
       projects: [{ projectId: project.id, hours: 2.5, taskId: 42, verified: false }, { projectId: 'other', taskId: 42, hours: 5 }] }
     const fills = fillEvidence([submitted, { ...submitted, dryRun: true }, { at: '旧记录', tasks: [{ taskId: 42 }] }], project.id)
