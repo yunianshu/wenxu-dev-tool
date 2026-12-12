@@ -16,6 +16,8 @@
         <template #default="{ row }">
           <span class="mono">{{ row.version || '—' }}</span>
           <el-tag v-if="row.version && isOnline(row)" size="small" type="success" effect="plain" class="cur-tag">运行中</el-tag>
+          <el-tag v-else-if="evidence.ambiguous(row)" size="small" type="warning" effect="plain" title="同一环境的多次操作指向同一版本目录，无法确认具体运行实例">待核实</el-tag>
+          <small v-if="row.gitHead" class="history-head mono">{{ String(row.gitHead).slice(0, 8) }}</small>
         </template>
       </el-table-column>
       <el-table-column label="环境" min-width="100">
@@ -39,6 +41,7 @@
       <el-table-column label="状态" width="90">
         <template #default="{ row }">
           <el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+          <small v-if="row.gitTagError" class="history-warning">标签失败</small>
         </template>
       </el-table-column>
       <el-table-column label="变更" width="88">
@@ -58,7 +61,7 @@
               <el-dropdown-menu>
                 <el-dropdown-item command="log">查看日志</el-dropdown-item>
                 <el-dropdown-item command="changes" :disabled="!hasChanges(row)">查看更新内容</el-dropdown-item>
-                <el-dropdown-item v-if="row.projectId === projectId && canRollback(row) && !isOnline(row)" command="rollback" divided :disabled="deployRunFor(projectId).running">回滚到此版本</el-dropdown-item>
+                <el-dropdown-item v-if="row.projectId === projectId && canRollback(row)" command="rollback" divided :disabled="deployRunFor(projectId).running">回滚到此版本</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -97,6 +100,8 @@
       <div v-if="changeRow.gitHead" class="change-meta mono">
         本次提交 {{ String(changeRow.gitHead).slice(0, 8) }}{{ changeRow.gitTag ? ` · 已打标签 ${changeRow.gitTag}` : '' }}
       </div>
+      <p v-if="changeRow.gitTagError" class="history-warning">自动打标签失败，请核实该提交的标签。</p>
+      <p v-if="evidence.differentHeads(changeRow)" class="history-warning">同一环境中该版本对应多个提交，请按时间和提交号核实。</p>
 
       <el-collapse v-if="commitsOfChange.length" class="change-commits">
         <el-collapse-item :title="`原始提交记录（${commitsOfChange.length} 条）`">
@@ -119,6 +124,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deployRunFor, deployOnlineVersion } from '../../store'
 import { fmtTime, fmtHistoryDuration } from './deploy-form'
+import { analyzeReleases, isReleaseInstance } from '../../utils/release-evidence'
 
 const props = defineProps({
   /** 当前项目 id（空串表示未保存的新项目，查询全部历史） */
@@ -130,6 +136,7 @@ const props = defineProps({
 const emit = defineEmits(['rollback'])
 
 const projectHistory = ref([])
+const evidence = computed(() => analyzeReleases(projectHistory.value))
 /** 当前环境；未保存的新项目查的是全部项目的历史，不按环境过滤 */
 const scopedTarget = () => (props.projectId && props.targetId ? props.targetId : '')
 /** 当前环境的记录。没有环境 id 的旧记录无法归属，各环境下都显示（与上次发布记录的取法一致） */
@@ -176,7 +183,7 @@ const commitsOfChange = computed(() => {
 })
 
 function hasChanges(row) {
-  return !!(row && (row.changeSummary || (Array.isArray(row.gitCommits) && row.gitCommits.length)))
+  return !!(row && (row.gitHead || row.changeSummary || (Array.isArray(row.gitCommits) && row.gitCommits.length)))
 }
 function changeCount(row) {
   const n = Array.isArray(row && row.gitCommits) ? row.gitCommits.length : 0
@@ -203,7 +210,7 @@ async function loadHistory() {
   } catch {
     if (request === historyRequest && (props.projectId || undefined) === pid) {
       projectHistory.value = []
-      loadError.value = '发布历史读取失败，请重试'
+      loadError.value = '发布历史读取失败，请检查 deploy-history.json 后重试。原文件已保留。'
     }
   } finally {
     if (request === historyRequest && (props.projectId || undefined) === pid) loading.value = false
@@ -211,18 +218,20 @@ async function loadHistory() {
 }
 
 function isOnline(row) {
-  return (row.releaseId || row.version) === deployOnlineVersion(row.projectId, row.targetId)
+  return row.status === 'success' && isReleaseInstance(row) && !evidence.value.ambiguous(row)
+    && (row.releaseId || row.version) === deployOnlineVersion(row.projectId, row.targetId)
 }
 
 /** 可回滚的记录：成功发布，或环境同步已把版本切换到目标环境（即使之后数据同步失败） */
 function canRollback(row) {
-  return (row.type === 'deploy' && row.status === 'success') || (row.type === 'promote' && row.deployed === true)
+  return isReleaseInstance(row) && !evidence.value.ambiguous(row)
+    && (row.releaseId || row.version) !== deployOnlineVersion(row.projectId, row.targetId)
 }
 
 function rollbackRecord(row) {
   if (!props.projectId || row.projectId !== props.projectId || !canRollback(row)) return
   const release = row.releaseId || row.version
-  if (release && !isOnline(row)) emit('rollback', release, row.targetId)
+  emit('rollback', release, row.targetId)
 }
 
 // 项目切换时跟随刷新：props 由父组件重渲染异步更新，父层同步调用 reload 会读到旧 id，
@@ -308,7 +317,8 @@ async function clearHistory() {
     )
   } catch { return }
   if ((props.projectId || undefined) !== pid || scopedTarget() !== tid) return
-  await window.gitReport.deployHistoryClear(pid, tid)
+  try { await window.gitReport.deployHistoryClear(pid, tid) }
+  catch { ElMessage.error('历史清空失败，原文件已保留。请检查 deploy-history.json 后重试。'); return }
   if ((props.projectId || undefined) === pid) loadHistory()
 }
 
@@ -325,6 +335,8 @@ defineExpose({ reload: loadHistory })
 
 <style scoped>
 .deploy-card-history { min-width: 0; }
+.history-head, .history-warning { display: block; font-size: 12px; color: var(--text-muted); }
+.history-warning { color: var(--warning); }
 .history-heading { min-height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .history-heading h2 { margin: 0; font-size: 14px; color: var(--brand-text); font-weight: 600; }
 .history-controls { display: flex; align-items: center; gap: 8px; }

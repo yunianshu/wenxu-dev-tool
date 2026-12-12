@@ -215,7 +215,7 @@ const publishVersion = computed(() => {
 })
 
 // ─── 数据加载 ───
-async function loadProjects({ preserveDraft = false } = {}) {
+async function loadProjects({ preserveDraft = false, pendingTarget } = {}) {
   const beforeReload = JSON.stringify(form)
   if (preserveDraft) rememberDraft()
   try {
@@ -231,11 +231,14 @@ async function loadProjects({ preserveDraft = false } = {}) {
   if (preserveDraft && JSON.stringify(form) !== beforeReload) rememberDraft()
   state.deploy.currentProjectId = state.projects.currentId
   const selected = state.deploy.projects.find((project) => project.id === state.deploy.currentProjectId)
-  if (selected) fillForm(selected, selected.id === form.id ? activeTargetId.value : '')
+  if (selected) {
+    const requested = pendingTarget?.projectId === selected.id ? pendingTarget.targetId : ''
+    fillForm(selected, selected.id === form.id ? activeTargetId.value : '', requested)
+  }
 }
 
 /** preferredTargetId：填充后尽量停留的环境（保存/换版本等流程不得把用户悄悄切到环境 1） */
-function fillForm(p, preferredTargetId = '') {
+function fillForm(p, preferredTargetId = '', requestedTargetId = '') {
   const previousProjectId = form.id
   const base = emptyProject()
   const merged = { ...base, ...JSON.parse(JSON.stringify(p || {})) }
@@ -266,6 +269,11 @@ function fillForm(p, preferredTargetId = '') {
   const draft = state.deploy.configDrafts[p?.id]
   if (draft) Object.assign(form, JSON.parse(JSON.stringify(draft.form)))
   if (draft) preferredTargetId = draft.targetId
+  // 书架指向具体环境时只覆盖本次选择。保留配置草稿及项目的默认环境。
+  if (requestedTargetId) {
+    if (form.targets.some(target => target.id === requestedTargetId)) preferredTargetId = requestedTargetId
+    else ElMessage.warning('发布记录对应的环境已移除，请重新核对当前部署环境')
+  }
   if (!draft || previousProjectId !== form.id) configDrawerRef.value?.rebaseline()
   activeTargetId.value = preferredDeployTarget(form, preferredTargetId).id
   detectVersion()
@@ -492,7 +500,9 @@ watch(() => [form.id, activeTargetId.value], () => {
 }, { flush: 'sync' })
 
 onMounted(() => {
-  loadProjects({ preserveDraft: true }) // 发布历史由 DeployHistoryTable 的 immediate watch 驱动首载
+  const pendingTarget = state.deploy.pendingTarget
+  state.deploy.pendingTarget = null
+  loadProjects({ preserveDraft: true, pendingTarget }) // 发布历史由 DeployHistoryTable 的 immediate watch 驱动首载
   // 发布完成事件：刷新历史 + 结果汇总（App.vue 已更新 running/stages）
   offDone = window.gitReport.onDeployDone(async (d) => {
     const r = d && d.record
@@ -506,6 +516,7 @@ onMounted(() => {
     }
     if (disposed) return
     if (r.projectId !== form.id || r.targetId !== activeTargetId.value) {
+      if (r.gitTagError && r.status === 'success') return ElMessage.warning(`${r.projectName} · 发布成功，自动打标签失败`)
       const result = { success: '发布成功', failed: '发布失败', rolled_back: '已自动回滚', canceled: '发布已取消' }[r.status]
       const level = { success: 'success', failed: 'error', rolled_back: 'warning', canceled: 'info' }[r.status]
       if (result) ElMessage[level](`${r.projectName} · ${result}`)
@@ -515,7 +526,7 @@ onMounted(() => {
     const head = `<b>${esc(r.projectName)}</b>${r.targetName ? ` · ${esc(r.targetName)}` : ''} ${esc(r.version)} → ${esc(r.host)}`
     if (r.status === 'success') {
       await ElMessageBox.alert(
-        `${head}<br/>耗时 ${fmtDur(r.durationMs)}<br/><br/>✓ 发布成功${r.serviceUrl ? `<br/>访问地址：${esc(r.serviceUrl)}` : ''}`,
+        `${head}<br/>耗时 ${fmtDur(r.durationMs)}<br/><br/>✓ 发布成功${r.gitTagError ? '<br/>自动打标签失败，请核实提交与标签' : ''}${r.serviceUrl ? `<br/>访问地址：${esc(r.serviceUrl)}` : ''}`,
         '发布成功',
         { dangerouslyUseHTMLString: true, confirmButtonText: '好的' },
       )

@@ -150,6 +150,8 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
     }
   }
 
+  // 发布依赖本地历史确定提交范围，应在准备构建、连接服务器前发现损坏的历史。
+  const anchor = type === 'deploy' ? releaseNotes.anchorFromRecords(history.list(projectId), projectId, target.id) : null
   const host = String(target.server.host || '').trim().toLowerCase().replace(/\.$/, '')
   const dir = type === 'deploy' ? workspaceKey(project.localPath) : ''
   const blockers = [...activeRuns.values()].filter((other) =>
@@ -171,7 +173,7 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
     id, host, dir, controller, released, conn: null, queued: blockers.length > 0,
     // 环境同步会同时连接源环境服务器；取消与收尾时一并关闭
     auxConns: [],
-    project, target, record, tracker, publish, releasePlan,
+    project, target, record, tracker, publish, releasePlan, anchor,
     log(level, text) {
       const safeText = operation.redact ? operation.redact(text) : text
       const time = ts()
@@ -206,8 +208,11 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
     if (record.status === 'running') await execute(operation)
     record.finishedAt = Date.now()
     record.durationMs = record.finishedAt - record.startedAt
-    record.logFile = history.writeLog(id, lines.join('\n'))
-    history.add(record)
+    // 远端操作已经结束，本地留痕故障不能改变部署结果或吞掉完成事件。
+    try { record.logFile = history.writeLog(id, lines.join('\n')) }
+    catch { record.historyError = '部署日志保存失败，请检查磁盘空间和文件权限' }
+    try { history.add(record) }
+    catch (error) { record.historyError = error.message }
   } finally {
     if (operation.cancelDrop) clearTimeout(operation.cancelDrop)
     disconnect(operation)
@@ -215,7 +220,7 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
     release()
   }
 
-  if (type === 'deploy' && record.status === 'success' && record.gitCommits?.length) {
+  if (!record.historyError && type === 'deploy' && record.status === 'success' && record.gitCommits?.length) {
     releaseNotes.enrichRecord(id, () => publish('deploy:history:updated', { id }))
   }
   const result = JSON.parse(JSON.stringify(record))
@@ -1138,8 +1143,7 @@ async function runDeployment(operation) {
     }
     record.version = ver.version
     // 更新内容：采集本次发布包含的 Git 提交（非仓库/无提交时静默跳过，绝不因此中断发布）
-    const anchor = releaseNotes.anchorFromRecords(history.list(project.id), project.id, target.id)
-    const gitInfo = await releaseNotes.captureFor(project, { anchor, version: ver.version })
+    const gitInfo = await releaseNotes.captureFor(project, { anchor: operation.anchor, version: ver.version })
     if (gitInfo.ok) {
       Object.assign(record, gitInfo.fields)
       const scope = gitInfo.info.anchorLabel || ''

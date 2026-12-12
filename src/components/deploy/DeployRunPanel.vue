@@ -8,7 +8,9 @@
           <el-button text class="online-version" :disabled="!form.id || dirty || checkingPatchVersion" @click="queryReleases()">线上 {{ onlineVersion || '未知' }}<el-icon><Refresh /></el-icon></el-button>
         </el-tooltip>
         <template v-if="!inFlightVersion">
-          <span v-if="onlineVersion && publishVersion === onlineVersion" class="version-match"><span />版本一致</span>
+          <span v-if="versionNeedsCheck" class="version-pending">运行实例待核实</span>
+          <span v-else-if="onlineVersionSource" class="version-pending">{{ onlineVersionSource }}</span>
+          <span v-else-if="onlineVersion && publishVersion === onlineVersion" class="version-match"><span />版本号一致</span>
           <span v-else-if="publishVersion && onlineVersion" class="version-pending">待发布版本</span>
         </template>
       </div>
@@ -166,6 +168,7 @@ import { beginDeployRun, deployRunFor, finishDeployRun, deployOnlineVersion, set
 import { bumpVersion, highestVersion } from '../../utils/version'
 import { fmtDur, fmtElapsed, publishBlocker } from './deploy-form'
 import { deployProgress } from './deploy-progress'
+import { analyzeReleases } from '../../utils/release-evidence'
 
 const props = defineProps({
   /** 部署表单（响应式对象，只读使用） */
@@ -238,6 +241,7 @@ const versionChoice = ref('')
 const customVersion = ref('')
 /** 当前环境的成功发布记录，按时间倒序 */
 const historyVersions = ref([])
+const ambiguousVersions = ref(new Set())
 const historyVersion = computed(() => historyVersions.value[0] || '')
 const queriedVersion = computed(() => deployOnlineVersion(props.form.id, props.activeTargetId))
 
@@ -247,6 +251,7 @@ const queriedVersion = computed(() => deployOnlineVersion(props.form.id, props.a
  */
 const onlineVersion = computed(() =>
   queriedVersion.value || historyVersion.value || highestVersion(releases.value))
+const versionNeedsCheck = computed(() => ambiguousVersions.value.has(onlineVersion.value))
 const onlineVersionSource = computed(() => {
   if (queriedVersion.value) return ''
   if (historyVersion.value) return '按发布记录'
@@ -282,11 +287,20 @@ async function loadHistoryVersions() {
   try {
     const rows = await window.gitReport.deployHistoryList(selection.projectId)
     if (!isCurrentSelection(selection) || queryId !== historyQueryId) return
-    historyVersions.value = (Array.isArray(rows) ? rows : []).filter(
-      (r) => r && (!r.type || r.type === 'deploy' || r.type === 'rollback')
-        && r.status === 'success' && r.version && (!r.targetId || r.targetId === selection.targetId),
-    ).map((r) => r.version)
-  } catch { /* 历史读取失败不影响展示 */ }
+    const scoped = (Array.isArray(rows) ? rows : []).filter(row => row?.projectId === selection.projectId
+      && row.targetId && row.targetId === selection.targetId)
+    const evidence = analyzeReleases(scoped)
+    ambiguousVersions.value = new Set(scoped.filter(row => evidence.ambiguous(row)
+      || (row.type === 'promote' && row.deployed && row.status !== 'success')).map(row => row.releaseId || row.version))
+    historyVersions.value = scoped.filter(row => row.version && (row.type === 'promote'
+      ? row.deployed === true
+      : (!row.type || row.type === 'deploy' || row.type === 'rollback') && row.status === 'success'))
+      .map(row => row.version)
+  } catch {
+    if (!isCurrentSelection(selection) || queryId !== historyQueryId) return
+    historyVersions.value = []
+    ambiguousVersions.value = new Set()
+  }
 }
 
 function newVersion() {
@@ -306,7 +320,8 @@ function confirmVersion() {
 /** 每秒刷新，仅驱动「已用时」展示；计时基准是 store 里的 startedAt，跨视图返回后按真实时刻重算 */
 const now = ref(Date.now())
 let ticker = null
-watch(() => run.value.running, (running) => {
+watch(() => run.value.running, (running, previous) => {
+  if (previous && !running) loadHistoryVersions()
   if (ticker) { clearInterval(ticker); ticker = null }
   if (running) {
     now.value = Date.now()
@@ -369,7 +384,8 @@ async function publish() {
   const selection = captureSelection()
   const v = props.publishVersion
   const t = props.activeTarget
-  const oldV = onlineVersion.value || '（未知）'
+  const source = versionNeedsCheck.value ? '运行实例待核实' : onlineVersionSource.value
+  const oldV = (onlineVersion.value || '（未知）') + (source ? `（${source}）` : '')
   try {
     // 极简配置首次发布时部署形态还没定型（deployMode 仍为 auto），但发布会自动生成
     // 派生配置，与纯自动发布不同：同样弹确认框，并说明将按项目生成配置
@@ -481,18 +497,18 @@ async function queryReleases(silent = false) {
   if (!selection.projectId || !selection.targetId) return
   const operation = run.value
   const finishedAt = operation.finishedAt
-  try {
-    const r = await window.gitReport.deployReleases(selection.projectId, selection.targetId)
-    if (!isCurrentSelection(selection) || queryId !== releaseQueryId || run.value !== operation || operation.finishedAt !== finishedAt) return
-    if (r && r.ok) {
-      releases.value = r.releases || []
-      setDeployOnlineVersion(selection.projectId, selection.targetId, r.current || '')
-      if (!silent && !releases.value.length) ElMessage.info('服务器暂无历史版本')
-    } else if (!silent) {
-      ElMessage.error((r && r.error) || '查询失败')
-    }
-  } catch (e) {
-    if (!silent && isCurrentSelection(selection) && queryId === releaseQueryId) ElMessage.error(e.message || String(e))
+  let result
+  try { result = await window.gitReport.deployReleases(selection.projectId, selection.targetId) }
+  catch (error) { result = { ok: false, error: error?.message } }
+  if (!isCurrentSelection(selection) || queryId !== releaseQueryId || run.value !== operation || operation.finishedAt !== finishedAt) return
+  // 核对失败时不能继续用旧查询标记「运行中」或提供过期的回滚选项。
+  releases.value = result?.ok ? result.releases || [] : []
+  setDeployOnlineVersion(selection.projectId, selection.targetId, result?.ok ? result.current : '')
+  if (!result?.ok) {
+    rollbackVersion.value = ''
+    if (!silent) ElMessage.error(result?.error || '查询失败')
+  } else if (!silent && !releases.value.length) {
+    ElMessage.info('服务器暂无历史版本')
   }
 }
 
@@ -594,6 +610,7 @@ function resetSelection() {
   releases.value = []
   rollbackVersion.value = ''
   historyVersions.value = []
+  ambiguousVersions.value = new Set()
   versionDialogVisible.value = false
   dbDialogVisible.value = false
   dbBackups.value = []

@@ -188,10 +188,14 @@ function toggleSidebar() {
 
 /** 将页面导航意图集中映射；活动源列表复用设置页的 Git 活动分区。 */
 function navigate(target) {
+  state.deploy.pendingTarget = null
   if (target && typeof target === 'object') {
     const project = state.projects.items.find(row => row.id === target.projectId)
     if (!project) return
     selectProject(project.id)
+    if (target.target === 'deploy' && target.targetId) {
+      state.deploy.pendingTarget = { projectId: project.id, targetId: target.targetId }
+    }
     if (target.target === 'terminal') {
       if (!project.localPath) return
       state.terminal.pendingFocusProjectId = project.id
@@ -306,7 +310,10 @@ onMounted(async () => {
     if (progress.kind === 'upload') run.uploadPercent = progress.percent || 0
     if (progress.kind === 'datasync') run.datasyncPercent = progress.percent || 0
   })
-  window.gitReport.onDeployDone((event) => finishDeployRun(deployEventRun(event), event.record))
+  window.gitReport.onDeployDone((event) => {
+    finishDeployRun(deployEventRun(event), event.record)
+    if (event.record?.historyError) ElMessage.warning({ message: event.record.historyError, duration: 8000 })
+  })
 
   // 预建隐藏的北森窗口：后台企微捕获登录的种子可直接注入，用户无感知。
   if (typeof window.__TAURI_INTERNALS__ !== 'undefined') {

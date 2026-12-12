@@ -156,7 +156,6 @@ import { useProjects } from '../composables/useProjects'
 import { deploymentConfigured, projectStatusLabel, reposForProject } from '../utils/project-context'
 
 const emit = defineEmits(['navigate', 'create-project', 'edit-project'])
-const { sessions, history, error: workError, loading: workLoading, refresh: refreshWork } = useWorkOverview()
 const query = ref('')
 const status = ref('')
 const sortBy = ref('default')
@@ -175,6 +174,7 @@ const filteredProjects = computed(() => {
   return rows
 })
 const selected = computed(() => currentProject.value || filteredProjects.value[0] || null)
+const { sessions, history, error: workError, loading: workLoading, refresh: refreshWork } = useWorkOverview(selected)
 const matchedRepos = computed(() => reposForProject(selected.value, state.discoveredRepos))
 const canOpenTerminal = computed(() => !!selected.value?.localPath)
 

@@ -5,6 +5,7 @@ const vm = require('vm')
 const filename = path.resolve(__dirname, '../electron/deploy/deploy-service.js')
 const project = { id: 'fixture', name: '隔离项目', deployMode: 'script', targets: [{ id: 't', name: '测试', server: { host: 'fixture.invalid' }, remotePath: '/fixture', health: { enabled: false } }] }
 let connect, commands = [], uploaded = [], records = [], events = [], executionFailed = false
+const history = { writeLog: () => '隔离日志', add: record => records.push(structuredClone(record)) }
 const ssh = {
   connect: () => new Promise((resolve, reject) => { connect = { resolve, reject } }),
   close: conn => { if (conn) conn.closed = true },
@@ -29,7 +30,7 @@ mod.filename = filename; mod.paths = Module._nodeModulePaths(path.dirname(filena
 mod.require = name => {
   if (name === './ssh-service') return ssh
   if (name === './deploy-projects') return { list: () => [project], getCredentials: () => ({}) }
-  if (name === './history') return { writeLog: () => '隔离日志', add: record => records.push(structuredClone(record)) }
+  if (name === './history') return history
   if (name.startsWith('.')) return {}
   return Module.prototype.require.call(mod, name)
 }
@@ -94,6 +95,20 @@ async function main() {
   assert.equal(uploaded.length, 2, '每次实际回滚都更新服务器脚本')
   assert.equal(events.length, 4)
   assert.equal(records.length, 4)
+  assert.equal(service.isBusy(), false)
+  history.list = () => { throw new Error('历史格式异常') }
+  const previousConnection = connect
+  await assert.rejects(service.run('fixture', 't'), /历史格式异常/)
+  assert.equal(connect, previousConnection, '发布前检测到坏历史，不能连接服务器')
+  assert.equal(service.isBusy(), false)
+  executionFailed = false
+  history.add = () => { throw new Error('历史保存失败') }
+  flight = service.rollback('fixture', 'target', 't')
+  connect.resolve(connection())
+  const completed = await flight
+  assert.equal(completed.status, 'success', '远端已切换，不能因本地索引失败改为操作失败')
+  assert.match(completed.historyError, /历史保存失败/)
+  assert.deepEqual(events.at(-1), completed, '完成事件必须带出独立的记录异常')
   assert.equal(service.isBusy(), false)
   console.log('通过：连接期互斥、真实 IPC 写入门禁、取消零写入、连接失败解锁、失败详情、阶段及脚本更新')
 }

@@ -32,7 +32,7 @@
             </p>
           </section>
           <BookshelfReleases :key="currentProject.id" :project="currentProject" :history="history"
-            :loading="loading" :error="historyError" @deploy="go('deploy')" />
+            :loading="loading" :error="historyError" @deploy="go('deploy', $event)" />
         </div>
       </template>
       <section v-else class="empty-shelf">
@@ -70,7 +70,7 @@ import BookshelfReleases from '../components/BookshelfReleases.vue'
 
 const emit = defineEmits(['navigate', 'edit-project'])
 const { currentProject } = useProjects()
-const { sessions, history, loading, error, historyError, terminalError, refresh } = useWorkOverview()
+const { sessions, history, loading, error, historyError, terminalError, refresh } = useWorkOverview(currentProject)
 const knowledge = useKnowledge()
 const projects = computed(() => [...state.projects.items].sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)))
 const liveSessions = computed(() => sessions.value.filter(row => row.projectId === currentProject.value?.id && !row.exited).length)
@@ -83,8 +83,8 @@ function retry() {
   if (error.value) refresh()
   if (knowledge.data.error) knowledge.load(true)
 }
-function go(target) {
-  emit('navigate', { target, projectId: currentProject.value.id })
+function go(target, targetId) {
+  emit('navigate', { target, projectId: currentProject.value.id, targetId })
 }
 
 const reviewOpen = ref(false)

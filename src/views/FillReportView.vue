@@ -24,6 +24,7 @@
       </section>
 
       <div class="fill-notices">
+        <el-alert v-if="plan?.timeAllocationError" type="error" :closable="false" show-icon :title="plan.timeAllocationError" />
         <el-alert v-if="!zentaoConfigured" type="warning" :closable="false" show-icon title="禅道未配置：请在「设置 → 一键填报」填写禅道地址与账号。" />
         <el-alert v-else-if="plan?.ztError" type="error" :closable="false" show-icon :title="`禅道任务获取失败：${plan.ztError}`" />
         <el-alert v-if="!hanprintConfigured" type="info" :closable="false" title="汉印平台未配置，本次只填报禅道工时。" />
@@ -85,7 +86,7 @@
 
         <aside class="fill-summary">
           <h2>提交汇总</h2>
-          <div class="summary-total"><span>选中项目工时</span><strong>{{ totalHours }} <small>h</small></strong></div>
+          <div class="summary-total"><span>{{ plan.timeAllocationError ? '所选项目最低需要' : '按提交量估算工时' }}</span><strong>{{ totalHours }} <small>h</small></strong></div>
           <el-tag v-if="plan.submittedAt" type="success" size="small" class="submitted-tag">已于 {{ plan.submittedAt }} 提交</el-tag>
           <section class="summary-section">
             <h3>禅道任务</h3>
@@ -168,7 +169,7 @@
 
     <footer v-if="plan" class="fill-actions">
       <span class="action-hint" :class="{ 'is-warning': unmatchedCount }"><el-icon><Warning v-if="unmatchedCount" /><InfoFilled v-else /></el-icon>{{ unmatchedCount ? `还有 ${unmatchedCount} 个项目待绑定，绑定后可提交` : plan.submittedAt ? `已于 ${plan.submittedAt} 提交` : '预览仅检查提交内容，不会写入平台' }}</span>
-      <el-button :disabled="!plan.planned.length || state.fillReport.running" @click="copyReport"><el-icon><CopyDocument /></el-icon><span>复制报告</span></el-button>
+      <el-button :disabled="!plan.planned.length || state.fillReport.running || planTimeChanged" @click="copyReport"><el-icon><CopyDocument /></el-icon><span>复制报告</span></el-button>
       <el-button :disabled="!canSubmit" @click="submitFill(true)"><el-icon><View /></el-icon><span>预览提交</span></el-button>
       <el-button type="primary" :disabled="!canSubmit || !!plan.submittedAt" :loading="state.fillReport.submitting" @click="submitFill(false)"><el-icon><Position /></el-icon><span>{{ plan.submittedAt ? '已提交' : '一键提交' }}</span></el-button>
     </footer>
@@ -431,7 +432,13 @@ const fillableProjects = computed(() =>
 )
 
 const canGenerate = computed(() => !!(fillDate.value && !state.fillReport.submitting && fillableProjects.value.some((p) => p.repoCount > 0)))
-const canSubmit = computed(() => !!(plan.value && plan.value.tasks.length && !state.fillReport.submitting && !state.fillReport.running && !plan.value.ztError && !plan.value.hpAllocationError && !unmatchedCount.value && zentaoConfigured.value))
+const planTimeChanged = computed(() => plan.value && (
+  plan.value.rangeStart !== startTime.value || plan.value.rangeEnd !== effectiveEnd()
+  || !!plan.value.crossDay !== effectiveCrossDay()
+))
+const canSubmit = computed(() => !!(plan.value && plan.value.tasks.length && !state.fillReport.submitting
+  && !state.fillReport.running && !planTimeChanged.value && !plan.value.timeAllocationError && !plan.value.ztError
+  && !plan.value.hpAllocationError && !unmatchedCount.value && zentaoConfigured.value))
 const unmatchedCount = computed(() => (plan.value ? plan.value.planned.filter((p) => !p.taskId).length : 0))
 /** 当天有提交的全部项目（生成报告后由主进程带回），勾选决定哪些计入填报 */
 const dayProjects = computed(() => {
@@ -623,6 +630,7 @@ async function doResubmit(log) {
       ElMessage.error(r.error || '重新提交失败')
       return
     }
+    if (r.historyError) ElMessage.warning({ message: r.historyError, duration: 8000 })
     const updated = r.results.reduce((s, x) => s + (x.updated || 0), 0)
     const appended = r.results.reduce((s, x) => s + (x.appended || 0), 0)
     const ztText = `禅道 ${r.results.length} 个任务（更新 ${updated} 行 / 新增 ${appended} 行）`
@@ -881,8 +889,8 @@ async function submitFill(preview) {
   if (state.fillReport.submitting || state.fillReport.running) return
   const p = plan.value
   if (!p) return
-  if (p.hpAllocationError) {
-    ElMessage.warning(p.hpAllocationError)
+  if (planTimeChanged.value || p.timeAllocationError || p.hpAllocationError) {
+    ElMessage.warning(planTimeChanged.value ? '时间已变化，请等待工时重新计算' : p.timeAllocationError || p.hpAllocationError)
     return
   }
   if (unmatchedCount.value) {
@@ -910,10 +918,11 @@ async function submitFill(preview) {
       return
     }
   }
-  if (state.fillReport.submitting || state.fillReport.running) return
+  if (state.fillReport.submitting || state.fillReport.running || p !== plan.value || planTimeChanged.value) return
   state.fillReport.submitting = true
   try {
-    const payload = { date: p.date, tasks, dryRun: preview }
+    const workWindow = { startTime: p.rangeStart, endTime: p.rangeEnd, crossDay: !!p.crossDay, ...p.workConfig }
+    const payload = { date: p.date, tasks, dryRun: preview, workWindow }
     if (hpItems.length) payload.hp = { items: hpItems }
     let r = await window.gitReport.fillSubmit(toPlain(payload))
     // 本次未包含但平台仍有本工具今日写入的旧工时：确认后删除这些记录再提交
@@ -935,6 +944,7 @@ async function submitFill(preview) {
         content: `【禅道工时】\n${JSON.stringify(r.results, null, 2)}\n\n【汉印 workhour/add】\n${JSON.stringify(hpPreview, null, 2)}${cleanupNote}`,
       }
     } else {
+      if (r.historyError) ElMessage.warning({ message: r.historyError, duration: 8000 })
       state.fillReport.plan = { ...p, submittedAt: new Date().toTimeString().slice(0, 5) }
       const updated = r.results.reduce((s, x) => s + (x.updated || 0), 0)
       const appended = r.results.reduce((s, x) => s + (x.appended || 0), 0)
@@ -962,6 +972,7 @@ async function submitFill(preview) {
 function buildReportText() {
   const p = plan.value
   const lines = [`一键填报 · ${p.date}`, `${p.rangeStart}–${p.crossDay ? '次日 ' : ''}${p.rangeEnd} · 共 ${p.commitCount} 条提交 · ${p.planned.length} 个项目 · 合计 ${totalHours.value}h`, '']
+  if (p.timeAllocationError) lines.unshift('草案未通过工时校验 · ' + p.timeAllocationError, '')
   for (const item of p.planned) {
     lines.push(`${item.hours}h  [${item.projectName}]（${item.commitCount} 条提交）`)
     lines.push(item.work)

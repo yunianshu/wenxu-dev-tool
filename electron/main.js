@@ -809,7 +809,7 @@ function registerIpc() {
       if (!name) return { ok: false, error: '版本号为空，无法自动生成标签名，请手动填写' }
       const r = await releaseNotes.createTag(project.localPath, name, record.gitHead)
       // 打标签成功后把标签写回历史：下一次发布可直接以该标签为采集起点，界面也据此显示
-      if (r && r.ok) deployHistory.update(recordId, { gitTag: r.tag })
+      if (r && r.ok) deployHistory.update(recordId, { gitTag: r.tag, gitTagError: '' })
       return r
     } catch (err) {
       return { ok: false, error: (err && err.message) || String(err) }

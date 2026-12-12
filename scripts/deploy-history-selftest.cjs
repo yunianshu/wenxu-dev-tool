@@ -3,6 +3,7 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 const vue = require('vue')
+const { analyzeReleases, isReleaseInstance } = require('../src/utils/release-evidence.js')
 
 const source = fs.readFileSync(path.resolve(__dirname, '../src/components/deploy/DeployHistoryTable.vue'), 'utf8')
 const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/mg, '')
@@ -17,8 +18,8 @@ const window = { gitReport: {
   deployHistoryClear: async (projectId, targetId) => { cleared.push({ projectId, targetId }) },
 } }
 const scope = vue.effectScope()
-const setup = new Function('ref', 'computed', 'watch', 'onMounted', 'onUnmounted', 'defineProps', 'defineEmits', 'defineExpose', 'deployOnlineVersion', 'window', 'ElMessageBox', 'ElMessage', script + '\nreturn { history, rollbackRecord, loadHistory, viewLog, logDialog, dialogLog, clearHistory }')
-const api = scope.run(() => setup(vue.ref, vue.computed, vue.watch, () => {}, () => {}, () => props, () => (...args) => emitted.push(args), () => {}, deployOnlineVersion, window, { confirm: () => new Promise((resolve) => { confirm = resolve }) }, {}))
+const setup = new Function('ref', 'computed', 'watch', 'onMounted', 'onUnmounted', 'defineProps', 'defineEmits', 'defineExpose', 'deployOnlineVersion', 'window', 'ElMessageBox', 'ElMessage', 'analyzeReleases', 'isReleaseInstance', script + '\nreturn { history, evidence, isOnline, rollbackRecord, loadHistory, viewLog, logDialog, dialogLog, clearHistory }')
+const api = scope.run(() => setup(vue.ref, vue.computed, vue.watch, () => {}, () => {}, () => props, () => (...args) => emitted.push(args), () => {}, deployOnlineVersion, window, { confirm: () => new Promise((resolve) => { confirm = resolve }) }, {}, analyzeReleases, isReleaseInstance))
 const settle = async () => { await Promise.resolve(); await vue.nextTick() }
 
 // 后端：清空可以只作用于一个环境，连同日志文件一起清
@@ -41,6 +42,34 @@ const historyStore = require('../electron/deploy/history')
   historyStore.clear('p1')
   assert.deepEqual(historyStore.list('p1'), [], '不带环境时仍清整个项目')
 
+  const file = path.join(storeRoot, 'deploy-history.json')
+  const older = Array.from({ length: 200 }, (_, index) => ({ id: 'id' + index, projectId: 'p1', startedAt: index }))
+  older[0].logFile = historyStore.writeLog('expired', '保留到索引成功替换')
+  fs.writeFileSync(file, JSON.stringify({ records: [...historyStore.list(), ...older] }))
+  const original = fs.readFileSync(file, 'utf8')
+  const rename = fs.renameSync
+  try {
+    fs.renameSync = () => { throw new Error('模拟替换失败') }
+    assert.throws(() => historyStore.add({ id: 'new', projectId: 'p1' }), /保存失败/)
+  } finally { fs.renameSync = rename }
+  assert.equal(fs.readFileSync(file, 'utf8'), original)
+  assert(historyStore.readLog('expired.log'))
+  assert(!fs.readdirSync(storeRoot).some(name => name.endsWith('.tmp')))
+  for (const invalid of ['{"records":', '[]', '{"records":null}', '{"records":[{}]}']) {
+    fs.writeFileSync(file, invalid)
+    assert.throws(() => historyStore.list(), /原文件已保留/)
+    assert.throws(() => historyStore.add({ id: 'new' }), /原文件已保留/)
+    assert.throws(() => historyStore.update('id1', {}), /原文件已保留/)
+    assert.throws(() => historyStore.clear('p1'), /原文件已保留/)
+    assert.equal(fs.readFileSync(file, 'utf8'), invalid)
+  }
+  fs.writeFileSync(file, original)
+  historyStore.add({ id: 'new', projectId: 'p1', startedAt: 201 })
+  assert.equal(historyStore.list('p1').length, 200)
+  assert.equal(historyStore.list('p2').length, 1)
+  assert.equal(historyStore.readLog('expired.log'), '')
+  assert(historyStore.readLog('c1.log'))
+
   const old = { projectId: 'project-a', targetId: 'target-a', type: 'deploy', status: 'success', version: '1.0.0', releaseId: '1.0.0-older', logFile: 'fixture.log' }
   pending.shift().resolve([old]); await settle()
   api.rollbackRecord(old)
@@ -51,6 +80,25 @@ const historyStore = require('../electron/deploy/history')
   assert.deepEqual(emitted.pop(), ['rollback', currentVersion, 'other-target'], '同名版本在另一个环境仍可回滚')
   api.rollbackRecord({ ...old, releaseId: undefined, version: '0.9.0' })
   assert.deepEqual(emitted.pop(), ['rollback', '0.9.0', 'target-a'], '旧历史仍兼容业务版本目录')
+
+  const candidate = { ...old, id: 'first', releaseId: '', version: currentVersion, gitHead: 'abc' }
+  const retry = { ...candidate, id: 'retry', gitHead: 'def' }
+  const failure = { ...candidate, id: 'failed', status: 'failed' }
+  const load = async rows => { const done = api.loadHistory(); pending.shift().resolve(rows); await done }
+  await load([candidate, failure, { ...retry, targetId: 'target-b' }])
+  assert(api.isOnline(candidate))
+  for (const status of ['failed', 'canceled', 'running', 'rolled_back']) assert(!api.isOnline({ ...candidate, status }))
+  for (const type of ['rollback', 'db-restore']) assert(!api.isOnline({ ...candidate, type }))
+  assert(!api.isOnline({ ...candidate, targetId: undefined }))
+  await load([candidate, retry])
+  assert(api.evidence.value.differentHeads(candidate))
+  assert(api.evidence.value.ambiguous(retry))
+  assert(!api.isOnline(candidate) && !api.isOnline(retry))
+  api.rollbackRecord(retry)
+  assert.equal(emitted.length, 0, '不能根据有歧义的目录直接回滚')
+  const exact = { ...candidate, releaseId: currentVersion }
+  await load([exact, { ...retry, releaseId: 'older' }])
+  assert(api.isOnline(exact), '版本相同但实例 ID 唯一可定位')
 
   const log = api.viewLog(old)
   const clearing = api.clearHistory()
@@ -70,10 +118,10 @@ const historyStore = require('../electron/deploy/history')
   assert.deepEqual(api.history.value, [])
   latestA.resolve([old]); await settle()
   assert.equal(api.history.value[0].projectId, 'project-a')
-  const older = api.loadHistory(), oldRequest = pending.shift()
+  const olderRequest = api.loadHistory(), oldRequest = pending.shift()
   const newer = api.loadHistory(), newRequest = pending.shift()
   newRequest.resolve([{ ...old, releaseId: 'newest' }]); await newer
-  oldRequest.resolve([old]); await older
+  oldRequest.resolve([old]); await olderRequest
   assert.equal(api.history.value[0].releaseId, 'newest', '同项目较旧请求不能覆盖最新结果')
 
   // ── 按环境显示：只留当前环境的记录（无法归属的旧记录除外），切换环境不重新请求 ──

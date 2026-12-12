@@ -160,6 +160,30 @@ async function main() {
     assert.equal(setup.startTime.value, '07:30')
     window.gitReport.fillFirstCard = withApi
 
+    Object.assign(state.config.zentao, { baseUrl: 'https://example.invalid', account: '测试', pwdConfigured: true })
+    const submissions = []
+    window.gitReport.fillSubmit = async payload => { submissions.push(payload); return { ok: true, results: [] } }
+    const workConfig = { lunchStart: '12:00', lunchEnd: '13:00' }
+    state.fillReport.plan = {
+      date: PREV, rangeStart: '07:30', rangeEnd: '08:00', crossDay: false, workConfig,
+      tasks: [{ taskId: 42, rows: [{ projectId: 'p1', consumed: 0.5, date: PREV }] }], planned: [{ taskId: 42, hours: 0.5 }],
+      timeAllocationError: '所选项目所需时间超过窗口',
+    }
+    assert.equal(setup.canSubmit.value, false)
+    assert.match(setup.buildReportText(), /^草案未通过工时校验/)
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 0, '窗口不足不能通过预览调用提交')
+    state.fillReport.plan.timeAllocationError = ''
+    assert.equal(setup.canSubmit.value, true)
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 1)
+    assert.equal(submissions[0].tasks[0].rows[0].projectId, 'p1', '保留项目归属供主进程记录')
+    assert.deepEqual(submissions[0].workWindow, { startTime: '07:30', endTime: '08:00', crossDay: false, ...workConfig })
+    choose('08:30')
+    assert.equal(setup.canSubmit.value, false, '重算开始前禁止提交旧窗口的工时')
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 1)
+
     app.unmount()
     console.log('一键填报界面自测通过：进页面按北森首打卡带出上班时间、手动选择优先、改日期重取、读不到回退默认、生成前补取、过期响应作废。')
   } finally { app.unmount(); global.window = originalWindow; global.document = originalDocument }

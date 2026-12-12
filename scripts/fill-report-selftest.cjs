@@ -1,6 +1,6 @@
 /**
  * 一键填报（禅道工时）主进程模块自测（无框架，node scripts/fill-report-selftest.cjs 直接运行）
- * 覆盖：工时计算（锚点累进/扣午休/0.5h 取整/零段合并，与 wenxu/KnowMore 语义对齐）、
+ * 覆盖：工时计算（按提交数分配、扣午休、半小时保底、总量校验）、
  *       禅道客户端请求构造（登录加密/cookie/重定向/JSON 容错解析/会话失效重登，fake fetch）、
  *       项目绑定持久化、提交汇总（left 扣减）、git 提交收集（真实 git 仓库集成）
  */
@@ -141,7 +141,19 @@ await test('有提交的项目保底 0.5h：份额被取整抹平的项目不再
   assert.strictEqual(round2of(a.hours + b.hours), 3, 'Σ 仍等于总工时')
 })
 
-await test('保底之和超过总工时时保底优先（Σ 略高于窗口）', () => {
+await test('多个大项目依次扣回超额，窗口足够时总量守恒且每个项目至少半小时', () => {
+  for (const counts of [[6, 6, 1, 1, 1], [10, 9, 7, 2, 1, 1, 1], [50, 2, 1], [1, 1]]) {
+    const commits = counts.flatMap((n, i) => Array.from({ length: n }, () => ({ time: '09:00', msg: '工作', projectId: 'p' + i })))
+    for (let slots = counts.length; slots <= 16; slots++) {
+      const endTime = String(1 + Math.floor(slots / 2)).padStart(2, '0') + (slots % 2 ? ':30' : ':00')
+      const list = fill.distributeByProject(commits, { startTime: '01:00', endTime })
+      assert.strictEqual(list.reduce((sum, row) => sum + row.hours, 0), slots / 2)
+      assert(list.every(row => row.hours >= 0.5 && Number.isInteger(row.hours * 2)))
+    }
+  }
+})
+
+await test('保底之和超过总工时时展示最低份额供用户调整', () => {
   // 总工时 1h、3 个项目各 1 条：份额 0.33h 全被保底抬到 0.5h → Σ 1.5h（保底优先）
   const list = fill.distributeByProject([
     { time: '09:00', msg: 'a', projectId: 'p1', projectName: 'P1' },
@@ -1395,11 +1407,71 @@ await test('页面提交携带计划日期（执行真实 submitFill，截取 IP
   const fn = source.slice(source.indexOf('async function submitFill(preview)'), source.indexOf('function buildReportText()'))
   let sent
   const fixture = submitFixture()
-  const run = new Function('plan', 'unmatchedCount', 'state', 'window', 'toPlain', 'previewDialog', 'ElMessage', 'loadLogs', `${fn}; return submitFill(true)`)
-  await run({ value: { ...fixture, hpItems: fixture.hp.items } }, { value: 0 }, { fillReport: {} }, {
+  const run = new Function('plan', 'unmatchedCount', 'state', 'window', 'toPlain', 'previewDialog', 'ElMessage', 'loadLogs', 'planTimeChanged', `${fn}; return submitFill(true)`)
+  const workConfig = { lunchStart: '12:00', lunchEnd: '13:00' }
+  await run({ value: { ...fixture, rangeStart: '08:30', rangeEnd: '10:30', workConfig, hpItems: fixture.hp.items } }, { value: 0 }, { fillReport: {} }, {
     gitReport: { fillSubmit: async (payload) => { sent = payload; return { ok: true, results: [] } } },
-  }, (v) => v, { value: null }, { error: (message) => { throw new Error(message) } }, async () => {})
+  }, (v) => v, { value: null }, { error: (message) => { throw new Error(message) } }, async () => {}, { value: false })
   assert.strictEqual(sent.date, fixture.date)
+  assert.deepStrictEqual(sent.workWindow, { ...workConfig, startTime: '08:30', endTime: '10:30', crossDay: false })
+})
+
+await test('保底超过可用时段时，预览和正式提交均在平台查询前停止', async () => {
+  const workWindow = { startTime: '09:00', endTime: '09:30', crossDay: false, lunchStart: '12:00', lunchEnd: '13:00' }
+  let queried = false
+  for (const dryRun of [true, false]) {
+    await withStubClients(() => assert.rejects(() => fill.submit({ ...submitFixture(), dryRun, workWindow }), /合计与工作时段不一致/),
+      { zt: { myTasks: async () => { queried = true; return [] } } })
+  }
+  assert.strictEqual(queried, false)
+})
+
+await test('共享禅道任务也能按项目回读工时证据，项目标识不传给平台', async () => {
+  const date = '2026-09-11'
+  const workWindow = { startTime: '08:30', endTime: '10:30', crossDay: false, lunchStart: '12:00', lunchEnd: '13:00' }
+  const tasks = fill.buildSubmitTasks([
+    { projectId: 'first', taskId: 66, hours: 1.5, work: '第一项' },
+    { projectId: 'second', taskId: 66, hours: 0.5, work: '第二项' },
+  ], [], date)
+  let posted
+  await withStubClients(() => fill.submit({ date, tasks, workWindow }), {
+    zt: { recordEfforts: async (_, rows) => { posted = rows; return { verified: true } } },
+  })
+  assert(posted.every(row => !Object.hasOwn(row, 'projectId')))
+  const [recent] = fill.listLog({ projectId: 'first' })
+  assert.deepStrictEqual(recent.workWindow, { startTime: workWindow.startTime, endTime: workWindow.endTime, crossDay: false })
+  assert.deepStrictEqual(recent.projects, [{ projectId: 'first', taskId: 66, hours: 1.5, verified: true }])
+  assert.doesNotMatch(JSON.stringify(recent), /second|第二项|第一项|platformScope|payload/)
+  assert.deepStrictEqual(fill.listLog({ projectId: 'second' })[0].projects, [{ projectId: 'second', taskId: 66, hours: 0.5, verified: true }])
+  assert.deepStrictEqual(fill.listLog({ projectId: 'unknown' }), [])
+  assert.deepStrictEqual(fill.listLog({ projectId: '' }), [])
+})
+
+await test('填报历史损坏时保留原件并阻止平台写入；平台写入后留痕失败单独告警', async () => {
+  const original = fs.readFileSync(logFile, 'utf8')
+  const rename = fs.renameSync
+  let writes = 0
+  const send = () => withStubClients(() => fill.submit(submitFixture()), {
+    zt: { recordEfforts: async () => { writes++; return { verified: true } } },
+  })
+  try {
+    for (const raw of ['[{"at":', '{}', '[null]', '[{}]', '[{"at":"旧","payload":{"tasks":[{"rows":{}}]}}]']) {
+      fs.writeFileSync(logFile, raw)
+      assert.throws(() => fill.listLog(), /原文件已保留/)
+      assert.throws(() => fill.removeLog('x'), /原文件已保留/)
+      await assert.rejects(send, /原文件已保留/)
+      assert.strictEqual(fs.readFileSync(logFile, 'utf8'), raw)
+    }
+    assert.strictEqual(writes, 0)
+    fs.writeFileSync(logFile, original)
+    fs.renameSync = () => { throw new Error('模拟磁盘故障') }
+    const { r } = await send()
+    assert.strictEqual(writes, 1)
+    assert(r.results[0].verified)
+    assert.match(r.historyError, /保存失败/)
+    assert.strictEqual(fs.readFileSync(logFile, 'utf8'), original)
+    assert(!fs.readdirSync(path.dirname(logFile)).some(name => name.startsWith('fill-log.json.') && name.endsWith('.tmp')))
+  } finally { fs.renameSync = rename; fs.writeFileSync(logFile, original) }
 })
 
 await test('submit：缺失、无效或不一致的日期在任何平台查询前拒绝', async () => {
@@ -1945,6 +2017,7 @@ if (gitOk()) {
     // 沿用上次判定 → 区间为空（每个有提交的项目保底 0.5h），不是按次日补算
     const carried = await fill.plan({ date: pastDayStr, startTime: afterEnd, endTime: auto.rangeEnd, crossDay: false, projects, selectedIds: sel, reuse: true })
     assert.strictEqual(carried.crossDay, false)
+    assert.match(carried.timeAllocationError, /至少需要 1 小时.*可分配 0 小时/)
     assert.strictEqual(totalOf(carried), 1) // 2 个项目 × 保底 0.5h
     assert.strictEqual(hoursOf(carried, 'hpA'), 0.5)
   })

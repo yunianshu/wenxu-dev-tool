@@ -118,6 +118,7 @@ export const state = reactive({
     currentProjectId: '',
     runs: new Map(),
     onlineVersions: new Map(),
+    pendingTarget: null, // 书架发布详情的单次环境选择，不改变项目默认配置
     configDrafts: {}, // 部署设置草稿按项目在内存保留；不把凭据写入普通磁盘缓存
   },
   /** 北森一键请假：切换视图保留方案、执行状态与提交结果。 */

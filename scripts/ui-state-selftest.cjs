@@ -181,6 +181,24 @@ async function main() {
     await older.done
     assert.equal(deployOnlineVersion('B', 'production'), '2.0.0')
     assert.deepEqual([...panel.setup.releases.value], ['2.0.0'])
+    const previousHistory = api.deployHistoryList
+    api.deployHistoryList = async () => [
+      { projectId: 'B', targetId: 'test', version: '其他环境', status: 'success' },
+      { projectId: 'B', targetId: 'production', version: '仅同步数据', type: 'promote', deployed: false, status: 'success' },
+      { projectId: 'B', targetId: 'production', version: '1.9.0', type: 'promote', deployed: true, status: 'failed' },
+      { projectId: 'B', targetId: 'production', version: '1.8.0', type: 'deploy', status: 'success' },
+    ]
+    await panel.setup.loadHistoryVersions()
+    assert.equal(panel.setup.onlineVersion.value, '2.0.0', '核实结果优先于本机历史')
+    const unavailable = panel.setup.queryReleases(true)
+    releaseCalls.at(-1).resolve({ ok: false, error: '模拟断开' })
+    await unavailable
+    assert.equal(deployOnlineVersion('B', 'production'), '', '查询失败不得用旧结果继续标记运行中')
+    assert.equal(panel.setup.onlineVersion.value, '1.9.0', '已切换应用的同步记录优先于上次发布')
+    assert.equal(panel.setup.versionNeedsCheck.value, true, '同步失败时仍需核对')
+    assert.equal(panel.setup.onlineVersionSource.value, '按发布记录')
+    assert.equal(panel.setup.releases.value.length, 0)
+    api.deployHistoryList = previousHistory
     confirmation = deferred()
     const canceledRollback = panel.setup.doRollback('1.0.0')
     panelProps.form.id = 'A'

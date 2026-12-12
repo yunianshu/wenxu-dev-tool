@@ -1,13 +1,7 @@
 /**
  * 一键填报 —— Git 提交 → 工时计划 → 禅道任务工时
  *
- * 工时算法移植自 wenxu/KnowMore worktime-sync（锚点累进法）：
- * - 每条提交的工时 = 本提交时间 − 上一锚点（首条锚点为上班时间），自动扣除午休重叠
- * - 每段按 30 分钟向下取整（0.5h 步进，不足半小时的尾数舍弃）
- * - 取整后为 0 的段自动并入下一条提交的工作说明（尾部并入上一条）
- *
- * 与活动报告的 git-service.collectCommits 不同：这里需要每条提交的 HH:MM
- * （工时按提交时刻切分），故独立查询（--date=format:%Y-%m-%d %H:%M）。
+ * 按工作窗口计算总量，按各项目提交数估算份额。提交时间仅用于筛选日期和排序。
  */
 const fs = require('fs')
 const path = require('path')
@@ -17,10 +11,11 @@ const store = require('./store')
 const { execGit } = require('./git-service')
 const zentao = require('./zentao-service')
 const hanprint = require('./hanprint-service')
+const { readHistoryFile, writeHistoryFile } = require('./history-file')
 
 // ─── 工时计算（纯函数） ───
 // 语义：工时与 git 提交时刻完全无关——总工时 = 页面填写的实际上班时间 → 终点
-//（填报今天为点击生成报告的时刻，含加班；补填历史日期为下班时间），扣午休后按
+//（显式下班时间优先，留空时取点击生成报告的时刻），扣午休后按
 // 0.5 小时整体向下取整；各项目按提交条数占总数的比例分配总工时（0.5h 取整、总和守恒）。
 
 function hm(s) {
@@ -95,23 +90,27 @@ function stripPrefix(subject) {
  */
 const MIN_PROJECT_HOURS = 0.5
 
+function windowHours({ startTime, endTime, lunchStart, lunchEnd, crossDay = false }) {
+  const start = hm(startTime || '08:30')
+  const end = hm(endTime || '17:30') + (crossDay ? 24 * 60 : 0)
+  const minutes = workMinutes(start, end, hm(lunchStart || '12:00'), hm(lunchEnd || '13:00'))
+  return Math.floor(minutes / 30) / 2
+}
+
 /**
  * 工时分配（与提交时刻无关）：
- * - 总工时 = workMinutes(实际上班时间, endTime) 扣午休后按 step 整体取整；
+ * - 总工时 = workMinutes(实际上班时间, endTime) 扣午休后按半小时整体取整；
  *   crossDay=true 表示终点在次日（加班跨夜，如 08:30 → 次日 00:30）
  * - 各项目工时 = 总工时 × 该项目提交数 / 总提交数，0.5h 向下取整，
  *   但有提交的项目保底 MIN_PROJECT_HOURS（0.5h）；
- *   余量补给提交最多的项目（可为负，即从该项目扣回），保证 Σ = 总工时；
- *   项目数极多、保底之和已超过总工时时 Σ 会略高于总工时（保底优先）
+ *   余量补给提交最多的项目，超额按提交数从多到少依次扣回；
+ *   窗口不足时保留最低份额供调整，由计划提示并阻止提交。
  * - 说明 = 去类型前缀的编号列表（同活动报告复制格式）
  */
-function distributeByProject(commits, { startTime, endTime, lunchStart, lunchEnd, step = 30, crossDay = false } = {}) {
+function distributeByProject(commits, win = {}) {
   const sorted = [...(commits || [])].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
   if (!sorted.length) return []
-  const startMin = hm(startTime || '08:30')
-  const endMin = hm(endTime || '17:30') + (crossDay ? 24 * 60 : 0)
-  const totalMin = workMinutes(startMin, endMin, hm(lunchStart || '12:00'), hm(lunchEnd || '13:00'))
-  const totalHours = round2(Math.floor(totalMin / step) * step / 60)
+  const totalHours = windowHours(win)
 
   const groups = new Map()
   for (const c of sorted) {
@@ -126,10 +125,14 @@ function distributeByProject(commits, { startTime, endTime, lunchStart, lunchEnd
     return { projectId: g.projectId, projectName: g.projectName, commits: g.commits, hours, rawHours: round2(raw) }
   })
   const assigned = round2(list.reduce((s, g) => s + g.hours, 0))
-  const rest = round2(totalHours - assigned)
-  if (rest !== 0 && list.length) {
-    const target = [...list].sort((a, b) => b.commits.length - a.commits.length)[0]
-    target.hours = round2(Math.max(MIN_PROJECT_HOURS, target.hours + rest))
+  let rest = totalHours - assigned
+  if (rest !== 0) {
+    for (const target of [...list].sort((a, b) => b.commits.length - a.commits.length)) {
+      const change = Math.max(MIN_PROJECT_HOURS - target.hours, rest)
+      target.hours += change
+      rest -= change
+      if (rest === 0) break
+    }
   }
   for (const g of list) {
     g.commitCount = g.commits.length
@@ -293,7 +296,7 @@ function buildSubmitTasks(planned, ztTasks, date, efforts = {}) {
     if (!byTask.has(key)) byTask.set(key, { taskName: '', rows: [] })
     const entry = byTask.get(key)
     if (!entry.taskName && p.taskName) entry.taskName = p.taskName
-    entry.rows.push({ date, work: p.work, consumed: p.hours })
+    entry.rows.push({ date, work: p.work, consumed: p.hours, projectId: p.projectId })
   }
   const tasks = []
   for (const [key, { taskName, rows }] of byTask) {
@@ -528,6 +531,11 @@ function buildPlanResult({ raw, projects, selectedInput }) {
   const selSet = new Set(selected)
 
   const planned = distributeByProject(commits.filter((c) => selSet.has(String(c.projectId))), raw.win)
+  const available = windowHours(raw.win)
+  const minimum = planned.length * MIN_PROJECT_HOURS
+  const timeAllocationError = minimum > available
+    ? `所选 ${planned.length} 个项目至少需要 ${minimum} 小时，当前时段可分配 ${available} 小时。请减少项目或核对上下班时间后再提交。`
+    : ''
   const dayPlanned = distributeByProject(commits, raw.win)
   const hoursOf = new Map(planned.map((p) => [String(p.projectId), p.hours]))
   for (const p of [...planned, ...dayPlanned]) {
@@ -577,6 +585,7 @@ function buildPlanResult({ raw, projects, selectedInput }) {
 
   return {
     date: raw.date,
+    timeAllocationError,
     workConfig: { lunchStart: raw.win.lunchStart, lunchEnd: raw.win.lunchEnd },
     rangeStart: raw.win.startTime,
     rangeEnd: raw.win.endTime,
@@ -686,6 +695,15 @@ async function submitCore(payload, platformScope) {
       if (!Number.isFinite(row.consumed) || row.consumed <= 0) throw new Error('工时必须为大于零的数值')
     }
   }
+  // 新计划保留原始计算窗口。旧版留痕没有窗口，重放时不猜测当日工时。
+  if (payload.workWindow) {
+    const { startTime, endTime, crossDay, lunchStart, lunchEnd } = payload.workWindow
+    const total = tasks.flatMap(t => t.rows).reduce((sum, row) => sum + row.consumed, 0)
+    if (![startTime, endTime, lunchStart, lunchEnd].every(validHM) || typeof crossDay !== 'boolean'
+      || total !== windowHours(payload.workWindow)) {
+      throw new Error('填报合计与工作时段不一致，请重新生成计划。本次未写入')
+    }
+  }
   const hpItems = hp && Array.isArray(hp.items) ? hp.items.filter((it) => Number(it.Percent) > 0).map((it) => ({ ...it, Id: 0 })) : []
   if (hpItems.some((it) => it.WorkDate !== date)) throw new Error('汉印工时日期与填报日期不一致')
   if (hpItems.length && (hpItems.some((it) => !Number.isFinite(Number(it.Percent)) || Number(it.Percent) > 100) || round2(hpItems.reduce((sum, it) => sum + Number(it.Percent), 0)) !== 100)) {
@@ -721,6 +739,7 @@ async function submitCore(payload, platformScope) {
       const left = Math.max(0, round2(latest.left + replaced - consumed))
       const rows = t.rows.map((row, i) => {
         const copy = { ...row, left }
+        delete copy.projectId // 只用于本机复盘，不能发送到平台
         delete copy.effortId
         if (today[i]) copy.effortId = today[i].id
         return copy
@@ -895,28 +914,33 @@ async function submitCore(payload, platformScope) {
  * 汉印/禅道失败现场此前无法回溯（应用无日志、平台无失败记录），这里落明文 JSON 便于排查。 */
 function appendFillLog(entry) {
   try {
-    const file = path.join(app.getPath('userData'), 'fill-log.json')
-    let list = []
-    try { list = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* 首次或文件损坏则重建 */ }
-    if (!Array.isArray(list)) list = []
+    const list = readFillLog()
+    if (!validFillEntry(entry)) return '本次填报数据格式异常，未写入历史'
     list.push(entry)
-    if (list.length > 200) list = list.slice(-200)
-    fs.writeFileSync(file, JSON.stringify(list))
-  } catch { /* 留痕失败不影响提交本身 */ }
+    writeFillLog(list.slice(-200))
+    return ''
+  } catch (error) {
+    // 平台可能已经写入，单独报告留痕故障，避免误导用户重新提交。
+    return error.message
+  }
+}
+
+// 兼容没有载荷的早期记录。参与归属核对的数组破损时必须在调用平台前停止。
+function validFillEntry(entry) {
+  const objectList = rows => rows == null || (Array.isArray(rows) && rows.every(row => row && typeof row === 'object' && !Array.isArray(row)))
+  const payload = entry.payload
+  return objectList(entry.tasks) && (!payload || (
+    typeof payload === 'object' && !Array.isArray(payload) && objectList(payload.tasks)
+    && (payload.tasks || []).every(task => objectList(task.rows)) && objectList(payload.hp?.items)
+  ))
 }
 
 function readFillLog() {
-  try {
-    const file = path.join(app.getPath('userData'), 'fill-log.json')
-    const list = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return Array.isArray(list) ? list : []
-  } catch { return [] }
+  return readHistoryFile(path.join(app.getPath('userData'), 'fill-log.json'), { id: 'at', validate: validFillEntry })
 }
 
-/** 写回留痕（删除记录用）；文件写失败必须让调用方知道，不能静默当成功 */
 function writeFillLog(list) {
-  const file = path.join(app.getPath('userData'), 'fill-log.json')
-  fs.writeFileSync(file, JSON.stringify(list))
+  writeHistoryFile(path.join(app.getPath('userData'), 'fill-log.json'), list)
 }
 
 /** 失败记录：禅道中断（error）或汉印未写入（hp.error）。成功记录整体写入且已核实，
@@ -930,7 +954,25 @@ function isFailedLog(e) {
  * （载荷只在主进程按 at 索引取，重新提交用）；resubmittable=失败且有存档载荷。
  */
 function listLog(limit = 30) {
-  return readFillLog()
+  const all = readFillLog()
+  // 复盘沿用提交记录接口。按存档行确认归属，不传其他项目、平台账号、报文或错误原文。
+  if (limit && typeof limit === 'object') {
+    if (typeof limit.projectId !== 'string' || !limit.projectId) return []
+    return all.reverse().filter(entry => !entry.dryRun).flatMap(entry => {
+      const projects = (entry.payload?.tasks || []).flatMap(task => {
+        const result = entry.tasks?.find(row => String(row.taskId) === String(task.taskId))
+        return (task.rows || []).filter(row => row.projectId === limit.projectId).map(row => ({
+          projectId: row.projectId, taskId: task.taskId, hours: row.consumed, verified: result?.verified === true,
+        }))
+      })
+      if (!projects.length) return []
+      const win = entry.payload.workWindow
+      return [{ at: entry.at, date: entry.date, failed: isFailedLog(entry), projects,
+        workWindow: win && { startTime: win.startTime, endTime: win.endTime, crossDay: !!win.crossDay },
+      }]
+    })
+  }
+  return all
     .slice(-Math.max(1, Number(limit) || 30))
     .reverse()
     .map((e) => ({
@@ -1130,11 +1172,15 @@ async function submitLogged(payload) {
   const { date, dryRun, hp } = payload || {}
   const tasksIn = Array.isArray(payload && payload.tasks) ? payload.tasks : []
   const platformScope = submissionScope()
+  const archive = {
+    date, tasks: tasksIn, hp: hp && Array.isArray(hp.items) ? { items: hp.items } : null,
+    ...(payload?.workWindow && { workWindow: payload.workWindow }),
+  }
   try {
     const r = await submitCore(payload, platformScope)
     if (!dryRun) {
       const sent = hp && Array.isArray(hp.items) ? hp.items.filter((it) => Number(it.Percent) > 0).length : 0
-      appendFillLog({
+      const warning = appendFillLog({
         at: localStamp(),
         platformScope,
         date,
@@ -1145,8 +1191,9 @@ async function submitLogged(payload) {
           : (r.hp ? { sent, updated: r.hp.updated || 0, appended: r.hp.appended || 0 } : (sent ? { sent, updated: 0, appended: sent } : null)),
         ztTasks: r.results.length,
         hpSent: sent,
-        payload: { date, tasks: tasksIn, hp: hp && Array.isArray(hp.items) ? { items: hp.items } : null },
+        payload: archive,
       })
+      if (warning) r.historyError = warning
     }
     return r
   } catch (e) {
@@ -1154,10 +1201,10 @@ async function submitLogged(payload) {
     if (!dryRun) {
       const total = tasksIn.length
       const done = prog.tasks.length
-      if (done > 0) e.message = `${e.message}（已写入 ${done}/${total} 个禅道任务，可在提交记录中重新提交）`
+      if (done > 0) e.message += `（已写入 ${done}/${total} 个禅道任务）`
       // 待用户确认的旧工时清理不是失败：确认后同一动作会重新提交，不在这里留痕免得误导
       if (e.code !== 'leftovers') {
-        appendFillLog({
+        const warning = appendFillLog({
           at: localStamp(),
           platformScope,
           date,
@@ -1169,8 +1216,10 @@ async function submitLogged(payload) {
           error: (e && e.message) || String(e),
           stage: prog.stage,
           raw: prog.raw,
-          payload: { date, tasks: tasksIn, hp: hp && Array.isArray(hp.items) ? { items: hp.items } : null },
+          payload: archive,
         })
+        if (done > 0) e.message += warning ? '，请先到平台核对' : '，可在提交记录中重新提交'
+        if (warning && warning !== e.message) e.message += `。本次记录未保存：${warning}`
       }
     }
     delete e.fillProgress

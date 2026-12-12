@@ -2,11 +2,12 @@
  * 发布历史 —— 对应方案 §19 / §27 DeployHistoryService：
  *   - 每次发布记录一条（版本、结果、各阶段耗时、失败原因）
  *   - 完整部署日志落盘 userData/deploy-logs/{id}.log，历史可回看
- *   - 保存于 userData/deploy-history.json（数组，最多 200 条）
+ *   - 保存于 userData/deploy-history.json（每个项目最多 200 条）
  */
 const fs = require('fs')
 const path = require('path')
 const { app } = require('electron')
+const { readHistoryFile, writeHistoryFile } = require('../history-file')
 
 const MAX_RECORDS = 200
 
@@ -19,18 +20,13 @@ function logDir() {
 }
 
 function loadAll() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(historyFile(), 'utf8'))
-    return Array.isArray(raw.records) ? raw.records : []
-  } catch {
-    return []
-  }
+  return readHistoryFile(historyFile(), { key: 'records', id: 'id' })
 }
 
 function list(projectId) {
   const all = loadAll()
   const rows = projectId ? all.filter((r) => r.projectId === projectId) : all
-  return rows.slice().sort((a, b) => b.startedAt - a.startedAt).slice(0, MAX_RECORDS)
+  return rows.sort((a, b) => b.startedAt - a.startedAt)
 }
 
 /** 写入完整部署日志文件，返回相对文件名（历史记录只存文件名） */
@@ -57,11 +53,10 @@ function readLog(logFile) {
 function add(record) {
   const records = loadAll()
   records.push(record)
-  const kept = records.slice(-MAX_RECORDS)
-  persist(kept)
-  // 注意不能用 slice(0, len - MAX)：len < MAX 时 end 为负，slice 负索引表示从末尾倒数，
-  // 会误删仍在保留范围内记录的日志文件
-  removeLogFiles(records.slice(0, Math.max(0, records.length - MAX_RECORDS)))
+  // 高频项目只轮换自己的记录。先替换索引，再清理已淘汰的日志。
+  const expired = new Set(records.filter(row => row.projectId === record.projectId).slice(0, -MAX_RECORDS))
+  persist(records.filter(row => !expired.has(row)))
+  removeLogFiles(expired)
   return record
 }
 
@@ -84,8 +79,7 @@ function update(recordId, patch) {
 }
 
 function persist(records) {
-  fs.mkdirSync(path.dirname(historyFile()), { recursive: true })
-  fs.writeFileSync(historyFile(), JSON.stringify({ records }, null, 2), 'utf8')
+  writeHistoryFile(historyFile(), { records })
 }
 
 /** 删除记录对应的日志文件（basename 防穿越；失败静默，不阻塞历史操作） */
