@@ -276,6 +276,13 @@ watch([versionDialogVisible, versionBase], ([open, base]) => {
   customVersion.value = base
 })
 
+/** 清空本地历史后，丢弃迟到的读取结果，保留服务器独立核实的版本。 */
+function clearHistoryVersions() {
+  historyQueryId += 1
+  historyVersions.value = []
+  ambiguousVersions.value = new Set()
+}
+
 /**
  * 读取本地发布记录里该目标成功发布过的版本。
  * 异步返回时项目/环境可能已切换，丢弃过期结果。
@@ -298,8 +305,7 @@ async function loadHistoryVersions() {
       .map(row => row.version)
   } catch {
     if (!isCurrentSelection(selection) || queryId !== historyQueryId) return
-    historyVersions.value = []
-    ambiguousVersions.value = new Set()
+    clearHistoryVersions()
   }
 }
 
@@ -503,7 +509,7 @@ async function queryReleases(silent = false) {
   if (!isCurrentSelection(selection) || queryId !== releaseQueryId || run.value !== operation || operation.finishedAt !== finishedAt) return
   // 核对失败时不能继续用旧查询标记「运行中」或提供过期的回滚选项。
   releases.value = result?.ok ? result.releases || [] : []
-  setDeployOnlineVersion(selection.projectId, selection.targetId, result?.ok ? result.current : '')
+  setDeployOnlineVersion(selection.projectId, selection.targetId, result?.ok ? result.current || '' : null)
   if (!result?.ok) {
     rollbackVersion.value = ''
     if (!silent) ElMessage.error(result?.error || '查询失败')
@@ -609,8 +615,7 @@ function resetSelection() {
   checkingPatchVersion.value = false
   releases.value = []
   rollbackVersion.value = ''
-  historyVersions.value = []
-  ambiguousVersions.value = new Set()
+  clearHistoryVersions()
   versionDialogVisible.value = false
   dbDialogVisible.value = false
   dbBackups.value = []
@@ -623,7 +628,7 @@ watch(() => [props.form.id, props.activeTargetId], () => {
   loadHistoryVersions()
 }, { immediate: true, flush: 'sync' })
 
-defineExpose({ doRollback, resetSelection })
+defineExpose({ doRollback, resetSelection, clearHistoryVersions })
 </script>
 
 <style scoped>

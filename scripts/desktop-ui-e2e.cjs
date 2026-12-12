@@ -120,6 +120,10 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
       if (window.__overviewFailHistory) throw new Error('隔离读取失败')
       return projectId ? deployments.filter(row => row.projectId === projectId) : deployments
     },
+    deployHistoryClear: (projectId, targetId) => {
+      if (projectId !== 'project-0' || targetId !== 'test') throw new Error('清空范围错误')
+      deployments = deployments.filter(row => row.projectId !== projectId || (row.targetId && row.targetId !== targetId))
+    },
     deployServersList: () => [{ id: 'server-test', name: '测试服务器', host: '192.0.2.10', port: 22, username: 'deploy', authType: 'password', secretConfigured: true }],
     deployDetectVersion: () => ({ version: '1.4.98', source: 'package.json' }), deployReleases: () => ({ ok: true, current: '1.4.97', releases: ['1.4.97', '1.4.96'] }),
     debugStatus: () => ({ hasStartBat: true, running: false }), fillBindings: () => ({ [projects[0].id]: { taskId: 1042, taskName: '工作区界面优化' } }),
@@ -127,11 +131,13 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
       at: '2026-10-19 17:26:01.123', date: '2026-10-19', workWindow: { startTime: '09:00', endTime: '17:00' },
       projects: [{ projectId: 'project-0', taskId: 1042, hours: 2.5, verified: true }, { projectId: 'project-1', taskId: 1043, hours: 4.5 }],
     }] : [] }),
+    fillFirstCard: date => ({ ok: true, date, firstCard: '08:31', startTime: '08:30' }),
     fillPlan: payload => {
       const selectedIds = payload.selectedIds || [projects[0].id, projects[1].id]
       const dayProjects = projects.slice(0, 3).map((project, index) => ({ projectId: project.id, projectName: project.name, selected: selectedIds.includes(project.id), taskId: index < 2 ? 1042 + index : null, taskName: ['工作区界面优化', '文档规范更新'][index] || '', commitCount: 4 - index, hours: index === 0 ? 5 : 3, work: '完成工作区布局、主题与交互状态调整。\n保留现有业务流程，验证窗口适配。' }))
       const planned = dayProjects.filter(project => project.selected)
-      return { ok: true, date: payload.date, rangeStart: payload.startTime || '08:30', rangeEnd: payload.endTime || '17:30', crossDay: false, commitCount: 9, selectedIds, dayProjects, planned, tasks: planned.filter(project => project.taskId).map(project => ({ taskId: project.taskId, taskName: project.taskName, consumed: project.hours, taskLeft: 12, left: 12 - project.hours, rows: [] })), hpItems: [{ ProjectName: '桌面工具', TaskName: '开发与验证', Percent: 100, TaskId: 1 }], hpExisting: [], ztTasks: [{ id: 1042, name: '工作区界面优化', status: 'doing', project: '项目工作台', left: 12 }], unmatched: planned.filter(project => !project.taskId) }
+      const { lunchStart, lunchEnd } = config.zentao
+      return { ok: true, date: payload.date, workConfig: { lunchStart, lunchEnd }, rangeStart: payload.startTime || '08:30', rangeEnd: payload.endTime || '17:30', crossDay: false, commitCount: 9, selectedIds, dayProjects, planned, tasks: planned.filter(project => project.taskId).map(project => ({ taskId: project.taskId, taskName: project.taskName, consumed: project.hours, taskLeft: 12, left: 12 - project.hours, rows: [] })), hpItems: [{ ProjectName: '桌面工具', TaskName: '开发与验证', Percent: 100, TaskId: 1 }], hpExisting: [], ztTasks: [{ id: 1042, name: '工作区界面优化', status: 'doing', project: '项目工作台', left: 12 }], unmatched: planned.filter(project => !project.taskId) }
     },
     repoInfo: repo => ({ branch: 'main', remote: 'https://example.invalid/team/' + repo.split('/').pop(), lastCommit: '完善项目工作区' }),
     extensionsList: () => ({ platforms }), extensionsReadSkill: (id, name) => ({ ok: true, hasSkillMd: true, content: '# ' + name + '\n\n这是用于隔离界面验证的本地技能内容。' }),
@@ -475,7 +481,8 @@ async function main() {
       })
       assert.equal(layout.titlebar.height, 40, '窗口标题栏40px')
       assert.equal(layout.sidebar.width, 208, '侧栏208px')
-      assert.equal(layout.topbar.height, 64, '页面工具栏64px')
+      if (name === 'overview') assert.equal(layout.topbar, null, '工作台不占用页面工具栏空间')
+      else assert.equal(layout.topbar?.height, 64, name + ' 页面工具栏64px')
       assert.equal(layout.status.height, 24, '状态栏24px')
       assert.equal(layout.status.bottom, height, '状态栏必须完整显示')
       assert.equal(layout.theme, theme)
@@ -772,6 +779,13 @@ async function main() {
     assert(await clearHistory.isDisabled(), '没有发布历史时禁用清空按钮')
     await page.locator('.topbar-project-select').click()
     await page.getByRole('option', { name: projects[0].name, exact: true }).click()
+    await historyTable.getByText('3 分 5 秒', { exact: true }).waitFor()
+    await page.locator('.version-summary').getByText('按发布记录', { exact: true }).waitFor()
+    await clearHistory.click()
+    await clearDialog.getByRole('button', { name: '确定', exact: true }).click()
+    await historyTable.getByText('暂无发布记录', { exact: true }).waitFor()
+    await page.locator('.online-version').getByText('线上 未知', { exact: true }).waitFor()
+    assert.equal(await page.locator('.version-summary').getByText('按发布记录').count(), 0, '清空后不再引用已删除的版本')
     await page.getByRole('button', { name: '部署设置', exact: true }).click()
     assert.equal(await deploymentName.inputValue(), '未保存部署草稿', '切换项目保留部署草稿')
     const requestId = await page.evaluate(async () => {

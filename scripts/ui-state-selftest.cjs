@@ -81,7 +81,7 @@ async function main() {
   }
   const notify = async (name, payload) => Promise.all([...(events.get(name) || [])].map((fn) => fn(payload)))
   const store = load('electron/store.js')
-  const { state, beginDeployRun, deployOnlineVersion, setDeployOnlineVersion } = load('src/store.js')
+  const { state, beginDeployRun, finishDeployRun, deployOnlineVersion, setDeployOnlineVersion } = load('src/store.js')
   const { emptyProject, emptyTarget } = load('src/components/deploy/deploy-form.js')
   const projects = ['A', 'B'].map((id) => ({ ...emptyProject(), id, name: `项目 ${id}`, localPath: `/project/${id}`, deployMode: 'docker', version: { strategy: 'manual', manual: '1.0.0' }, targets: ['test', 'production'].map((tid) => ({ ...emptyTarget(), id: tid, name: tid, server: { host: 'example.invalid' }, remotePath: `/apps/${id}/${tid}` })) }))
   const api = {
@@ -104,6 +104,34 @@ async function main() {
   global.window = { gitReport: api }
   global.requestAnimationFrame = (fn) => queueMicrotask(fn)
   try {
+    const prior = { id: 'old', type: 'deploy', projectId: 'history', targetId: 'qa', version: '2.3.4', status: 'success' }
+    const list = api.deployHistoryList
+    api.deployHistoryList = async () => [prior]
+    api.onDeployHistoryUpdated = subscribe('onDeployHistoryUpdated')
+    const table = mount('src/components/deploy/DeployHistoryTable.vue', { projectId: 'history', targetId: 'qa' })
+    await table.setup.loadHistory()
+    finishDeployRun({ running: true }, prior)
+    assert(table.setup.isOnline(prior))
+    finishDeployRun({ running: true }, { ...prior, id: 'new', historyError: '模拟历史写入失败' })
+    assert.equal(deployOnlineVersion('history', 'qa'), '2.3.4', '保留已切换版本')
+    assert(!table.setup.isOnline(prior), '新记录没写进历史时，不把同版旧记录误标为运行中')
+    const reconnect = mount('src/components/deploy/DeployRunPanel.vue', { form: { ...projects[0], id: 'history' }, activeTargetId: 'qa' })
+    api.deployReleases = async () => ({ ok: false, error: '模拟断开' })
+    await reconnect.setup.queryReleases(true)
+    assert.equal(deployOnlineVersion('history', 'qa'), '', '断连后不能继续显示核实结果')
+    api.deployReleases = async () => ({ ok: true, current: '2.3.4', releases: ['2.3.4'] })
+    await reconnect.setup.queryReleases(true)
+    assert.equal(deployOnlineVersion('history', 'qa'), '2.3.4')
+    assert(!table.setup.isOnline(prior), '重查版本号一致不代表同一条历史记录')
+    assert(!table.setup.canRollback(prior), '相同目录不能当成另一个可回滚的实例')
+    reconnect.unmount()
+    const restored = { ...prior, id: 'restored', version: '2.3.3' }
+    api.deployHistoryList = async () => [prior, restored]
+    await table.setup.loadHistory()
+    finishDeployRun({ running: true }, { ...restored, type: 'rollback', id: 'rollback', releaseId: '2.3.3' })
+    assert(table.setup.isOnline(restored), '回滚操作本身不作为发布实例')
+    table.unmount()
+    api.deployHistoryList = list
     const projectApi = load('src/composables/useProjects.js').useProjects()
     state.projects.items = projects
     state.projects.currentId = 'A'
@@ -190,6 +218,13 @@ async function main() {
     ]
     await panel.setup.loadHistoryVersions()
     assert.equal(panel.setup.onlineVersion.value, '2.0.0', '核实结果优先于本机历史')
+    const staleHistory = panel.setup.loadHistoryVersions()
+    panel.setup.clearHistoryVersions()
+    await staleHistory
+    assert.equal(panel.setup.historyVersion.value, '', '历史清空后迟到的旧记录不可恢复本地推断')
+    assert.equal(panel.setup.onlineVersion.value, '2.0.0', '清空本地历史保留服务器核实的版本')
+    assert.deepEqual([...panel.setup.releases.value], ['2.0.0'])
+    await panel.setup.loadHistoryVersions()
     const unavailable = panel.setup.queryReleases(true)
     releaseCalls.at(-1).resolve({ ok: false, error: '模拟断开' })
     await unavailable

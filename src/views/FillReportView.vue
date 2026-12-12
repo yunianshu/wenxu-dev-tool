@@ -30,7 +30,7 @@
         <el-alert v-if="!hanprintConfigured" type="info" :closable="false" title="汉印平台未配置，本次只填报禅道工时。" />
         <el-alert v-else-if="plan?.hpError" type="error" :closable="false" :title="`汉印任务获取失败：${plan.hpError}`" />
         <el-alert v-if="identitiesMissing" type="info" :closable="false" title="尚未配置本人身份，请到「设置 → 个人身份」添加 Git 账号。" />
-        <el-alert v-if="plan && plan.date !== fillDate" type="info" :closable="false" show-icon :title="`当前明细仍为 ${plan.date} 的计划，请重新生成 ${fillDate} 的报告。`" />
+        <el-alert v-if="plan && !samePlanDate" type="info" :closable="false" show-icon :title="`当前明细仍为 ${plan.date} 的计划，请重新生成 ${fillDate} 的报告。`" />
         <el-alert v-if="plan && unmatchedCount" type="warning" :closable="false" show-icon class="binding-warning">
           <template #title><span>{{ unmatchedCount }} 个已选项目未绑定禅道任务，绑定后即可提交。</span></template>
           <el-button text :disabled="!zentaoConfigured || state.fillReport.running || state.fillReport.submitting" @click="locateUnbound">定位未绑定<el-icon><ArrowRight /></el-icon></el-button>
@@ -51,7 +51,7 @@
             <div class="detail-selection">
               <span>已选 {{ plan.planned.length }}/{{ dayProjects.length }} 个项目 · {{ plan.commitCount }} 条提交</span>
               <el-popover placement="bottom-end" :width="360" trigger="click">
-                <template #reference><el-button text aria-label="调整填报项目"><el-icon><Filter /></el-icon></el-button></template>
+                <template #reference><el-button text :disabled="!samePlanDate" aria-label="调整填报项目"><el-icon><Filter /></el-icon></el-button></template>
                 <div class="project-picker-title">选择填报项目</div>
                 <el-select v-model="selectedProjectIds" :disabled="state.fillReport.submitting || state.fillReport.running" multiple filterable collapse-tags collapse-tags-tooltip :max-collapse-tags="2" placeholder="选择要填报的项目" class="project-select">
                   <el-option v-for="p in fillableProjects" :key="p.id" :value="p.id" :label="p.name" :disabled="p.repoCount === 0">
@@ -65,7 +65,7 @@
           <div v-if="dayProjects.length" class="plan-list">
             <div v-for="p in dayProjects" :key="p.projectId" class="prow" :class="{ unbound: !p.taskId, 'prow-off': !p.selected, 'is-expanded': expandedProjects.has(p.projectId) }">
               <div class="pline">
-                <el-checkbox class="pcheck" :model-value="p.selected" :aria-label="`填报 ${p.projectName}`" :disabled="state.fillReport.running || state.fillReport.submitting" @change="(v) => toggleProject(p.projectId, v)" />
+                <el-checkbox class="pcheck" :model-value="p.selected" :aria-label="`填报 ${p.projectName}`" :disabled="!samePlanDate || state.fillReport.running || state.fillReport.submitting" @change="(v) => toggleProject(p.projectId, v)" />
                 <button class="project-detail-toggle" :aria-expanded="expandedProjects.has(p.projectId)" :aria-label="`${expandedProjects.has(p.projectId) ? '收起' : '展开'} ${p.projectName} 的提交明细`" @click="toggleProjectDetail(p.projectId)">
                   <el-icon v-if="expandedProjects.has(p.projectId)" aria-hidden="true"><ArrowUp /></el-icon>
                   <template v-else>
@@ -341,8 +341,9 @@ async function autoStartTime() {
   const date = fillDate.value
   const picked = () => state.fillReport.startTimePickedFor === date && !!state.fillReport.startTime
   if (picked() || state.fillReport.startTimeAuto?.date === date) return
-  if (state.fillReport.startTimeAuto) {
+  if (state.fillReport.startTimeAuto || state.fillReport.startTimePickedFor) {
     state.fillReport.startTime = ''
+    state.fillReport.startTimePickedFor = ''
     state.fillReport.startTimeAuto = null
   }
   const request = ++firstCardRequest
@@ -399,19 +400,20 @@ const rangePreview = computed(() => {
   return `${start}–${crossDay ? '次日 ' : ''}${end} · 预计 ${hours}h`
 })
 const plan = computed(() => state.fillReport.plan)
+const samePlanDate = computed(() => plan.value?.date === fillDate.value)
 
 /**
  * 重算用的终点：显式填写优先，留空时沿用计划里已解析的终点。
  * 留空语义是「生成那一刻」，只解析一次——否则每次重算都取当前时刻，工时随挂机时间悄悄变多。
  */
 function effectiveEnd() {
-  return endTime.value || (plan.value && plan.value.rangeEnd) || nowHM()
+  return endTime.value || (samePlanDate.value && plan.value.rangeEnd) || nowHM()
 }
 /** 跨夜判定：显式填写的终点早于上班时间才是用户表达的「次日」；终点留空时沿用上次判定 */
 function effectiveCrossDay() {
   const start = startTime.value || '08:30'
   if (endTime.value) return hmOf(endTime.value) < hmOf(start)
-  return plan.value ? !!plan.value.crossDay : hmOf(effectiveEnd()) < hmOf(start)
+  return samePlanDate.value ? !!plan.value.crossDay : hmOf(effectiveEnd()) < hmOf(start)
 }
 
 const zentaoConfigured = computed(() => {
@@ -433,8 +435,11 @@ const fillableProjects = computed(() =>
 
 const canGenerate = computed(() => !!(fillDate.value && !state.fillReport.submitting && fillableProjects.value.some((p) => p.repoCount > 0)))
 const planTimeChanged = computed(() => plan.value && (
-  plan.value.rangeStart !== startTime.value || plan.value.rangeEnd !== effectiveEnd()
+  !samePlanDate.value
+  || plan.value.rangeStart !== startTime.value || plan.value.rangeEnd !== effectiveEnd()
   || !!plan.value.crossDay !== effectiveCrossDay()
+  || plan.value.workConfig?.lunchStart !== (state.config.zentao?.lunchStart || '12:00')
+  || plan.value.workConfig?.lunchEnd !== (state.config.zentao?.lunchEnd || '13:00')
 ))
 const canSubmit = computed(() => !!(plan.value && plan.value.tasks.length && !state.fillReport.submitting
   && !state.fillReport.running && !planTimeChanged.value && !plan.value.timeAllocationError && !plan.value.ztError
@@ -499,14 +504,20 @@ const stopSelectionWatch = watch(
   },
 )
 
-/** 上班/下班时间改动 → 按同一份采集数据重算工时（生成的合计、禅道备注、汉印占比一并跟着变） */
+/** 只在同一天复用采集。若切页中断了防抖或改过午休，重新进入时补算。 */
 let timeWatchTimer = null
-watch([startTime, endTime], () => {
-  if (!plan.value) return
+watch([fillDate, startTime, endTime, () => state.config.zentao?.lunchStart, () => state.config.zentao?.lunchEnd], () => {
   clearTimeout(timeWatchTimer)
-  timeWatchTimer = setTimeout(recomputePlan, 300)
+  if (state.fillReport.running) { pendingRecompute = true; return }
+  if (!samePlanDate.value || !planTimeChanged.value) return
+  timeWatchTimer = setTimeout(() => {
+    if (planTimeChanged.value) recomputePlan()
+  }, 300)
+}, { immediate: true })
+onBeforeUnmount(() => {
+  firstCardRequest += 1
+  clearTimeout(timeWatchTimer)
 })
-onBeforeUnmount(() => clearTimeout(timeWatchTimer))
 
 /** 改填报日期 → 按新日期的北森首打卡重新带出上班时间 */
 watch(fillDate, () => { void autoStartTime() })
@@ -707,7 +718,7 @@ function toggleProject(projectId, checked) {
  */
 async function recomputePlan() {
   const p = plan.value
-  if (!p) return
+  if (!samePlanDate.value) return
   // 生成/重算进行中：记下待跑标记，结束后补跑，避免调整被静默吞掉
   if (state.fillReport.running) { pendingRecompute = true; return }
   state.fillReport.running = true
@@ -722,6 +733,7 @@ async function recomputePlan() {
     }
     if (!endTime.value) payload.crossDay = effectiveCrossDay()
     const r = await window.gitReport.fillPlan(toPlain(payload))
+    if (payload.date !== fillDate.value) return
     if (r.ok) applyPlan(r)
     else failRecompute(r.error)
   } catch (err) {
@@ -744,22 +756,24 @@ function failRecompute(reason) {
 }
 
 async function generate() {
-  if (state.fillReport.running) return
+  if (state.fillReport.running || state.fillReport.submitting) return
+  const date = fillDate.value
   // 页面开着放了一天才来生成：先把当天刚打上的首打卡带进上班时间
   await autoStartTime()
-  if (state.fillReport.running) return
+  if (date !== fillDate.value || state.fillReport.running || state.fillReport.submitting) return
   rememberStartTime(startTime.value)
   pendingRecompute = false
   state.fillReport.running = true
   try {
     const payload = {
-      date: fillDate.value,
+      date,
       startTime: startTime.value,
       endTime: endTime.value,
       projects: allProjectsPayload(),
       selectedIds: state.fillReport.selectedIds, // null=从未选择过 → 由主进程默认选中已绑定项目
     }
     const r = await window.gitReport.fillPlan(toPlain(payload))
+    if (payload.date !== fillDate.value) return
     if (!r.ok) {
       ElMessage.error(r.error || '生成失败')
       return
@@ -890,7 +904,7 @@ async function submitFill(preview) {
   const p = plan.value
   if (!p) return
   if (planTimeChanged.value || p.timeAllocationError || p.hpAllocationError) {
-    ElMessage.warning(planTimeChanged.value ? '时间已变化，请等待工时重新计算' : p.timeAllocationError || p.hpAllocationError)
+    ElMessage.warning(planTimeChanged.value ? '日期或工作时段已变化，请核对并重新生成计划' : p.timeAllocationError || p.hpAllocationError)
     return
   }
   if (unmatchedCount.value) {

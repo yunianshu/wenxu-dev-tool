@@ -133,7 +133,7 @@ const props = defineProps({
   targetId: { type: String, default: '' },
   targetName: { type: String, default: '' },
 })
-const emit = defineEmits(['rollback'])
+const emit = defineEmits(['rollback', 'cleared'])
 
 const projectHistory = ref([])
 const evidence = computed(() => analyzeReleases(projectHistory.value))
@@ -219,7 +219,7 @@ async function loadHistory() {
 
 function isOnline(row) {
   return row.status === 'success' && isReleaseInstance(row) && !evidence.value.ambiguous(row)
-    && (row.releaseId || row.version) === deployOnlineVersion(row.projectId, row.targetId)
+    && (row.releaseId || row.version) === deployOnlineVersion(row.projectId, row.targetId, row.id)
 }
 
 /** 可回滚的记录：成功发布，或环境同步已把版本切换到目标环境（即使之后数据同步失败） */
@@ -319,7 +319,10 @@ async function clearHistory() {
   if ((props.projectId || undefined) !== pid || scopedTarget() !== tid) return
   try { await window.gitReport.deployHistoryClear(pid, tid) }
   catch { ElMessage.error('历史清空失败，原文件已保留。请检查 deploy-history.json 后重试。'); return }
-  if ((props.projectId || undefined) === pid) loadHistory()
+  if ((props.projectId || undefined) === pid) {
+    if (scopedTarget() === tid) emit('cleared')
+    loadHistory()
+  }
 }
 
 // ─── 工具 ───

@@ -12,6 +12,7 @@ const { transformSync } = require('esbuild')
 
 async function main() {
   const messages = []
+  let confirm = async () => { throw new Error('cancel') }
   const modules = new Map()
   function load(relative) {
     const filename = path.resolve(__dirname, '..', relative)
@@ -23,7 +24,7 @@ async function main() {
     mod.require = id => {
       if (id === 'element-plus') return {
         ElMessage: Object.fromEntries(['success', 'warning', 'error'].map(kind => [kind, message => { messages.push(message) }])),
-        ElMessageBox: { confirm: async () => { throw new Error('cancel') } },
+        ElMessageBox: { confirm: () => confirm() },
       }
       if (id.startsWith('.')) {
         let file = path.resolve(path.dirname(filename), id)
@@ -62,7 +63,8 @@ async function main() {
       uiPrefsSave: async () => ({ ok: true }),
       fillPlan: async (payload) => {
         plans.push(payload)
-        return { ok: true, date: payload.date, rangeStart: payload.startTime, rangeEnd: payload.endTime || '18:00', crossDay: false, planned: [], tasks: [], dayProjects: [], selectedIds: [], bindings: {}, hpItems: [] }
+        const { lunchStart, lunchEnd } = state.config.zentao
+        return { ok: true, date: payload.date, rangeStart: payload.startTime, rangeEnd: payload.endTime || '18:00', crossDay: false, workConfig: { lunchStart, lunchEnd }, planned: [], tasks: [], dayProjects: [], selectedIds: [], bindings: {}, hpItems: [] }
       },
     },
   })
@@ -121,13 +123,14 @@ async function main() {
     await setup.generate()
     assert.equal(firstCardCalls.length, known, '已带出当天的值，不重复请求北森')
 
-    // 已有计划时自动带出改了上班时间：沿用既有的「时间变更 → 重算」
+    // 新日期的打卡不能拿来重算旧日期的计划。
     plans.length = 0
     setup.fillDate.value = PREV
     await new Promise(resolve => setTimeout(resolve, 450))
-    assert.equal(plans.length, 1, '带出的上班时间变化后重算一次计划')
-    assert.equal(plans[0].reuse, true)
-    assert.equal(plans[0].startTime, '09:30', '重算使用带出的上班时间')
+    assert.equal(plans.length, 0, '日期不同时不混用旧计划与新打卡')
+    assert.equal(state.fillReport.plan.date, BLANK)
+    assert.equal(state.fillReport.plan.rangeStart, '13:30')
+    assert.equal(setup.startTime.value, '09:30')
 
     // 请求期间改了日期：旧日期的响应作废
     const replies = []
@@ -179,13 +182,64 @@ async function main() {
     assert.equal(submissions.length, 1)
     assert.equal(submissions[0].tasks[0].rows[0].projectId, 'p1', '保留项目归属供主进程记录')
     assert.deepEqual(submissions[0].workWindow, { startTime: '07:30', endTime: '08:00', crossDay: false, ...workConfig })
+    let approve
+    confirm = () => new Promise(resolve => { approve = resolve })
+    const submitting = setup.submitFill(false)
+    setup.fillDate.value = DAY
+    assert.equal(setup.canSubmit.value, false, '日期刚切换、首打卡响应前也不可提交旧计划')
+    approve()
+    await submitting
+    assert.equal(submissions.length, 1, '确认框期间切换日期不能写入旧日期的工时')
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 1)
+    await settle()
+    assert.equal(setup.startTime.value, '08:30', '上个日期手动选的时间不能代替新日期的默认值')
+    setup.fillDate.value = PREV
+    await settle()
+    choose('07:30')
+    assert.equal(setup.canSubmit.value, true)
+    state.config.zentao.lunchEnd = '13:30'
+    assert.equal(setup.canSubmit.value, false, '午休变化后不可提交旧工时')
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 1)
+    plans.length = 0
     choose('08:30')
     assert.equal(setup.canSubmit.value, false, '重算开始前禁止提交旧窗口的工时')
     await setup.submitFill(true)
     assert.equal(submissions.length, 1)
+    await settle()
+    app.unmount(); app = mount()
+    await new Promise(resolve => setTimeout(resolve, 450))
+    assert.equal(plans.length, 1, '修改时段立刻切页，返回后只补算一次')
+    assert.equal(plans[0].date, PREV)
+    assert.equal(plans[0].startTime, '08:30')
+    assert.equal(plans[0].reuse, true)
+    assert.equal(state.fillReport.plan.workConfig.lunchEnd, '13:30')
+    assert.equal(setup.planTimeChanged.value, false)
 
+    replies.length = 0
+    plans.length = 0
+    state.fillReport.startTimePickedFor = ''
+    const generating = setup.generate()
+    setup.fillDate.value = DAY
+    await settle()
+    replies[0].resolve(offline())
+    await generating
+    assert.equal(plans.length, 0, '等待打卡期间切换日期不能按另一天继续生成')
+    replies[1].resolve({ ok: true, date: DAY, ...cards[DAY] })
+    await settle()
+    let finish
+    window.gitReport.fillPlan = () => new Promise(resolve => { finish = resolve })
+    const previous = state.fillReport.plan
+    const late = setup.generate()
+    await settle()
+    setup.fillDate.value = BLANK
+    finish({ ...previous, ok: true, date: DAY })
+    await late
+    assert.equal(state.fillReport.plan, previous, '迟到的其他日期计划不能替换保留的明细')
+    assert.equal(setup.canSubmit.value, false)
     app.unmount()
-    console.log('一键填报界面自测通过：进页面按北森首打卡带出上班时间、手动选择优先、改日期重取、读不到回退默认、生成前补取、过期响应作废。')
+    console.log('一键填报界面自测通过，覆盖打卡、手选、跨日期保护、确认期间切换、午休变化、切页补算和迟到响应。')
   } finally { app.unmount(); global.window = originalWindow; global.document = originalDocument }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

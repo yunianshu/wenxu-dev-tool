@@ -117,6 +117,7 @@
           :target-id="activeTarget?.id || ''"
           :target-name="activeTarget?.name || ''"
           @rollback="onHistoryRollback"
+          @cleared="runPanelRef?.clearHistoryVersions()"
         />
       </div>
     </template>

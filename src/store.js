@@ -202,16 +202,31 @@ export function finishDeployRun(run, record) {
   // 环境同步在版本已切换（record.deployed）时线上版本即已变化，即使后续数据同步失败
   const switched = record.type === 'promote' ? record.deployed === true : record.status === 'success'
   if ((record.type === 'deploy' || record.type === 'rollback' || record.type === 'promote') && switched) {
-    setDeployOnlineVersion(record.projectId, record.targetId, record.releaseId || record.version)
+    // 回滚指向已有实例，回滚操作的记录 ID 不能代替原发布记录 ID。
+    const recordId = record.type === 'rollback' ? undefined : record.id
+    setDeployOnlineVersion(record.projectId, record.targetId, record.releaseId || record.version, recordId)
   }
 }
 
-export function deployOnlineVersion(projectId, targetId) {
-  return state.deploy.onlineVersions.get(JSON.stringify([projectId, targetId])) || ''
+/** 核对具体历史行时，还要匹配本次切换的记录。历史未刷新或未落盘时不能误标旧行。 */
+export function deployOnlineVersion(projectId, targetId, recordId) {
+  const current = state.deploy.onlineVersions.get(JSON.stringify([projectId, targetId]))
+  if (!current?.verified || (recordId && current.recordId && current.recordId !== recordId)) return ''
+  return current.version
 }
 
-export function setDeployOnlineVersion(projectId, targetId, version) {
+export function setDeployOnlineVersion(projectId, targetId, version, recordId) {
   const key = JSON.stringify([projectId, targetId])
-  if (version) state.deploy.onlineVersions.set(key, version)
-  else state.deploy.onlineVersions.delete(key)
+  const prior = state.deploy.onlineVersions.get(key)
+  // 查询失败（null）只撤销核实状态，换服务器或清空目录（空串）才移除记录归属。
+  if (version === null && prior?.recordId) {
+    prior.verified = false
+    return
+  }
+  if (!version) {
+    state.deploy.onlineVersions.delete(key)
+    return
+  }
+  // 服务器仅返回目录名。同一目录的再次查询不能抹掉已知的记录归属。
+  state.deploy.onlineVersions.set(key, { version, verified: true, recordId: recordId || (prior?.version === version ? prior.recordId : '') })
 }
