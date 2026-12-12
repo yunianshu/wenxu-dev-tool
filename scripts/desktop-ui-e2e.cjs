@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const ROOT = path.resolve(__dirname, '..')
-const OUTPUT = path.join(ROOT, 'output', 'desktop-v2-review')
+const OUTPUT = process.env.PLM_UI_OUTPUT || path.join(ROOT, 'output', 'desktop-v2-review')
 
 function playwright() {
   if (process.env.PLAYWRIGHT_MODULE) return require(process.env.PLAYWRIGHT_MODULE)
@@ -28,6 +28,7 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
   const copy = value => structuredClone(value)
   window.__uiAiRequests = []
   const saveKnowledge = payload => {
+    if (window.__failKnowledgeSave) return { ok: false, error: '隔离写入失败' }
     const records = readKnowledge()
     const index = records.findIndex(row => row.id === payload.id)
     const previous = index < 0 ? null : records[index]
@@ -90,6 +91,9 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
           decisionBasis: '所选想法关注相同的错误提示，用原型可以先验证提示是否易懂。',
           nextStep: '准备一组合法和非法的输入样例。', validation: '逐项核对错误提示能否定位字段。',
           sources: ['P1', 'P2', 'R1'],
+        }, {
+          title: '核对复盘中的提交', summary: '复核上一次提交对应的实际结果。',
+          nextStep: '按提交号找回测试记录。', validation: '能回读对应结果。', sources: ['R2'],
         }], note: '',
       })
       return { ok: true, text: '整理结果如下。\n```json\n' + reply + '\n```', finishReason: 'stop' }
@@ -118,7 +122,11 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
     },
     deployServersList: () => [{ id: 'server-test', name: '测试服务器', host: '192.0.2.10', port: 22, username: 'deploy', authType: 'password', secretConfigured: true }],
     deployDetectVersion: () => ({ version: '1.4.98', source: 'package.json' }), deployReleases: () => ({ ok: true, current: '1.4.97', releases: ['1.4.97', '1.4.96'] }),
-    debugStatus: () => ({ hasStartBat: true, running: false }), fillBindings: () => ({ [projects[0].id]: { taskId: 1042, taskName: '工作区界面优化' } }), fillLog: () => ({ ok: true, entries: [] }),
+    debugStatus: () => ({ hasStartBat: true, running: false }), fillBindings: () => ({ [projects[0].id]: { taskId: 1042, taskName: '工作区界面优化' } }),
+    fillLog: scope => ({ ok: true, entries: scope?.projectId ? [{
+      at: '2026-10-19 17:26:01.123', date: '2026-10-19', workWindow: { startTime: '09:00', endTime: '17:00' },
+      projects: [{ projectId: 'project-0', taskId: 1042, hours: 2.5, verified: true }, { projectId: 'project-1', taskId: 1043, hours: 4.5 }],
+    }] : [] }),
     fillPlan: payload => {
       const selectedIds = payload.selectedIds || [projects[0].id, projects[1].id]
       const dayProjects = projects.slice(0, 3).map((project, index) => ({ projectId: project.id, projectName: project.name, selected: selectedIds.includes(project.id), taskId: index < 2 ? 1042 + index : null, taskName: ['工作区界面优化', '文档规范更新'][index] || '', commitCount: 4 - index, hours: index === 0 ? 5 : 3, work: '完成工作区布局、主题与交互状态调整。\n保留现有业务流程，验证窗口适配。' }))
@@ -158,6 +166,15 @@ async function verifyKnowledgeSuggestions(page, navigate) {
   await page.waitForFunction(title => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.title === title), sourceTitle)
   const original = (await recordsInBrowser()).find(row => row.title === sourceTitle)
   assert.equal(original.projectId, 'project-0')
+  const reviewTitle = '本周提交需要补充测试记录'
+  await navigate('工作台')
+  await page.getByRole('button', { name: /^写复盘/ }).click()
+  await page.locator('#shelf-review').fill(reviewTitle)
+  await page.getByRole('button', { name: '保存复盘', exact: true }).click()
+  await page.getByRole('dialog', { name: '写复盘' }).waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: /^写复盘/ }).click()
+  await page.getByRole('button', { name: '查看项目记录', exact: true }).click()
+  const review = (await recordsInBrowser()).find(row => row.title === reviewTitle)
   await tabs.getByRole('button', { name: '模块与灵感' }).click()
 
   async function choose(label, names) {
@@ -170,7 +187,7 @@ async function verifyKnowledgeSuggestions(page, navigate) {
     await control.press('Escape')
   }
   const projectNames = ['Personnel PLM', '组件文档站', '内部 API 服务', '交付脚本']
-  const recordTitles = [sourceTitle, '用知识记录积累开发经验']
+  const recordTitles = [sourceTitle, reviewTitle]
   await choose('选择对比项目', projectNames)
   await choose('选择知识记录', recordTitles)
   assert.equal((await page.evaluate(() => window.__uiAiRequests)).length, 0, '打开页面、保存想法和选择材料均不发起请求')
@@ -237,6 +254,7 @@ async function verifyKnowledgeSuggestions(page, navigate) {
   assert(!(await recordsInBrowser()).some(row => row.title === moduleTitle || row.title === directionTitle), '生成结果只作为预览')
   await moduleCard.getByRole('button', { name: '保存到知识库' }).click()
   await directionCard.getByRole('button', { name: '保存到知识库' }).click()
+  await page.locator('article').filter({ hasText: '核对复盘中的提交' }).getByRole('button', { name: '保存到知识库' }).click()
   await page.waitForFunction(title => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.title === title), directionTitle)
   const rows = await recordsInBrowser()
   const method = rows.find(row => row.title === moduleTitle)
@@ -249,6 +267,10 @@ async function verifyKnowledgeSuggestions(page, navigate) {
   assert(idea.body.includes(directionBasis), '采纳的行动建议正文保存模型给出的判断依据')
   assert.deepEqual(method.sourceProjects, [{ id: 'project-0', name: 'Personnel PLM' }, { id: 'project-1', name: '组件文档站' }])
   assert.deepEqual(idea.sourceIds, [original.id])
+  const followUp = rows.find(row => row.title === '核对复盘中的提交')
+  assert.deepEqual(followUp.sourceIds, [review.id])
+  assert.deepEqual(followUp.sourceProjects, [], '不伪造未引用的项目材料')
+  assert.equal(followUp.projectId, review.projectId, '仅源于本项目复盘的建议仍可在本项目里找到')
   assert.deepEqual(rows.find(row => row.id === original.id), original, '采纳建议保留原始想法和修订号')
   for (const name of ['Personnel PLM', '组件文档站']) assert(method.body.includes(name), '共性模块保留来源项目：' + name)
   await tabs.getByRole('button', { name: '全部记录' }).click()
@@ -264,6 +286,101 @@ async function verifyKnowledgeSuggestions(page, navigate) {
   assert.equal((await page.evaluate(() => window.__uiAiRequests)).length, requests.length, '回看记录不重新调用模型')
 }
 
+async function verifyWorkReview(page, navigate) {
+  const open = async () => {
+    await page.getByRole('button', { name: /^写复盘/ }).click()
+    await page.locator('#shelf-review').waitFor()
+  }
+  const dialog = page.getByRole('dialog', { name: '写复盘' })
+  const note = dialog.locator('#shelf-review')
+  const check = dialog.locator('#review-check')
+  const save = dialog.getByRole('button', { name: '保存复盘' })
+  const title = '同一版本重复发布，按提交核对实际环境'
+  const verification = '下一次发布后比对线上实例与发布记录'
+  const source = name => dialog.getByRole('button', { name, exact: true }).click()
+  const proof = text => dialog.getByRole('checkbox', { name: text })
+  const shot = async theme => {
+    await page.waitForFunction(() => !document.querySelector('.el-message'))
+    assert(await dialog.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return box.top >= 0 && box.bottom <= innerHeight && [...el.querySelectorAll('.review-layout, .proof-list, .review-form')].every(node => node.scrollWidth <= node.clientWidth + 1)
+    }), '复盘弹窗在小窗口中不溢出')
+    await page.screenshot({ path: path.join(OUTPUT, 'review-' + theme + '.png') })
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await open()
+  await source('发布')
+  await proof(/发布记录 deploy-0/).check()
+  assert(await save.isDisabled(), '只有证据不能自动生成结论')
+  await note.fill(title)
+  await dialog.locator('#review-feedback').fill('简报 A 第 3 行，执行人已复核。')
+  await source('调整')
+  await check.fill(verification)
+  await dialog.locator('#review-date').fill('2027-01-06')
+  await dialog.locator('#review-date').press('Enter')
+  await shot('light')
+  await source('Git 提交')
+  await dialog.getByRole('textbox', { name: '筛选当前来源' }).fill('复用表单')
+  await proof(/复用表单校验规则/).check()
+  await source('工时')
+  await proof(/2.5 小时.*禅道已核实/).check()
+  assert.equal(await dialog.getByRole('checkbox').count(), 1, '工时不串项目')
+  await source('知识记录')
+  assert.equal(await proof(/代码评审检查步骤/).count(), 0)
+  await proof(/用知识记录积累开发经验/).check()
+  await dialog.getByText('已选 4 条').waitFor()
+  await source('查看项目记录')
+  await page.locator('.knowledge-context').waitFor()
+  await navigate('工作台')
+  await page.getByRole('group', { name: '项目封面' }).getByRole('button', { name: '组件文档站', exact: true }).click()
+  await open()
+  assert.equal(await note.inputValue(), '', '不同项目独立草稿')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('group', { name: '项目封面' }).getByRole('button', { name: 'Personnel PLM', exact: true }).click()
+  await open()
+  assert.equal(await note.inputValue(), title, '切页切项目不丢草稿')
+  await page.evaluate(() => localStorage.setItem('ui-test-prefs', JSON.stringify({ theme: 'dark' })))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('.recent-releases .release').first().waitFor()
+  await open()
+  assert.equal(await note.inputValue(), title, '重载恢复草稿')
+  assert.equal(await check.inputValue(), verification)
+  await dialog.getByText('已选 4 条').waitFor()
+  await proof(/发布记录 deploy-0/).uncheck()
+  await dialog.getByText('已选 3 条').waitFor()
+  await proof(/发布记录 deploy-0/).check()
+  await shot('dark')
+  await page.evaluate(() => { window.__failKnowledgeSave = true })
+  await save.click()
+  await dialog.getByText('隔离写入失败').waitFor()
+  assert.equal(await note.inputValue(), title)
+  await page.evaluate(() => { window.__failKnowledgeSave = false })
+  await save.click()
+  await dialog.waitFor({ state: 'hidden' })
+  const rows = await page.evaluate(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')))
+  const matches = rows.filter(row => row.title === title)
+  assert.equal(matches.length, 1)
+  const [saved] = matches
+  assert.equal(saved.projectId, 'project-0')
+  assert.equal(saved.type, 'experience')
+  assert.deepEqual(saved.sourceIds, ['knowledge-0'])
+  for (const part of ['简报 A 第 3 行', '调整', verification, '2027-01-06', 'deploy-0', '1.4.97', '同一环境同版不同提交', '自动打标签失败', 'a000000000', '2.5 小时', '#1042', '用知识记录积累开发经验']) {
+    assert(saved.body.includes(part), '复盘应保存 ' + part)
+  }
+  assert.doesNotMatch(saved.body, /deploy.1|committer@|192\.0\.2\.10|D:\/Projects|1043|不应保存日志/)
+  assert.deepEqual(await page.evaluate(() => window.__uiAiRequests), [], '复盘不会触发模型请求')
+  await open()
+  assert.equal(await note.inputValue(), '', '保存后清除草稿')
+  await dialog.getByText('已选 0 条').waitFor()
+  await source('查看项目记录')
+  await page.locator('.knowledge-record-title').filter({ hasText: title }).click()
+  await page.getByRole('region', { name: '来源记录' }).getByRole('button', { name: /用知识记录积累开发经验/ }).click()
+  assert.equal(await page.getByRole('textbox', { name: '记录标题' }).inputValue(), '用知识记录积累开发经验', '复盘可回到引用的知识原文')
+  await page.getByRole('button', { name: '关闭记录详情', exact: true }).click()
+  await navigate('工作台')
+}
+
 async function main() {
   fs.mkdirSync(OUTPUT, { recursive: true })
   const factory = await import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(ROOT, 'src/components/deploy/deploy-form.js'), 'utf8')).toString('base64'))
@@ -274,6 +391,14 @@ async function main() {
     const startedAt = Date.now() - index * 86400000
     return { id: 'deploy-' + index, projectId: projects[0].id, projectName: projects[0].name, targetId: 'test', targetName: '测试环境', version: '1.4.' + (97 - index), type: 'deploy', status: index === 2 ? 'failed' : 'success', startedAt, finishedAt: startedAt + durationMs, durationMs, summary: '部署完成', server: '192.0.2.10' }
   })
+  if (process.argv.includes('--overview-only')) {
+    projects[0].defaultTargetId = 'test'
+    projects[0].targets.push({ ...projects[0].targets[0], id: 'qa', name: '验收环境', remotePath: '/opt/apps/qa' })
+    Object.assign(deployments[0], { gitHead: '1248163264128', gitTagError: '不应保存日志', changeSummary: '修复项目切换后丢失复盘草稿的问题' })
+    Object.assign(deployments[1], { version: deployments[0].version, gitHead: 'aabbccdd00112' })
+    Object.assign(deployments[2], { targetId: 'qa', targetName: '验收环境' })
+    deployments[3].targetId = ''
+  }
   const knowledgeRecords = [
     ['idea', 'inbox', '用知识记录积累开发经验', '先快速记录，再按来源整理可复用方法。', 0],
     ['problem', 'inbox', '排查自动保存中的旧响应', '保存过程中输入新内容，旧请求返回后必须保留新草稿。', 0],
@@ -444,7 +569,7 @@ async function main() {
       assert.deepEqual(await page.evaluate(() => window.__uiUnknown), [], '知识库验收的 IPC 均应有隔离实现')
       assert.deepEqual(errors, [], '知识库验收不能出现运行时错误')
       assert.deepEqual(externalRequests, [], '隔离验收不能访问外部服务')
-      console.log('通过：四个项目与两条想法生成建议，截断重试与错误提示、逐条采纳、按项目筛选及来源回看。')
+      console.log('通过：四个项目、想法与复盘生成建议，截断重试与错误提示、逐条采纳、按项目筛选及来源回看。')
       return
     }
     if (process.argv.includes('--overview-only')) {
@@ -466,24 +591,37 @@ async function main() {
       assert.equal(withHistory.scrollbar, 'none', '书架滚动条隐藏')
       assert.equal(withHistory.cover, withoutHistory.cover, '滚动状态改变时封面宽度稳定')
       await page.getByRole('button', { name: /^写复盘.*1 条知识记录/ }).click()
-      await page.getByRole('dialog').getByRole('textbox').fill('组件文档站的书架复盘')
+      await page.locator('#shelf-review').fill('组件文档站的书架复盘')
       await page.getByRole('button', { name: '保存复盘', exact: true }).click()
       await page.getByRole('button', { name: /^写复盘.*2 条知识记录/ }).waitFor()
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).find(row => row.title === '组件文档站的书架复盘'))
       assert.equal(saved.projectId, 'project-1')
       assert.equal(saved.type, 'experience')
+      assert.equal(saved.body, '组件文档站的书架复盘')
       await page.getByRole('button', { name: '下一组项目' }).click()
       await covers.getByRole('button', { name: '归档项目', exact: true }).click()
       await page.getByRole('heading', { name: '归档项目', exact: true }).waitFor()
       await covers.getByRole('button', { name: '归档项目', exact: true }).press('Home')
       await page.getByRole('heading', { name: 'Personnel PLM', exact: true }).waitFor()
       assert.equal(await covers.getByRole('button', { name: 'Personnel PLM', exact: true }).getAttribute('aria-pressed'), 'true')
-      await page.locator('.recent-releases .release').filter({ hasText: '失败' }).click()
       const detail = page.getByRole('dialog', { name: '发布详情' })
-      await detail.getByText('1.4.95', { exact: true }).waitFor()
-      await detail.getByText('失败', { exact: true }).waitFor()
+      await page.locator('.recent-releases .release').first().click()
+      await detail.getByText('自动打标签失败').waitFor()
+      await detail.getByText(/同一版本包含不同提交/).waitFor()
       await page.keyboard.press('Escape')
       await detail.waitFor({ state: 'hidden' })
+      await page.locator('.recent-releases .release').last().click()
+      assert(await detail.getByRole('button', { name: '前往部署' }).isDisabled(), '未关联环境的记录不可跳错环境')
+      await page.keyboard.press('Escape')
+      await detail.waitFor({ state: 'hidden' })
+      await page.locator('.recent-releases .release').filter({ hasText: '失败' }).click()
+      await detail.getByText('1.4.95', { exact: true }).waitFor()
+      await detail.getByText('失败', { exact: true }).waitFor()
+      await detail.getByRole('button', { name: '前往部署' }).click()
+      await page.locator('.deploy-target-bar .environment-select').getByText('验收环境').waitFor()
+      assert.equal(await page.evaluate(async () => (await window.gitReport.projectsList())[0].defaultTargetId), 'test')
+      await navigate('工作台')
+      await verifyWorkReview(page, navigate)
     }
     await page.getByRole('button', { name: /^写复盘/ }).click()
     await page.getByRole('button', { name: '查看项目记录', exact: true }).click()

@@ -146,9 +146,11 @@ export function parseKnowledgeInsights(content, sources) {
   return { modules: modules.slice(0, 4), directions: directions.slice(0, 4), note: notes.filter(Boolean).join(' ') }
 }
 
-function markdownText(value) {
+export function markdownText(value, inline = false) {
   // 模型字段与材料名称按普通文本保存，避免预览时将其中的链接或图片当作 Markdown。
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\\`*_{}\[\]()#+.!|~\-]/g, '\\$&')
+  // 行内证据已有固定前缀，保留版本号、日期和任务号等可直接检索的原文。
+  const special = inline ? /[\\`*_\[\]|~]/g : /[\\`*_{}\[\]()#+.!|~\-]/g
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(special, '\\$&')
 }
 
 export function knowledgeInsightMarkdown(card) {

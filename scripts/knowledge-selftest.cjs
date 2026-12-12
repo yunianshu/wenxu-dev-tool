@@ -221,6 +221,44 @@ async function main() {
     }
     passed('多项目来源重启读取、旧编辑器兼容、另存和 Markdown 往返，非法来源不落盘')
 
+    const { releaseEvidence, commitEvidence, fillEvidence, recordEvidence, buildReview } = await import('../src/utils/work-review.js')
+    const project = sources[0]
+    const release = { id: 'release-1', projectId: project.id, gitHead: 'abcdef0123456789', targetId: 'test', targetName: '测试',
+      startedAt: Date.now(), type: 'deploy', version: '1.2.3', status: 'success', gitTagError: '排除失败详情',
+      server: '排除服务器', changeSummary: '验证原始问题 token=排除令牌 https://example.invalid/internal', changeSummarySource: 'ai' }
+    const releases = releaseEvidence([release, { ...release, id: 'release-2', gitHead: '123456789abc' },
+      { ...release, id: '排除项目', projectId: 'other' }], project.id)
+    assert.equal(releases.length, 2)
+    assert.match(releases[0].warning, /自动打标签失败.*同一环境同版不同提交.*运行实例待核实/)
+    const repo = 'D:/private/example'
+    const commit = { date: '2026-10-04', hash: 'ab12345678', tags: ['v1.2.3'], subject: '修复 ![图](https://example.invalid/img) 复盘', authorEmail: '排除作者' }
+    const commits = commitEvidence([{ repo, commits: [commit] }, { repo: '排除仓库', commits: [commit] }], [repo])
+    assert.equal(commits.length, 1)
+    assert.match(commits[0].summary, /本地标签 v1.2.3.*未核实/)
+    const submitted = { date: '2026-10-04', at: '2026-10-04 18:22:33.123', failed: true,
+      projects: [{ projectId: project.id, hours: 2.5, taskId: 42, verified: false }, { projectId: 'other', taskId: 42, hours: 5 }] }
+    const fills = fillEvidence([submitted, { ...submitted, dryRun: true }, { at: '旧记录', tasks: [{ taskId: 42 }] }], project.id)
+    assert.equal(fills.length, 1)
+    assert.match(fills[0].title, /计划 2.5 小时.*待核实/)
+    const records = recordEvidence([moduleRecord, { ...moduleRecord, deletedAt: 1 }, { ...moduleRecord, sourceProjects: [] }], project.id)
+    assert.equal(records.length, 1)
+    const draft = { text: '  验证更新结果  ', decision: '调整', feedback: '简报 A 第 3 行待核实', check: '再次回读',
+      date: '2027-01-06', evidence: [releases[0], ...commits, ...fills, ...records] }
+    const review = service.save(buildReview(project, draft))
+    assert.equal(review.ok, true)
+    const restoredReview = loadService(userData).list().records.find(item => item.id === review.record.id)
+    assert.deepEqual(restoredReview, review.record)
+    assert.equal(restoredReview.type, 'experience')
+    assert.deepEqual(restoredReview.sourceIds, [moduleRecord.id])
+    assert.deepEqual(restoredReview.tags, ['项目复盘', '调整'])
+    assert.equal(restoredReview.projectId, project.id)
+    assert.match(restoredReview.body, /简报 A 第 3 行待核实[\s\S]*再次回读[\s\S]*复查日期 2027-01-06/)
+    for (const fragment of ['1.2.3', 'abcdef012345', 'AI 摘要', 'ab12345678', '任务 #42', '2026-10-04 18:22:33.123', '审批流']) {
+      assert(restoredReview.body.includes(fragment), fragment)
+    }
+    assert.doesNotMatch(restoredReview.body, /排除|private|example\.invalid|!\[图\]|release-2/)
+    passed('复盘只存当前项目所选证据，旧工时不猜归属，保留人工反馈、直接来源和可检索编号')
+
     const badId = randomUUID()
     const badFile = path.join(dir, `${badId}.md`)
     const badContent = '---\nid: [未闭合\n---\n必须保留的原文'

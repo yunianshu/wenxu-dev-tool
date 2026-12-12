@@ -186,12 +186,19 @@ async function save(card, kind) {
   card.saving = true
   const isModule = kind === 'modules'
   try {
+    const sourceIds = card.sources.filter(source => source.kind === 'record').map(source => source.id)
+    const sourceProjects = card.sources.filter(source => source.kind === 'project').map(source => ({ id: source.id, name: source.label }))
+    // 只引用同一项目复盘的建议沿用项目归属。来源仍只列实际引用的记录。
+    const records = sourceIds.map(id => knowledge.record(id))
+    const owner = records[0]?.projectId
+    const fromReview = !sourceProjects.length && owner && records.every(row =>
+      !row?.deletedAt && row?.projectId === owner && row.type === 'experience' && row.tags?.includes('项目复盘'))
     const row = await knowledge.create({
       title: card.title, body: knowledgeInsightMarkdown(card),
       type: isModule ? 'method' : 'idea', status: isModule ? 'organized' : 'draft',
       tags: [isModule ? '基础模块' : '行动建议'],
-      sourceIds: card.sources.filter(source => source.kind === 'record').map(source => source.id),
-      sourceProjects: card.sources.filter(source => source.kind === 'project').map(source => ({ id: source.id, name: source.label })),
+      sourceIds, sourceProjects,
+      ...(fromReview && { projectId: owner, projectName: projectNames.value.get(owner) || records[0].projectName }),
     })
     card.savedId = row.id
     ElMessage.success('已保存到知识库')

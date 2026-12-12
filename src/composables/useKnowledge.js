@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { buildReview, reviewDecisions, reviewSources } from '../utils/work-review.js'
 
 const clone = value => JSON.parse(JSON.stringify(value))
 
@@ -15,6 +16,58 @@ export function createKnowledgeStore(api, delay = 600, storage = null) {
   const epochs = new Map()
   const removed = new Set()
   const draftKey = 'plm-knowledge-pending-v1'
+  // 尚未创建知识记录的复盘按项目暂存，不能放进按记录 ID 自动提交的队列。
+  const reviews = new Map()
+  function reviewFor(projectId) {
+    if (reviews.has(projectId)) return reviews.get(projectId)
+    const key = 'plm-knowledge-review-v1:' + projectId
+    const empty = () => ({ text: '', feedback: '', decision: '', check: '', date: '', evidence: [] })
+    const review = reactive({
+      draft: empty(), saving: false, error: '',
+      get hasDraft() {
+        const { text, feedback, decision, check, date, evidence } = this.draft
+        return !!(text || feedback || decision || check || date || evidence.length)
+      },
+    })
+    try {
+      const raw = storage?.getItem(key)
+      if (raw) {
+        const value = JSON.parse(raw)
+        if (value.projectId !== projectId || !['text', 'feedback', 'decision', 'check', 'date'].every(k => typeof value[k] === 'string')
+          || (value.decision && !reviewDecisions.includes(value.decision)) || !Array.isArray(value.evidence)
+          || !value.evidence.every(item => Object.hasOwn(reviewSources, item?.kind)
+            && typeof item.key === 'string' && item.key.startsWith(item.kind + ':')
+            && ['title', 'detail', 'ref'].every(field => typeof item[field] === 'string')
+            && ['summary', 'warning'].every(field => item[field] == null || typeof item[field] === 'string')
+            && (item.kind !== 'record' || (item.recordId && item.key === 'record:' + item.recordId)))) {
+          throw new Error('复盘草稿格式无效')
+        }
+        const { text, feedback, decision, check, date, evidence } = value
+        review.draft = { text, feedback, decision, check, date, evidence }
+      }
+    } catch { review.error = '本机复盘草稿读取失败，请检查本地数据。' }
+    function backup() {
+      try {
+        if (!storage) throw new Error('无本地存储')
+        if (review.hasDraft) storage.setItem(key, JSON.stringify({ projectId, ...review.draft }))
+        else storage.removeItem(key)
+        review.error = ''
+      } catch { review.error = '草稿备份失败，退出应用前请保存复盘。' }
+    }
+    async function save(project) {
+      if (project.id !== projectId || review.saving || !review.draft.text.trim()) return
+      review.saving = true
+      try {
+        const row = await create(buildReview(project, review.draft))
+        review.draft = empty()
+        backup()
+        return row
+      } finally { review.saving = false }
+    }
+    const session = { review, backup, save }
+    reviews.set(projectId, session)
+    return session
+  }
   let restored = false
   if (storage) {
     try {
@@ -167,7 +220,7 @@ export function createKnowledgeStore(api, delay = 600, storage = null) {
     workspace.query = ''
     workspace.type = ''
   }
-  return { data, workspace, insights, load, record, change, dirty, flush, create, lifecycle, importMarkdown, openRecord, discard }
+  return { data, workspace, insights, load, record, change, dirty, flush, create, reviewFor, lifecycle, importMarkdown, openRecord, discard }
 }
 
 let knowledge

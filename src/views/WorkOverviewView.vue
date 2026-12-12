@@ -41,24 +41,14 @@
       </section>
     </div>
 
-    <el-dialog v-if="currentProject" v-model="reviewOpen" title="写复盘" modal-class="bookshelf-overlay" width="min(520px, 92vw)"
-      :close-on-click-modal="false" :show-close="!savingReview" :close-on-press-escape="!savingReview">
-      <label class="review-label" for="shelf-review">{{ currentProject.name }}</label>
-      <el-input id="shelf-review" v-model="reviewText" type="textarea" :rows="5" :disabled="savingReview"
-        placeholder="这次做了什么？有什么值得下次记住？" />
-      <template #footer>
-        <div class="review-actions">
-          <el-button text :disabled="savingReview" @click="go('knowledge')">查看项目记录</el-button>
-          <el-button type="primary" :loading="savingReview" :disabled="!reviewText.trim()" @click="saveReview">保存复盘</el-button>
-        </div>
-      </template>
-    </el-dialog>
+    <BookshelfReview v-if="currentProject && reviewOpen" :key="currentProject.id" :project="currentProject"
+      :history="history" :loading="loading" :history-error="historyError"
+      @closed="reviewOpen = false" @records="go('knowledge')" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import { state } from '../store'
 import { useProjects } from '../composables/useProjects'
 import { useWorkOverview } from '../composables/useWorkOverview'
@@ -67,6 +57,7 @@ import { knowledgeMatches } from '../utils/knowledge'
 import { projectStatusLabel } from '../utils/project-context'
 import ProjectBookshelf from '../components/ProjectBookshelf.vue'
 import BookshelfReleases from '../components/BookshelfReleases.vue'
+import BookshelfReview from '../components/BookshelfReview.vue'
 
 const emit = defineEmits(['navigate', 'edit-project'])
 const { currentProject } = useProjects()
@@ -88,33 +79,7 @@ function go(target, targetId) {
 }
 
 const reviewOpen = ref(false)
-const reviewText = ref('')
-const savingReview = ref(false)
-watch(() => currentProject.value?.id, () => {
-  reviewOpen.value = false
-  reviewText.value = ''
-})
-async function saveReview() {
-  const project = currentProject.value
-  const body = reviewText.value.trim()
-  if (!project || !body || savingReview.value) return
-  savingReview.value = true
-  try {
-    await knowledge.create({
-      projectId: project.id, projectName: project.name, type: 'experience',
-      title: body.split(/\r?\n/)[0].slice(0, 120), body,
-    })
-    if (currentProject.value?.id === project.id && reviewText.value.trim() === body) {
-      reviewText.value = ''
-      reviewOpen.value = false
-    }
-    ElMessage.success('复盘已保存到项目记录')
-  } catch (err) {
-    ElMessage.error(err?.message || '保存复盘失败')
-  } finally {
-    savingReview.value = false
-  }
-}
+watch(() => currentProject.value?.id, () => { reviewOpen.value = false }, { flush: 'sync' })
 </script>
 
 <style scoped>
@@ -135,7 +100,7 @@ async function saveReview() {
 .work-overview :deep(.book-link:hover) { text-decoration: underline; text-underline-offset: 3px; }
 .open-book { display: grid; grid-template-columns: minmax(0,.84fr) minmax(0,1.16fr); margin-top: 25px; border-top: 2px solid var(--book-ink); }
 .project-page { min-width: 0; padding: 15px clamp(15px,2.8cqi,38px) 0 0; }
-.project-heading, .project-meta, .project-actions, .project-action strong, .project-status, .review-actions { display: flex; align-items: center; }
+.project-heading, .project-meta, .project-actions, .project-action strong, .project-status { display: flex; align-items: center; }
 .project-heading { justify-content: space-between; gap: 10px; }
 .project-heading h3 { margin: 0; min-width: 0; font: 700 clamp(27px,3.6cqi,48px)/1.1 Inter, Arial, var(--el-font-family); overflow-wrap: anywhere; letter-spacing: -.055em; }
 .project-meta { flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 20px; min-height: 24px; color: var(--book-muted); overflow-wrap: anywhere; }
@@ -153,8 +118,6 @@ async function saveReview() {
 .project-action.primary small { color: inherit; opacity: .86; }
 .path-hint, .empty-shelf p { color: var(--book-muted); }
 .empty-shelf h2 { margin-bottom: 8px; }
-.review-label { display: block; margin-bottom: 10px; font-weight: 600; }
-.review-actions { justify-content: space-between; }
 @container bookshelf (max-width: 910px) {
   .shelf-interior { padding: 21px 22px 27px; }
   .project-page { padding-right: 18px; }

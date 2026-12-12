@@ -152,6 +152,23 @@ async function main() {
   try {
     backend = await startBackend(userData)
     const electron = electronApi(backend.rpc), tauri = tauriApi(backend.rpc)
+    const fillFile = path.join(userData, 'fill-log.json')
+    const historyFile = path.join(userData, 'deploy-history.json')
+    const fillLog = JSON.stringify([{ at: '2026-12-01 19:00:00.001', date: '2026-12-01', tasks: [{ taskId: 42, verified: true }],
+      payload: { tasks: [{ taskId: 42, rows: [{ projectId: 'p1', consumed: 3, work: '不返回正文' }, { projectId: 'p2', consumed: 4 }] }] } }])
+    const deployments = JSON.stringify({ records: [{ id: 'd1', projectId: 'p1' }, { id: 'd2', projectId: 'p2' }] })
+    fs.writeFileSync(fillFile, fillLog)
+    fs.writeFileSync(historyFile, deployments)
+    for (const api of [electron, tauri]) {
+      const log = await api.fillLog({ projectId: 'p1' })
+      assert.deepEqual(log.entries[0].projects, [{ projectId: 'p1', taskId: 42, hours: 3, verified: true }])
+      assert.doesNotMatch(JSON.stringify(log), /p2|不返回正文|payload/)
+      assert.equal((await api.fillLog(20)).entries[0].tasks.length, 1)
+      assert.deepEqual(await api.deployHistoryList('p1'), [{ id: 'd1', projectId: 'p1' }])
+    }
+    assert.equal(fs.readFileSync(fillFile, 'utf8'), fillLog)
+    assert.equal(fs.readFileSync(historyFile, 'utf8'), deployments)
+    console.log('  ✓ 两种桥接读取复盘证据均按项目过滤，保留原始历史')
     // 连接恢复为旧版无参数契约，只检查桥接，不启动真实连接。
     for (const createApi of [electronApi, tauriApi]) {
       const api = createApi(async (channel, payload) => ({ channel, payload }))

@@ -50,10 +50,64 @@ function harness(storage = null) {
 
 function memoryStorage() {
   const values = new Map()
-  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), values }
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values }
 }
 
 const cases = [
+  ['复盘草稿按项目独立，切页重启、失败重试及连续点击不重复写入', async () => {
+    const storage = memoryStorage()
+    const original = harness(storage)
+    const project = { id: 'a', name: '甲' }
+    const a = original.store.reviewFor('a')
+    const b = original.store.reviewFor('b')
+    assert.equal(await a.save(project), undefined)
+    assert.equal(original.calls.save.length, 0)
+    a.review.draft.text = '只记录核对过的结果'
+    a.review.draft.evidence.push({ kind: 'record', recordId: 'A', key: 'record:A', title: '原始经验', detail: '经验', ref: '修订 1' })
+    a.backup()
+    b.review.draft.feedback = '乙的反馈'
+    b.backup()
+    assert.equal(original.store.reviewFor('a'), a)
+    assert.equal(a.review.hasDraft, true)
+    assert.equal(await a.save({ id: 'b', name: '乙' }), undefined)
+    assert.equal(original.calls.save.length, 0)
+    const h = harness(storage)
+    const restored = h.store.reviewFor('a')
+    assert.deepEqual(copy(restored.review.draft), copy(a.review.draft))
+    const failure = assert.rejects(restored.save(project), /无法写入/)
+    h.calls.save[0].resolve({ ok: false, error: '无法写入' })
+    await failure
+    assert.equal(harness(storage).store.reviewFor('a').review.draft.text, a.review.draft.text)
+    const retry = restored.save(project)
+    await restored.save(project)
+    assert.equal(h.calls.save.length, 2)
+    const result = h.saved(1)
+    await retry
+    assert.deepEqual(result.sourceIds, ['A'])
+    assert.equal(result.projectId, 'a')
+    assert.equal(restored.review.hasDraft, false)
+    assert.equal(harness(storage).store.reviewFor('a').review.hasDraft, false)
+    assert.equal(harness(storage).store.reviewFor('b').review.draft.feedback, '乙的反馈')
+  }],
+  ['复盘草稿拒绝跨项目数据，备份失败可继续保存到知识库', async () => {
+    const storage = memoryStorage()
+    const a = harness(storage).store.reviewFor('a')
+    a.review.draft.text = '甲的内容'
+    a.backup()
+    const key = [...storage.values.keys()][0]
+    storage.setItem(key, JSON.stringify({ ...a.review.draft, projectId: 'b' }))
+    const h = harness(storage)
+    const session = h.store.reviewFor('a')
+    assert.equal(session.review.hasDraft, false)
+    assert.match(session.review.error, /读取失败/)
+    storage.setItem = () => { throw new Error('容量不足') }
+    session.review.draft.text = '新内容'
+    session.backup()
+    assert.match(session.review.error, /备份失败/)
+    const saving = session.save({ id: 'a', name: '甲' })
+    h.saved(0)
+    assert.equal((await saving).body, '新内容')
+  }],
   ['同一记录连续输入串行保存，旧回包不覆盖新输入', async () => {
     const h = harness(); await h.load([row('A')])
     h.store.change({ ...h.store.record('A'), body: '第一次输入' })

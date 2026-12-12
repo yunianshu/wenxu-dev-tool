@@ -41,6 +41,8 @@ async function main() {
       })
     })
 
+    git(repo, ['tag', 'v1.2.3'])
+    git(repo, ['tag', '-a', 'v1.2.2', '-m', '带说明的标签', 'HEAD~1'])
     const [single] = await gitService.recentCommits([repo])
     assert.ok(Array.isArray(single?.commits), 'recentCommits 应返回 [{ repo, commits }] 结构')
     assert.strictEqual(single.repo, repo, '结果仓库路径应与传入一致')
@@ -51,6 +53,7 @@ async function main() {
       '单仓库内应按时间倒序排列'
     )
     assert.strictEqual(single.commits[0].date, '2026-09-03', '提交日期应为 YYYY-MM-DD')
+    assert.deepStrictEqual(single.commits.map(item => item.tags || []), [['v1.2.3'], ['v1.2.2'], []], '附带对应本地标签，分支名不能当作发布标签')
     assert.ok(/^[0-9a-f]{10}$/.test(single.commits[0].hash), '哈希应截短为 10 位，与 collectCommits 一致')
     passed += 1
     console.log('  ✓ 单仓库最近提交按时间倒序返回')

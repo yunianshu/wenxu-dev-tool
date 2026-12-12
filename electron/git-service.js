@@ -264,15 +264,18 @@ function buildLogArgs({ since, until, includeMerges, authors }) {
 }
 
 /** 解析单仓库 git log 输出为提交对象数组 */
-function parseCommitLines(repo, stdout) {
+function parseCommitLines(repo, stdout, withTagRefs = false) {
   const list = []
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue
     const parts = line.split('\t')
+    const refs = withTagRefs ? parts.shift() : ''
     if (parts.length < 5) continue
     const [hash, date, authorName, authorEmail, ...rest] = parts
     if (!hash || !date) continue
-    list.push({ repo, hash: hash.slice(0, 10), date, authorName, authorEmail, subject: rest.join('\t') })
+    const item = { repo, hash: hash.slice(0, 10), date, authorName, authorEmail, subject: rest.join('\t') }
+    if (refs) item.tags = refs.split(', ').filter(ref => ref.startsWith('tag: ')).map(ref => ref.slice(5))
+    list.push(item)
   }
   return list
 }
@@ -473,9 +476,10 @@ async function recentCommits(repos, limit = RECENT_PER_REPO_LIMIT) {
   const results = await runPool(repoList, async (repo) => {
     const res = await execGit(repo, [
       'log', '--all', '--no-color', `-n`, String(maxCount),
-      `--pretty=tformat:${COMMIT_FMT}`, '--date=short',
+      // 随原有查询读取本地标签，不请求远程，也不从提交标题猜测发布结果。
+      '--decorate=short', '--decorate-refs=refs/tags/*', `--pretty=tformat:%D%x09${COMMIT_FMT}`, '--date=short',
     ])
-    return res.ok ? parseCommitLines(repo, res.stdout) : []
+    return res.ok ? parseCommitLines(repo, res.stdout, true) : []
   })
   return repoList.map((repo, index) => ({ repo, commits: results[index] || [] }))
 }
