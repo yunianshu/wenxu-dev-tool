@@ -76,7 +76,52 @@ function describe(result) {
   return `status=${result.status} signal=${result.signal} error=${result.error ? result.error.message : ''}\n${result.stdout}${result.stderr}`
 }
 
+/** 直接执行发布后的回收阶段。所有 Docker 和 systemd 操作均由本地函数替代。 */
+function checkCachePolicy(mode) {
+  const home = path.join(root, 'cache policy')
+  fs.mkdirSync(home, { recursive: true })
+  const script = [
+    `source '${posix(lib)}' deploy --home '${posix(home)}'`,
+    'NEW_RELEASE="$APP_HOME"; build_docker=(docker); build_args=(--builder default)',
+    'cache_capacity=20GiB; cache_retention=168h',
+    'timeout() { shift 3; "$@"; }',
+    'systemctl() {',
+    '  case "$*" in',
+    '    *list-units*)',
+    '      [[ "$CACHE_TEST_MODE" != failed ]] || return 1',
+    '      [[ "$CACHE_TEST_MODE" == none ]] || echo "sample-test-build-cache.timer loaded active waiting" ;;',
+    '    *--property=Unit*) echo sample-test-build-cache.service ;;',
+    '    *--property=WorkingDirectory*)',
+    '      [[ "$CACHE_TEST_MODE" != unknown ]] || return 1',
+    '      if [[ "$CACHE_TEST_MODE" == same ]]; then echo "$APP_HOME/."; else dirname "$APP_HOME"; fi ;;',
+    '    *) return 97 ;;',
+    '  esac',
+    '}',
+    'docker() { case "$1 $2" in',
+    '  "info --format") echo "$APP_HOME" ;;',
+    '  "buildx prune") echo "Total: 2GB" ;;',
+    '  *) return 98 ;; esac; }',
+    'log_build_cache_disk_usage() { :; }',
+    'cleanup_build_cache',
+  ].join('\n')
+  const result = spawnSync(bash, ['-s'], {
+    input: script, encoding: 'utf8', timeout: 10000, env: { ...process.env, CACHE_TEST_MODE: mode },
+  })
+  assert.equal(result.status, 0, describe(result))
+  return result.stdout
+}
+
 async function main() {
+  for (const mode of ['same', 'unknown', 'failed']) {
+    const out = checkCachePolicy(mode)
+    assert(out.includes('主机级构建缓存清理跳过') && !out.includes('触发主机级'), out)
+  }
+  for (const mode of ['other', 'none']) {
+    const out = checkCachePolicy(mode)
+    assert(out.includes('Buildx 报告回收 2GB'), out)
+  }
+  step('同部署目录的定时器及无法确认归属的情况阻止主机回收，其他目录不误拦')
+
   // ── 1. 全新服务器 + 手动数据库备份：没有可备份的数据库，跳过并完成发布 ──
   const fresh = await fixture('fresh')
   let r = runDeploy(fresh)
@@ -97,6 +142,7 @@ async function main() {
   r = runDeploy(external)
   assert.equal(r.status, 0, `沿用已有数据库的首次部署应成功：${describe(r)}`)
   assert(r.stdout.includes('构建缓存清理跳过：shared/build-cache-cleanup'), '无法识别归属的项目级策略应跳过')
+  assert(r.stdout.includes('项目专属定时器') && !r.stdout.includes('host 20GiB'), '不能引导用户扩大清理范围')
   const dumps = fs.existsSync(path.join(external.home, 'backups')) ? fs.readdirSync(path.join(external.home, 'backups')).filter((n) => /^db_[\w.-]+\.sql$/.test(n)) : []
   assert.equal(dumps.length, 1, `数据库容器已存在时应先备份：${describe(r)}`)
   assert.equal(fs.readFileSync(path.join(external.home, 'backups', dumps[0]), 'utf8').trim(), '-- 模拟数据库备份')

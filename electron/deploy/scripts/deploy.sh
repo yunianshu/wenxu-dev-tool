@@ -878,7 +878,7 @@ prepare_build_cache_cleanup() {
     return 0
   fi
   if [ -L "$SHARED" ] || [ -L "$policy" ] || [ ! -f "$policy" ] || ! settings=$(cat -- "$policy") || ! [[ "$settings" =~ $format ]]; then
-    warn '构建缓存清理跳过：shared/build-cache-cleanup 须为普通文件，内容格式示例为 host 20GiB 168h'
+    warn '构建缓存清理跳过：shared/build-cache-cleanup 仅支持显式主机策略。单项目清理请使用项目专属定时器，host 会影响其他项目'
     return 0
   fi
   local capacity="${BASH_REMATCH[1]}" retention="${BASH_REMATCH[2]}"
@@ -940,8 +940,34 @@ run_docker_build() {
   return "$status"
 }
 
+# 只在已显式配置主机回收时检查。按实际触发服务的工作目录核对，避免项目重名。
+allow_host_cache_cleanup() {
+  local timers timer service workdir
+  command -v systemctl >/dev/null 2>&1 || return 0
+  if ! timers=$(timeout -k 2s 5s systemctl --user list-units --type=timer --state=active --plain --no-legend --no-pager '*-build-cache.timer' 2>/dev/null); then
+    warn '主机级构建缓存清理跳过：无法核对当前用户的项目定时器'
+    return 1
+  fi
+  while read -r timer _; do
+    [[ "$timer" == *-build-cache.timer ]] || continue
+    if ! service=$(timeout -k 2s 5s systemctl --user show --property=Unit --value -- "$timer" 2>/dev/null) ||
+       [[ "$service" != *.service ]] ||
+       ! workdir=$(timeout -k 2s 5s systemctl --user show --property=WorkingDirectory --value -- "$service" 2>/dev/null) ||
+       [[ "$workdir" != /* || ! -d "$workdir" ]]; then
+      warn '主机级构建缓存清理跳过：无法核对项目定时器的部署目录'
+      return 1
+    fi
+    if [[ "$workdir" -ef "$APP_HOME" ]]; then
+      warn "主机级构建缓存清理跳过：当前部署目录已有项目定时器 $timer，请核对两处策略"
+      return 1
+    fi
+  done <<< "$timers"
+  return 0
+}
+
 cleanup_build_cache() (
   [ -n "$cache_capacity" ] || return 0
+  allow_host_cache_cleanup || return 0
   local docker_root output reclaimed status line
   cd "$NEW_RELEASE" || { warn '构建缓存清理跳过：无法进入新版本目录'; return 0; }
   if ! docker_root=$(timeout -k 2s 5s "${build_docker[@]}" info --format '{{.DockerRootDir}}' 2>&1) || [[ "$docker_root" != /* || "$docker_root" == *$'\n'* ]]; then
