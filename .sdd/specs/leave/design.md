@@ -21,7 +21,7 @@
 已在当前登录页面核实：
 
 - `GET /api/v2/UI/IndexPage`、`POST /api/v2/UI/TableList`，查询参数必须带 app、metaObjName、viewName。
-- 出勤字段 `SwipingCardDate`、`ActualForFirstCard`、`ActualForLastCard`、`DateType`、`RetroactiveRemark`，当天汇总状态可能尚未结算，不能仅凭“迟到”标签筛选。
+- 出勤字段包括 `SwipingCardDate`、`ActualForFirstCard`、`ActualForLastCard`、`DateType`、`AttendanceStatusDetail` 和 `RetroactiveRemark`。当天状态可能尚未结算，仍按首卡计算。仅当北森明确标记迟到且按所选班次会漏算时，`attendanceStart` 对 08:30 之后的首卡使用默认上班时间（R2a）。提交前根据快照复核整月起算时间，每笔发送前再次核对当天的起算时间，避免状态变化影响申请。
 - 请假字段 `VacationStartDateTime`、`VacationStopDateTime`、`ApproveStatus`、`RevocationStatus`、`DocumentType`。
 - `GET /api/v2/UI/FormView`、`POST /api/v2/data/datasource` 的 `Attendance.EveryVacationItems` 返回假种及 `extAttr.Remain` 小时余额；只使用调休假与年假两个假种。
 - 请假表单指向 `/VacationDomainMRest/100000/AttendanceVacation/ApplyVacation`。正式提交使用 `application/x-www-form-urlencoded`，唯一表单字段 `dataObject` 的值为请假 JSON；只读的 `AgainVerify` 接口使用 JSON。原生请求同时携带 `navViewName`、按钮及来源视图参数，正式提交的 `checkRequired` 为 false，字段仅取表单绑定控件，排除 `_id`、`IsFirst` 等内部数据。已通过浏览器网络阻断捕获原生提交，并与修复后的请求逐项比较；没有向真实系统创建申请。

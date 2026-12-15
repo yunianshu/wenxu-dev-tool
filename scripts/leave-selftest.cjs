@@ -151,6 +151,75 @@ async function main() {
       assert.deepEqual([plan.totalHours, plan.entries[0].end.slice(11)], [hours, end], time)
     }
   })
+  await test('北森明确迟到时纠正偏晚的上班时间，20 分钟必须请假且不占额度', async () => {
+    const date = '2026-10-14'
+    const input = { since: date, until: date, workStart: '09:00', workEnd: '17:30' }
+    const data = source([card('14', '08:50:00', { status: '迟到', remark: '加班' })])
+    const env = setupService(data)
+    const { plan } = await env.service.plan(input)
+    const row = plan.rows[0]
+    assert.deepEqual([row.lateMinutes, row.status, row.hours, row.remainingLate, row.countLate], [20, 'ready', 0.5, 0, false])
+    assert.deepEqual([row.leaveStart, row.leaveEnd], [date + ' 08:30', date + ' 09:00'])
+    assert.deepEqual(plan.entries.map(e => [e.start, e.end, e.hours]), [[row.leaveStart, row.leaveEnd, 0.5]])
+    assert.match(row.reason, /北森.*08:30/)
+    assert.deepEqual(plan.quota, {})
+    const adjusted = await env.service.replan({ planId: plan.id, overrides: { [date]: { countLate: true, typeId: 'annual' } } })
+    assert.deepEqual([adjusted.plan.totalHours, adjusted.plan.entries[0].typeId, adjusted.plan.rows[0].countLate], [0.5, 'annual', false])
+    assert.deepEqual(adjusted.plan.quota, {})
+    assert.equal(env.calls.length, 0)
+    data.leaves.push(leave('14', { end: date + ' 09:00', hoursText: '0.5小时' }))
+    const covered = (await env.service.plan(input)).plan
+    assert.equal(covered.rows[0].status, 'covered')
+    assert.equal(covered.entries.length, 0)
+  })
+  await test('迟到纠正只影响冲突当天，保留自定义班次并按整月核对 15 分钟边界', () => {
+    const options = { ...OPTIONS, workStart: '09:00' }
+    const data = source([
+      card('15', '09:10:00', { status: '迟到' }),
+      card('14', '08:46:00', { status: '迟到' }),
+      card('13', '08:45:59', { status: '迟到' }),
+      card('12', '08:50:00', { status: '未迟到' }),
+      card('11', '08:50:00'),
+      card('10', '08:50:00', { status: '迟到', dayType: '2' }),
+    ])
+    const plan = buildPlan(data, options)
+    assert.deepEqual(plan.rows.map(r => r.lateMinutes), [10, 16, 15, 0, 0, 0])
+    assert.deepEqual(plan.rows.map(r => r.status), ['tolerated', 'ready', 'tolerated', 'skipped', 'skipped', 'skipped'])
+    assert.deepEqual(plan.quota['2026-10'], { days: 2, minutes: 25 })
+    const single = buildPlan(data, { ...options, since: '2026-10-14', until: '2026-10-14' })
+    assert.deepEqual(single.quota, plan.quota)
+    assert.equal(single.entries.length, 1)
+    assert.equal(single.options.workStart, '09:00')
+  })
+  await test('恢复旧方案时补回漏算的日期，提交前北森撤销迟到标记则停止', async () => {
+    const date = '2026-10-14'
+    const data = source([card('14', '08:50:00', { status: '迟到' })])
+    let saved
+    const store = { load: () => clone(saved), save: value => { saved = clone(value) }, clear: () => { saved = null } }
+    await setupService(data, {}, store).service.plan({ since: date, until: date, workStart: '09:00' })
+    saved.publicPlan.rows = [{ date, status: 'skipped', reason: '未迟到', allocations: [] }]
+    saved.publicPlan.entries = []
+    saved.publicPlan.totalHours = 0
+    const env = setupService(data, {}, store)
+    const { plan } = await env.service.restore()
+    assert.deepEqual([plan.rows[0].lateMinutes, plan.totalHours, plan.entries.length], [20, 0.5, 1])
+    data.attendance[0].status = '正常'
+    await assert.rejects(env.service.submit({ planId: plan.id, confirmed: true }), /发生变化/)
+    assert.equal(env.calls.length, 0)
+  })
+  await test('逐笔复核时起算时间变化，不能按旧方案发送', async () => {
+    const env = setupService(source([card('14', '08:50:00', { status: '迟到' })]))
+    const { plan } = await env.service.plan({ workStart: '09:00' })
+    let reads = 0
+    env.adapter.read = async () => {
+      if (++reads === 2) env.data.attendance[0].status = '正常'
+      return clone(env.data)
+    }
+    const { results } = await env.service.submit({ planId: plan.id, confirmed: true })
+    assert.equal(results[0].status, 'failed')
+    assert.match(results[0].message, /起算时间/)
+    assert.equal(env.calls.length, 0)
+  })
   await test('已有请假覆盖后 9 点余量计入迟到额度，卡片展示已用/还可用', () => {
     const data = source([card('08', '09:02:00')])
     data.leaves.push(leave('08', { id: 'existing', typeId: 'annual', typeName: '年假', start: '2026-10-08 08:30', end: '2026-10-08 09:00', hoursText: '0.5小时' }))

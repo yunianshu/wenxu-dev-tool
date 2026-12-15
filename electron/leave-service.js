@@ -4,6 +4,7 @@ const { randomUUID, createHash } = require('node:crypto')
 
 const MINUTE = 60000
 const PLAN_TTL = 10 * MINUTE
+const DEFAULT_WORK_START = '08:30'
 // 迟到请假口径：08:30–08:45 的迟到优先走每月 5 次/50 分钟额度，额度不够才请 0.5 小时；
 // 08:46–09:15 请上班后 0.5 小时（09:00 后余量计入额度，不足升级为覆盖到岗的整段请假）；
 // 09:16 起一律按到达时刻向上取整到半小时请假，一天最多 8 小时，超出部分不再多请。
@@ -64,7 +65,7 @@ const RANGE_MODES = new Set(['month', 'today', 'through-today', 'fixed'])
 
 function normalizeOptions(input = {}, now = Date.now()) {
   const today = shanghaiDate(now)
-  const result = { since: input.since || `${today.slice(0, 7)}-01`, until: input.until || today, workStart: input.workStart || '08:30', workEnd: input.workEnd || '17:30' }
+  const result = { since: input.since || `${today.slice(0, 7)}-01`, until: input.until || today, workStart: input.workStart || DEFAULT_WORK_START, workEnd: input.workEnd || '17:30' }
   if (!validDate(result.since) || !validDate(result.until) || result.since > result.until || result.until > today) throw new Error('请选择有效的历史日期范围，截止日期不能晚于今天')
   const defaultMode = (input.monthToDate ?? (!input.since && !input.until)) ? 'month' : 'fixed'
   result.rangeMode = RANGE_MODES.has(input.rangeMode) ? input.rangeMode : defaultMode
@@ -119,6 +120,16 @@ const preparedKey = (entry) => JSON.stringify([entry.typeId, entry.start, entry.
 const markerId = (entry) => createHash('sha256').update(entry.key).digest('hex')
 const matchesMarker = (leave, entry) => activeLeave(leave) && leave.typeId === (entry.typeId || entry.key.split('|')[1]) && leave.start.slice(0, 16) === entry.start && leave.end.slice(0, 16) === entry.end && /^\d+(?:\.\d+)?\s*小时$/.test(leave.hoursText) && Number.parseFloat(leave.hoursText) === entry.hours
 
+// 北森明确标记迟到、但按所选上班时间会漏算时，仅该日按默认班次核算。
+// 当日状态可能尚未结算，其他记录仍按所选班次和首卡计算。
+function attendanceStart(record, workStart) {
+  if (workStart > DEFAULT_WORK_START && record.dayType === '1' && String(record.status || '').trim() === '迟到') {
+    const first = minuteStamp(record.firstCard)
+    if (first > stamp(`${record.date} ${DEFAULT_WORK_START}`) && first <= stamp(`${record.date} ${workStart}`)) return DEFAULT_WORK_START
+  }
+  return workStart
+}
+
 function buildPlan(source, options, blocked = {}, banned = new Set(), overrides = {}) {
   if (!source?.staffId || !Array.isArray(source.attendance) || !Array.isArray(source.leaves) || !Array.isArray(source.balances)) throw new Error('北森出勤或余额数据不完整')
   const balances = source.balances.map((item) => {
@@ -154,7 +165,7 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
     if (record.dayType !== '1') { row.reason = record.dayType ? '非工作日' : '班次类型不明，请在北森核对'; continue }
     if (!record.firstCard) { row.reason = '缺少首打卡，需手动核对'; continue }
     const first = minuteStamp(record.firstCard)
-    const start = stamp(`${record.date} ${options.workStart}`)
+    const start = stamp(`${record.date} ${attendanceStart(record, options.workStart)}`)
     const end = stamp(`${record.date} ${options.workEnd}`)
     if (!Number.isFinite(first) || record.firstCard.slice(0, 10) !== record.date || first >= end) { row.status = 'blocked'; row.reason = '首打卡超出当天工作时间，需手动核对'; continue }
     if (first <= start) { row.reason = '未迟到'; continue }
@@ -208,6 +219,7 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
     row.baseHours = baseHours
     row.residualLate = residualLate
     row.residualKind = first <= firstWindowEnd ? 'early' : residualLate > 0 ? 'grace' : ''
+    row.countLate = false
     row.mandatory = first > firstWindowEnd
     row.status = 'candidate'
     candidates.push(row)
@@ -240,11 +252,6 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
   const earlyRows = residualRows.filter((row) => !explicit(row) && row.residualKind === 'early').sort(byDate)
   for (const row of explicitRows) row.countLate = overrides[row.date].countLate && tryConsume(row)
   for (const row of [...graceRows, ...earlyRows]) row.countLate = tryConsume(row)
-  for (const row of candidates) {
-    if (typeof overrides[row.date]?.countLate === 'boolean') row.countLate = row.countLate === true
-    else if (typeof row.countLate !== 'boolean') row.countLate = true
-  }
-  const startOf = (row) => stamp(`${row.date} ${options.workStart}`)
   const lunchOf = (row) => [stamp(`${row.date} ${LUNCH[0]}`), stamp(`${row.date} ${LUNCH[1]}`)]
   for (const row of candidates) {
     // 余量为 0（08:46–09:00 到岗，含 9 点整）没有可计迟到，固定基础请假，忽略 countLate。
@@ -252,7 +259,7 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
     row.hours = Math.min(rawHours, MAX_LEAVE_HOURS_PER_DAY)
     row.cappedDay = rawHours > MAX_LEAVE_HOURS_PER_DAY
     row.remainingLate = row.countLate ? row.residualLate : 0
-    if (row.hours > 0) row.leaveEnd = formatStamp(advanceMs(startOf(row), row.hours * 60 * MINUTE, ...lunchOf(row)))
+    if (row.hours > 0) row.leaveEnd = formatStamp(advanceMs(stamp(row.leaveStart), row.hours * 60 * MINUTE, ...lunchOf(row)))
     if (row.hours === 0) {
       row.status = 'tolerated'
       row.reason = `15 分钟内迟到 ${row.lateMinutes} 分钟，计入本月迟到额度，不申请`
@@ -351,6 +358,9 @@ function buildPlan(source, options, blocked = {}, banned = new Set(), overrides 
     if (!segments.some((segment) => segment.balance === comp) && compPoolLeft() > 0 && available(row, comp) === 0) row.compRestricted = true
     row.status = 'ready'
     row.reason = reasonFor(row, segments)
+  }
+  for (const row of candidates) {
+    if (row.leaveStart.slice(11) !== options.workStart) row.reason += `（北森标记迟到，按 ${row.leaveStart.slice(11)} 起算）`
   }
   // 范围内已有申请（审批中/已通过）按假种汇总：只用于「总共请假」卡片与分布弹层，不参与方案计算。
   // 多天记录按落在选区内外的天数比例折算；时长单位无法识别的记录单独计数，界面提示核对。
@@ -627,7 +637,10 @@ class LeaveService {
       this.planStore.clear()
       const options = { ...plan.options, staffId: plan.staffId }
       const source = await this.readSource(options)
-      if (fingerprint(source) !== pending.fingerprint) throw new Error('出勤、已有请假或余额发生变化，请重新生成并确认方案')
+      // 旧方案的指纹不含北森考勤状态。按快照复核整月起算时间，忽略不影响方案的状态变化。
+      const plannedStarts = new Map(pending.source.attendance.map(record => [record.date, attendanceStart(record, options.workStart)]))
+      const startChanged = record => attendanceStart(record, options.workStart) !== plannedStarts.get(record.date)
+      if (fingerprint(source) !== pending.fingerprint || source.attendance.some(startChanged)) throw new Error('出勤、已有请假或余额发生变化，请重新生成并确认方案')
       const results = chosen.map((entry) => ({ ...entry, status: 'notSubmitted', message: '尚未提交' }))
       let ledger = this.ledger.load()
       for (const result of results) {
@@ -636,7 +649,9 @@ class LeaveService {
         let attempted = false
         try {
           const current = await this.readSource(options)
-          if (current.staffId !== plan.staffId || minuteStamp(current.attendance.find((item) => item.date === result.date)?.firstCard) !== minuteStamp(result.firstCard)) throw new Error('登录账号或首打卡发生变化，请重新生成方案')
+          const record = current.attendance.find((item) => item.date === result.date)
+          if (current.staffId !== plan.staffId || !record || minuteStamp(record.firstCard) !== minuteStamp(result.firstCard)) throw new Error('登录账号或首打卡发生变化，请重新生成方案')
+          if (startChanged(record)) throw new Error('考勤起算时间发生变化，请重新生成方案')
           if (current.leaves.some((leave) => activeLeave(leave) && overlap(stamp(result.start), stamp(result.end), stamp(leave.start), stamp(leave.end)))) throw new Error('该时段已有请假申请，请重新生成方案')
           const balance = current.balances.find((item) => item.id === result.typeId)
           if (!balance) throw new Error('假期余额已变化，请重新生成方案')

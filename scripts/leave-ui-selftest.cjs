@@ -322,6 +322,25 @@ async function main() {
     await replanDone; await new Promise(resolve => setImmediate(resolve))
     assert.equal(state.leave.plan.entries[0].typeId, 'annual', '后台重启恢复后仍保留手选假种')
 
+    // 留存的上班时间偏晚时，生成方案和确认弹窗都应包含北森已标记的迟到。
+    const previousPlan = window.gitReport.leavePlan
+    const beforeReview = submitCalls
+    data.attendance = [{ id: 'late', date: '2026-10-14', firstCard: '2026-10-14 08:50:00', dayType: '1', status: '迟到' }]
+    window.gitReport.leavePlan = async payload => ({ ok: true, ...await service.plan(payload) })
+    setup.range.value = ['2026-10-14', '2026-10-14']
+    setup.options.workStart = '09:00'
+    await setup.generate()
+    assert.equal(setup.readyDays.value, 1)
+    assert.equal(setup.toleratedDays.value, 0)
+    assert.equal(setup.reviewRows.value[0].lateMinutes, 20)
+    assert.match(setup.statusOf(setup.reviewRows.value[0]).text, /北森.*08:30/)
+    setup.openReview()
+    assert.deepEqual([...setup.selectedDates.value], ['2026-10-14'])
+    assert.deepEqual(setup.selectedEntries.value.map(e => [e.start.slice(11), e.end.slice(11), e.hours]), [['08:30', '09:00', 0.5]])
+    assert.equal(submitCalls, beforeReview, '生成与预览不能发送请假')
+    setup.reviewVisible.value = false
+    window.gitReport.leavePlan = previousPlan
+
     // 使用真实 Vue 连接流程和隔离 Tauri 边界，不访问北森或创建真实申请。
     const realSetInterval = global.setInterval
     const realClearInterval = global.clearInterval
