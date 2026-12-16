@@ -531,6 +531,22 @@ function startGithub(state) {
   check('U10 补丁幂等（已打过不再改写）',
     (PLATFORM === 'win32' ? patched.patched === true : patched.reason === 'not-win32')
     && patchedAgain.patched === false, `${patched.reason || 'patched'} / ${patchedAgain.reason || ''}`)
+  // 已带进程补丁的缓存树也要能单独补上文件菜单样式。
+  const menuFile = path.join(patchDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-client-ui-open-in-app', 'lib', 'client.js')
+  fs.mkdirSync(path.dirname(menuFile), { recursive: true })
+  const original = '({"src/client/OpenTargetButton.module.css":{text:context=>`.split{display:flex}`}})'
+  fs.writeFileSync(menuFile, original)
+  const menuPatch = harnessPatch.patchRuntime(patchDir)
+  const menu = fs.readFileSync(menuFile, 'utf8')
+  check('U10a 仅在 Windows 修复交付卡片菜单并保留原有样式', PLATFORM === 'win32'
+    ? menuPatch.patched && menu.includes('[data-presented-files-row] [data-open-path-more][aria-expanded=true]')
+      && menu.includes('position-try-fallbacks:flip-block') && menu.includes('.split{display:flex}')
+    : !menuPatch.patched && menu === original)
+  check('U10b 重复打补丁不会叠加菜单样式',
+    !harnessPatch.patchRuntime(patchDir).patched && fs.readFileSync(menuFile, 'utf8') === menu)
+  fs.writeFileSync(menuFile, '/* 未知布局 */')
+  check('U10c 不修改无法识别的菜单资源',
+    !harnessPatch.patchRuntime(patchDir).patched && fs.readFileSync(menuFile, 'utf8') === '/* 未知布局 */')
   let missingMsg = ''
   try { harnessPatch.patchFile(path.join(root, 'nope', 'index.js')) } catch (err) { missingMsg = err.message }
   check('U11 补丁文件缺失时给出明确错误（不是裸 ENOENT）',

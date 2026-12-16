@@ -1,5 +1,5 @@
 /**
- * dsh-win32-process 的 CREATE_NO_WINDOW 补丁（构建期与运行时热更新共用同一份实现）
+ * Harness 的 Windows 兼容补丁（构建期与运行时热更新共用同一份实现）
  *
  * 为什么需要：dsh 的 Windows Job 子进程路径用 CreateProcessW 创建目标进程（pwsh 等）
  * 时不带 CREATE_NO_WINDOW，而内置运行时以 ELECTRON_RUN_AS_NODE 跑 dsh——进程链上
@@ -18,10 +18,10 @@ const fs = require('fs')
 const path = require('path')
 
 /**
- * 补丁号：补丁内容变化时递增。写进随包版本标记与热更新标记，
+ * 沿用已有的 Windows 补丁号，v2 增加交付卡片菜单定位修复。写进随包版本标记与热更新标记，
  * 值不同会触发客户端重新解包/拒绝复用旧树。
  */
-const WIN32_NO_WINDOW_PATCH = 1
+const WIN32_NO_WINDOW_PATCH = process.platform === 'win32' ? 2 : 1
 
 /** 补丁后文件中必然出现的字面量（用于判断是否已打过补丁） */
 const PATCH_MARKER = '134218756'
@@ -56,10 +56,30 @@ function patchFile(file) {
   return { patched: true }
 }
 
+/**
+ * WebView2 135 在长会话滚动后会把 max() 内的锚点位置再次减去滚动距离。
+ * 只调整交付卡片展开的菜单，使用线性锚点，向上放不下时翻到下方。
+ * 复用菜单自带的滚动区和固定页脚，确保「显示文件位置」可见。
+ */
+function patchFileMenu(runtimeDir) {
+  const file = path.join(runtimeDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-client-ui-open-in-app', 'lib', 'client.js')
+  if (!fs.existsSync(file)) return false
+  const source = fs.readFileSync(file, 'utf8')
+  const start = '"src/client/OpenTargetButton.module.css":{text:context=>`'
+  const rule = 'body:has([data-presented-files-row] [data-open-path-more][aria-expanded=true])'
+    + '>[role=menu][data-anchor-side=bottom][data-anchor-align=end]'
+    + '{--dsh-menu-visible-rows:5;top:auto;bottom:calc(anchor(top) + 4px);position-try-fallbacks:flip-block}'
+  // 只处理已知样式表，其他版本保留上游实现。
+  if (source.includes(rule) || source.split(start).length !== 2) return false
+  fs.writeFileSync(file, source.replace(start, start + rule))
+  return true
+}
+
 /** 运行时目录（含 dsh/）→ 打补丁；非 Windows 无需补丁，直接返回 skipped */
 function patchRuntime(runtimeDir) {
   if (process.platform !== 'win32') return { patched: false, reason: 'not-win32' }
-  return patchFile(path.join(runtimeDir, ...RELATIVE_FILE))
+  const result = patchFile(path.join(runtimeDir, ...RELATIVE_FILE))
+  return patchFileMenu(runtimeDir) ? { patched: true } : result
 }
 
 /** 运行时目录内的 dsh-win32-process 是否已带补丁（文件缺失返回 false） */

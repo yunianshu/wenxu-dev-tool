@@ -50,10 +50,8 @@ const UPDATER_MARKER = path.join(BUILD_DIR, 'harness-updater.json')
 const UPDATER_NPM_VERSION = process.env.HARNESS_NPM_VERSION || ''
 const REGISTRY = (process.env.HARNESS_NPM_REGISTRY || 'https://registry.npmjs.org').replace(/\/+$/, '')
 /**
- * dsh-win32-process 补丁号（补丁实现与运行时热更新共用 electron/harness-patch.js）。
- * 创建进程时缺 CREATE_NO_WINDOW 会让 Harness 会话每执行一次命令弹一个空白终端窗口
- * （进程链以 ELECTRON_RUN_AS_NODE 跑，没有控制台）。补丁号变化会改变版本标记，
- * 触发客户端重新解包，并让热更新装出的旧树不再被复用。
+ * Windows 兼容补丁号（进程创建与交付卡片菜单，和热更新共用 electron/harness-patch.js）。
+ * 补丁号变化时触发客户端重新解包，并让热更新装出的旧树不再被复用。
  */
 const WIN32_NO_WINDOW_PATCH = harnessPatch.WIN32_NO_WINDOW_PATCH
 const MARKER = path.join(OUT_DIR, 'runtime.json')
@@ -182,13 +180,6 @@ async function packArchive(expected) {
   await tar.c({ gzip: true, cwd: BUILD_DIR, file: ARCHIVE, portable: true }, ['harness-runtime'])
   fs.writeFileSync(SHIPPED_MARKER, JSON.stringify(expected, null, 2))
   log(`归档完成：${ARCHIVE}（${(fs.statSync(ARCHIVE).size / 1048576).toFixed(0)} MB）`)
-}
-
-/** 给内置依赖树打 CREATE_NO_WINDOW 补丁（实现与运行时热更新共用 electron/harness-patch.js） */
-function patchWin32Console() {
-  const result = harnessPatch.patchRuntime(OUT_DIR)
-  if (result.patched) log(`已为 dsh-win32-process 补 CREATE_NO_WINDOW（v${WIN32_NO_WINDOW_PATCH}，3 处创建点）`)
-  else log(`dsh-win32-process 补丁无需处理（${result.reason}）`)
 }
 
 /** 下载 npm 官方包（自带全部依赖）到指定文件 */
@@ -323,7 +314,9 @@ async function main() {
     fs.writeFileSync(MARKER, JSON.stringify(expected, null, 2))
     log(`依赖树完成：${OUT_DIR}（约 ${dirSizeMB(OUT_DIR)} MB）`)
   }
-  patchWin32Console()
+  const result = harnessPatch.patchRuntime(OUT_DIR)
+  if (result.patched) log(`已应用 Windows 兼容补丁（v${WIN32_NO_WINDOW_PATCH}）`)
+  else log(`Windows 兼容补丁无需处理（${result.reason}）`)
   await prepareUpdater()
   await packArchive(expected)
 }
