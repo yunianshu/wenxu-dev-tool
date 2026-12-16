@@ -77,6 +77,15 @@ const PATCH_POINTS = [
   'options.args), 0, startupInfo, processInfo) === 0',
 ].join('\n')
 
+// 保留实际菜单的样式入口、文件卡片与弹层所用的关键属性。
+const MENU_BUNDLE = '({"src/client/OpenTargetButton.module.css":{text:context=>`.split{display:flex}`},"data-open-path-more":"","aria-expanded":true})'
+const MENU_PATH = 'node_modules/@deepseek-ai/dsh-client-ui-open-in-app/lib/client.js'
+const ROW_PATH = 'node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/client.js'
+const MENU_DEPS = {
+  [ROW_PATH]: '({"data-presented-files-row":true})',
+  'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js': '["data-anchor-side","data-anchor-align","--dsh-menu-visible-rows"]',
+}
+
 /** 桩 npm：分析模式（--package-lock-only）写 lockfile；安装模式造树 + 按节拍向 npm 缓存
  *  写 tarball 字节（字节轮询实测的对象），节拍与时长由环境变量控制 */
 const STUB_NPM = `#!/usr/bin/env node
@@ -113,6 +122,8 @@ write('node_modules/@deepseek-ai/dsh/lib/bin.js', '// stub dsh entry\\n')
 // 补丁点失配：写了文件但没有已知的三处创建标志位
 if (mode === 'no-patch-points') write('node_modules/@deepseek-ai/dsh-win32-process/lib/index.js', '// no known create points\\n')
 else write('node_modules/@deepseek-ai/dsh-win32-process/lib/index.js', ${JSON.stringify(PATCH_POINTS)} + '\\n')
+for (const [file, contents] of Object.entries(${JSON.stringify(MENU_DEPS)})) write(file, contents)
+write(${JSON.stringify(MENU_PATH)}, mode === 'unknown-menu' ? '/* 未知菜单布局 */' : ${JSON.stringify(MENU_BUNDLE)})
 // 模拟下载节奏：tarball 内容按节拍落入 npm 缓存 content 区（32KB/拍，真实安装是分钟级）
 const cache = process.env.npm_config_cache || ''
 const step = Number(process.env.STUB_CACHE_STEP_MS || 700)
@@ -357,6 +368,8 @@ function startGithub(state) {
     [...new Set(events.map((e) => e.install.status))].join(','))
   if (PLATFORM === 'win32') {
     check('U5f 新运行时已带 CREATE_NO_WINDOW 补丁', harnessPatch.isRuntimePatched(cacheDir) === true)
+    check('U5g 热更新后的文件菜单使用窗口内定位',
+      fs.readFileSync(path.join(cacheDir, 'dsh', MENU_PATH), 'utf8').includes('bottom:calc(anchor(top) + 4px)'))
   }
 
   // ── U12 字节级下载进度（总量 / 已下载 / 速度 / 包数进度） ──
@@ -391,6 +404,19 @@ function startGithub(state) {
   check('U8b 中止后保留原运行时（版本仍是热更新版本）',
     rt.currentRuntimeVersion() === LATEST && rt.installedVersion(cacheDir) === LATEST)
   check('U8c 中止后暂存目录已清理', !fs.existsSync(path.join(root, 'rt-new')))
+
+  if (PLATFORM === 'win32') {
+    process.env.STUB_NPM_MODE = 'unknown-menu'
+    const menuBefore = fs.readFileSync(path.join(cacheDir, 'dsh', MENU_PATH), 'utf8')
+    const before = events.length
+    const failedMenu = await update.install({ version: '0.1.6-stub', registry })
+    check('U8h 无法修复菜单时在切换服务前中止', !failedMenu.ok && /文件菜单/.test(failedMenu.error)
+      && !events.slice(before).some((e) => e.install.status === 'swapping'), failedMenu.error)
+    check('U8i 原运行时和菜单完整保留，暂存目录已清理',
+      rt.reusableHotRuntime(cacheDir) && rt.installedVersion(cacheDir) === LATEST
+      && fs.readFileSync(path.join(cacheDir, 'dsh', MENU_PATH), 'utf8') === menuBefore
+      && !fs.existsSync(path.join(root, 'rt-new')))
+  }
 
   process.env.STUB_NPM_MODE = 'wrong-version'
   const versionFail = await update.install({ version: '0.1.6-stub', registry })
@@ -524,29 +550,40 @@ function startGithub(state) {
 
   // ── 补丁实现（构建期与运行时共用）──
   const patchDir = path.join(root, 'patch-probe')
-  fs.mkdirSync(path.join(patchDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-win32-process', 'lib'), { recursive: true })
-  fs.writeFileSync(path.join(patchDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-win32-process', 'lib', 'index.js'), PATCH_POINTS)
-  const patched = harnessPatch.patchRuntime(patchDir)
-  const patchedAgain = harnessPatch.patchRuntime(patchDir)
-  check('U10 补丁幂等（已打过不再改写）',
-    (PLATFORM === 'win32' ? patched.patched === true : patched.reason === 'not-win32')
-    && patchedAgain.patched === false, `${patched.reason || 'patched'} / ${patchedAgain.reason || ''}`)
+  const processFile = path.join(patchDir, ...harnessPatch.RELATIVE_FILE)
+  fs.mkdirSync(path.dirname(processFile), { recursive: true })
+  fs.writeFileSync(processFile, PATCH_POINTS)
+  check('U10 进程补丁幂等（已打过不再改写）',
+    harnessPatch.patchFile(processFile).patched && !harnessPatch.patchFile(processFile).patched)
   // 已带进程补丁的缓存树也要能单独补上文件菜单样式。
-  const menuFile = path.join(patchDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-client-ui-open-in-app', 'lib', 'client.js')
+  for (const [rel, contents] of Object.entries(MENU_DEPS)) {
+    const file = path.join(patchDir, 'dsh', rel)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, contents)
+  }
+  const menuFile = path.join(patchDir, 'dsh', MENU_PATH)
   fs.mkdirSync(path.dirname(menuFile), { recursive: true })
-  const original = '({"src/client/OpenTargetButton.module.css":{text:context=>`.split{display:flex}`}})'
-  fs.writeFileSync(menuFile, original)
+  fs.writeFileSync(menuFile, MENU_BUNDLE)
   const menuPatch = harnessPatch.patchRuntime(patchDir)
   const menu = fs.readFileSync(menuFile, 'utf8')
   check('U10a 仅在 Windows 修复交付卡片菜单并保留原有样式', PLATFORM === 'win32'
     ? menuPatch.patched && menu.includes('[data-presented-files-row] [data-open-path-more][aria-expanded=true]')
       && menu.includes('position-try-fallbacks:flip-block') && menu.includes('.split{display:flex}')
-    : !menuPatch.patched && menu === original)
+    : menuPatch.reason === 'not-win32' && menu === MENU_BUNDLE)
   check('U10b 重复打补丁不会叠加菜单样式',
     !harnessPatch.patchRuntime(patchDir).patched && fs.readFileSync(menuFile, 'utf8') === menu)
-  fs.writeFileSync(menuFile, '/* 未知布局 */')
-  check('U10c 不修改无法识别的菜单资源',
-    !harnessPatch.patchRuntime(patchDir).patched && fs.readFileSync(menuFile, 'utf8') === '/* 未知布局 */')
+  if (PLATFORM === 'win32') {
+    const rowFile = path.join(patchDir, 'dsh', ROW_PATH)
+    fs.writeFileSync(rowFile, '/* 文件卡片已改版 */')
+    let mismatch = ''
+    try { harnessPatch.patchRuntime(patchDir) } catch (err) { mismatch = err.message }
+    check('U10c 旧样式存在但文件卡片属性失配时拒绝使用', /文件菜单组件 deliverables/.test(mismatch))
+    fs.writeFileSync(rowFile, MENU_DEPS[ROW_PATH])
+    fs.unlinkSync(menuFile)
+    let missing = ''
+    try { harnessPatch.patchRuntime(patchDir) } catch (err) { missing = err.message }
+    check('U10d 缺少菜单资源时拒绝使用', /缺少 dsh 文件菜单组件 open-in-app/.test(missing))
+  }
   let missingMsg = ''
   try { harnessPatch.patchFile(path.join(root, 'nope', 'index.js')) } catch (err) { missingMsg = err.message }
   check('U11 补丁文件缺失时给出明确错误（不是裸 ENOENT）',

@@ -808,7 +808,7 @@ async function installTree({ cli, prefix, version, registry, proxy = {} }) {
   return tail
 }
 
-/** 校验暂存树：入口存在、磁盘版本一致、CREATE_NO_WINDOW 补丁可打（打不上即中止，保留旧运行时） */
+/** 切换前校验入口、磁盘版本以及 Windows 进程和文件菜单补丁，失败时保留旧运行时。 */
 function verifyTree(staging, version) {
   setInstall({ status: 'verifying' })
   const entry = harnessRuntime.runtimeEntry(staging)

@@ -160,9 +160,9 @@ function installDsh(version, force) {
 }
 
 /** 把依赖树打成单文件归档（幂等：归档与标记都比依赖树新则跳过） */
-async function packArchive(expected) {
+async function packArchive(expected, patched) {
   const upToDate = (() => {
-    if (process.env.DSH_RUNTIME_FORCE) return false
+    if (patched || process.env.DSH_RUNTIME_FORCE) return false
     if (!fs.existsSync(ARCHIVE) || !fs.existsSync(SHIPPED_MARKER)) return false
     try {
       const shipped = JSON.parse(fs.readFileSync(SHIPPED_MARKER, 'utf8'))
@@ -318,7 +318,7 @@ async function main() {
   if (result.patched) log(`已应用 Windows 兼容补丁（v${WIN32_NO_WINDOW_PATCH}）`)
   else log(`Windows 兼容补丁无需处理（${result.reason}）`)
   await prepareUpdater()
-  await packArchive(expected)
+  await packArchive(expected, result.patched)
 }
 
 /** electron-builder beforePack 钩子入口；直接执行时也走同一逻辑 */

@@ -62,16 +62,30 @@ function patchFile(file) {
  * 复用菜单自带的滚动区和固定页脚，确保「显示文件位置」可见。
  */
 function patchFileMenu(runtimeDir) {
-  const file = path.join(runtimeDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-client-ui-open-in-app', 'lib', 'client.js')
-  if (!fs.existsSync(file)) return false
-  const source = fs.readFileSync(file, 'utf8')
+  const root = path.join(runtimeDir, 'dsh', 'node_modules', '@deepseek-ai')
+  const client = (name) => path.join(root, 'dsh-client-ui-' + name, 'lib', 'client.js')
+  const file = client('open-in-app')
   const start = '"src/client/OpenTargetButton.module.css":{text:context=>`'
   const rule = 'body:has([data-presented-files-row] [data-open-path-more][aria-expanded=true])'
     + '>[role=menu][data-anchor-side=bottom][data-anchor-align=end]'
     + '{--dsh-menu-visible-rows:5;top:auto;bottom:calc(anchor(top) + 4px);position-try-fallbacks:flip-block}'
-  // 只处理已知样式表，其他版本保留上游实现。
-  if (source.includes(rule) || source.split(start).length !== 2) return false
+  // 先核对卡片、弹层和按钮。上游改版时让构建或热更新在切换前报错，保留当前可用版本。
+  const readClient = (name, markers) => {
+    const entry = client(name)
+    if (!fs.existsSync(entry)) throw new Error(`缺少 dsh 文件菜单组件 ${name}，请检查运行时版本`)
+    const content = fs.readFileSync(entry, 'utf8')
+    if (!markers.every((key) => content.includes(key))) {
+      throw new Error(`dsh 文件菜单组件 ${name} 的结构已变化，请更新 Personnel PLM 后重试`)
+    }
+    return content
+  }
+  readClient('deliverables', ['data-presented-files-row'])
+  readClient('primitives', ['data-anchor-side', 'data-anchor-align', '--dsh-menu-visible-rows'])
+  const source = readClient('open-in-app', ['"data-open-path-more"', '"aria-expanded"'])
+  if (source.split(start).length !== 2) throw new Error('无法唯一定位 dsh 文件菜单样式，请更新 Personnel PLM 后重试')
+  if (source.includes(start + rule)) return false
   fs.writeFileSync(file, source.replace(start, start + rule))
+  if (!fs.readFileSync(file, 'utf8').includes(start + rule)) throw new Error('dsh 文件菜单补丁写入校验失败')
   return true
 }
 
