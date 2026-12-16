@@ -120,11 +120,18 @@ async function waitStatus(svc, target, timeoutMs) {
   fs.mkdirSync(fakeDir, { recursive: true })
   const fakeCli = path.join(fakeDir, 'fake-dsh.cmd')
   const flag = path.join(fakeDir, 'fail-flag')
+  // 复现桌面启动时的 Path 拼写，避免从 npm 继承全大写 PATH 而漏测。
+  if (process.platform === 'win32') {
+    const win = process.env.SystemRoot
+    delete process.env.PATH
+    process.env.Path = [path.join(win, 'System32'), win, path.dirname(process.execPath)].join(path.delimiter)
+  }
   fs.writeFileSync(fakeCli, [
     '@echo off',
     'if exist "%~dp0fail-flag" (',
     '  ping -n 20 127.0.0.1 >nul',
     ') else (',
+    '  "%SystemRoot%\\System32\\where.exe" explorer.exe >nul 2>&1 && echo EXPLORER_FOUND',
     '  echo dsh web: http://127.0.0.1:3999/?token=t',
     '  ping -n 60 127.0.0.1 >nul',
     ')',
@@ -142,6 +149,9 @@ async function waitStatus(svc, target, timeoutMs) {
     `status=${s8.status} error=${s8.error}`)
   check('B8b 重试链路确实经历过 error 态', seenStatuses.includes('error'),
     `seen=${[...new Set(seenStatuses)].join(',')}`)
+  if (process.platform === 'win32') {
+    check('B8c 补充 Node 目录后，Harness 仍能通过 Path 找到资源管理器', s8.detail.includes('EXPLORER_FOUND'))
+  }
   svc2.stop()
   await sleep(800)
 

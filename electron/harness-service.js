@@ -159,7 +159,11 @@ function resolveNodeDir() {
 function buildEnv() {
   const env = { ...process.env }
   const nodeDir = resolveNodeDir()
-  if (nodeDir) env.PATH = `${nodeDir}${path.delimiter}${env.PATH || ''}`
+  if (nodeDir) {
+    // 展开为普通对象后 Path 和 PATH 是两个键。沿用原键，避免 Node 启动子进程时丢掉 explorer.exe 等系统命令。
+    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') || 'PATH'
+    env[pathKey] = [nodeDir, env[pathKey]].filter(Boolean).join(path.delimiter)
+  }
   return env
 }
 
