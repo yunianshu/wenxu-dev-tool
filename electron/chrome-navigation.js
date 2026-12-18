@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const { spawn } = require('node:child_process')
+const { randomUUID } = require('node:crypto')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const { Worker, isMainThread, workerData, parentPort } = require('node:worker_threads')
@@ -111,12 +112,13 @@ function siteIcons(profile, topSites) {
   return { siteIcons: icons, siteIconSources: sources };
 }
 
-function rankVisits(db, bookmarks, now) {
+function rankVisits(db, bookmarks, now, removedSites = []) {
   // 按本地自然日统计，包含今天。Chrome 时间以 1601 年起的微秒表示。
   const midnight = daysAgo => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
   const today = midnight(0), yesterday = midnight(1);
   const starts = periods.map(days => midnight(days - 1));
   const sites = new Map(), counts = new Map();
+  const hidden = new Set(removedSites);
   for (const bm of bookmarks) {
     counts.set(bm.url, { todayVisits: 0, yesterdayVisits: 0, totalVisits: 0 });
   }
@@ -138,6 +140,8 @@ function rankVisits(db, bookmarks, now) {
     }
     if (time < starts.at(-1) || !/^https?:\/\//i.test(url) || !URL.canParse(url)) continue;
     const { hostname, origin, port } = new URL(url);
+    // 先排除本栏移除的主机，再取前 20 名。完整网址的书签统计仍照常累计。
+    if (hidden.has(hostname)) continue;
     if (port === '29527' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname)) continue;
     let site = sites.get(hostname);
     if (!site) {
@@ -186,10 +190,18 @@ function rankVisits(db, bookmarks, now) {
 }
 
 // 自定义记录保存在工作台用户目录，不写入 Chrome。
+const builtinViews = { sites: '常访站点', rank: '书签排行', group: '分组视图', yesterday: '昨日排行' }
+
 function readState(file) {
-  if (!fs.existsSync(file)) return { deleted: [], renamed: {}, moved: {} }
-  const state = JSON.parse(fs.readFileSync(file, 'utf8'))
-  if (!Array.isArray(state.deleted) || !state.renamed || !state.moved) throw new Error('快捷导航配置格式错误')
+  const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { deleted: [], renamed: {}, moved: {} }
+  state.layout ??= {}
+  state.columns ??= []
+  if (!Array.isArray(state.deleted) || !state.renamed || !state.moved ||
+      typeof state.layout !== 'object' || Array.isArray(state.layout) ||
+      Object.values(state.layout).some(entry => !Array.isArray(entry?.bottom) || !Array.isArray(entry?.removed)) ||
+      !Array.isArray(state.columns) || state.columns.some(c => !c?.id || !c.name || !Array.isArray(c.items))) {
+    throw new Error('快捷导航配置格式错误')
+  }
   return state
 }
 
@@ -216,9 +228,15 @@ function browsers() {
   return result
 }
 
-async function openSite(file, input, shell) {
+function webAddress(input) {
+  if (typeof input !== 'string' || !/^https?:\/\//i.test(input) || !URL.canParse(input)) throw new Error('请输入完整的 HTTP 或 HTTPS 网址')
   const url = new URL(input)
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('仅支持普通 HTTP 或 HTTPS 网页')
+  return url
+}
+
+async function openSite(file, input, shell) {
+  const url = webAddress(input)
   const id = readState(file).browser || 'system'
   if (id === 'system') return shell.openExternal(url.href)
   const browser = browsers().find(item => item.id === id)
@@ -232,11 +250,86 @@ async function openSite(file, input, shell) {
   })
 }
 
-function updateNavigation(file, { id, action, value }, profile = chromeProfile()) {
+function updateLayout(state, { view, id, action }, profile) {
+  const column = state.columns.find(c => c.id === view)
+  if (typeof view !== 'string' || (!Object.hasOwn(builtinViews, view) && !column)) throw new Error('栏目不存在，请刷新后重试')
+  const layout = state.layout[view] ??= { bottom: [], removed: [] }
+  if (action === 'restore') {
+    layout.removed = layout.removed.filter(key => key !== id)
+    return
+  }
+  // 站点按主机名跨时段生效，书签按 ID 区分同址的不同标签。
+  const valid = view === 'sites'
+    ? typeof id === 'string' && URL.canParse('https://' + id) && new URL('https://' + id).hostname === id
+    : column ? column.items.some(item => item.id === id)
+      : !state.deleted.includes(id) && loadAllBookmarks(profile).some(b => b.id === id)
+  if (!valid || layout.removed.includes(id)) throw new Error('此项已变化，请刷新后重试')
+  layout.bottom = layout.bottom.filter(key => key !== id)
+  if (action === 'bottom') layout.bottom.push(id)
+  if (action === 'remove') layout.removed.push(id)
+}
+
+function updateColumn(state, { view, action, value }, profile) {
+  const column = action === 'createColumn' ? null : state.columns.find(c => c.id === view)
+  if (action !== 'createColumn' && !column) throw new Error('专栏不存在，请刷新后重试')
+  if (action === 'deleteColumn') {
+    state.columns = state.columns.filter(c => c !== column)
+    delete state.layout[view]
+    return
+  }
+  if (action === 'createColumn' || action === 'renameColumn') {
+    const name = typeof value === 'string' && value.trim()
+    if (!name || name.length > 32) throw new Error('请输入 1 至 32 个字符的专栏名称')
+    if (Object.values(builtinViews).includes(name) || state.columns.some(c => c.name === name && c !== column)) {
+      throw new Error('栏目名称已存在')
+    }
+    if (action === 'createColumn') state.columns.push({ id: randomUUID(), name, items: [] })
+    else column.name = name
+    return
+  }
+
+  // 只保存所选书签的 ID，名称、网址及文件夹随 Chrome 和本地整理结果更新。
+  const bookmarks = new Map(loadAllBookmarks(profile).filter(b => !state.deleted.includes(b.id)).map(b => [b.id, b]))
+  const existing = new Map()
+  for (const item of column.items) {
+    const url = item.url || bookmarks.get(item.id)?.url
+    if (url && URL.canParse(url)) existing.set(new URL(url).href, item.id)
+  }
+  function add(item, url) {
+    const previous = existing.get(url)
+    if (previous) {
+      const layout = state.layout[view]
+      if (!layout?.removed.includes(previous)) throw new Error('该网址已在专栏中')
+      layout.removed = layout.removed.filter(id => id !== previous)
+      column.items = column.items.filter(entry => entry.id !== previous)
+    }
+    column.items.push(item)
+    existing.set(url, item.id)
+  }
+  if (action === 'addBookmarks') {
+    if (!Array.isArray(value) || !value.length) throw new Error('请选择书签')
+    for (const id of value) {
+      const bookmark = bookmarks.get(id)
+      if (!bookmark) throw new Error('书签已变化，请刷新后重试')
+      add({ id }, webAddress(bookmark.url).href)
+    }
+  } else {
+    const url = webAddress(typeof value?.url === 'string' ? value.url.trim() : '')
+    const name = typeof value.name === 'string' ? value.name.trim() : ''
+    add({ id: randomUUID(), name: name || url.hostname, url: url.href }, url.href)
+  }
+}
+
+function updateNavigation(file, change, profile = chromeProfile()) {
+  const { id, action, value } = change
   const state = readState(file)
   if (action === 'browser') {
     if (!browsers().some(item => item.id === value)) throw new Error('请选择已安装的浏览器')
     state.browser = value
+  } else if (['bottom', 'unbottom', 'remove', 'restore'].includes(action)) {
+    updateLayout(state, change, profile)
+  } else if (['createColumn', 'renameColumn', 'deleteColumn', 'addBookmarks', 'addLink'].includes(action)) {
+    updateColumn(state, change, profile)
   } else {
     if (!/^\d+$/.test(id) || !loadAllBookmarks(profile).some(b => b.id === id)) throw new Error('书签已变化，请刷新后重试')
     if (action === 'delete') {
@@ -249,19 +342,20 @@ function updateNavigation(file, { id, action, value }, profile = chromeProfile()
   const tmp = file + '.tmp'
   fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, file)
+  return { layout: state.layout, columns: state.columns }
 }
 
 function snapshot(file, profile = chromeProfile()) {
   const state = readState(file)
   const choices = browsers().map(({ id, name }) => ({ id, name }))
-  const settings = { browsers: choices, browser: state.browser || 'system' }
+  const settings = { browsers: choices, browser: state.browser || 'system', layout: state.layout, columns: state.columns }
   const original = loadAllBookmarks(profile)
   const folders = [...new Set([...original.map(b => b.folder), ...Object.values(state.moved)])].sort()
   const bookmarks = original.filter(b => !state.deleted.includes(b.id))
     .map(b => ({ ...b, name: state.renamed[b.id] || b.name, folder: state.moved[b.id] || b.folder }))
   const history = path.join(profile, 'History')
   if (!fs.existsSync(history)) return { ...settings, ranked: bookmarks, folders, warning: '未找到 Chrome 默认配置的浏览历史' }
-  const result = readChromeDb(history, db => rankVisits(db, bookmarks, new Date()))
+  const result = readChromeDb(history, db => rankVisits(db, bookmarks, new Date(), state.layout.sites?.removed))
   return { ...settings, ...result, folders, ...siteIcons(profile, result.topSites) }
 }
 
