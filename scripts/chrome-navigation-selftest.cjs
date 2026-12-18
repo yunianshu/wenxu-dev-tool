@@ -17,7 +17,7 @@ try {
   assert.equal(snapshot(file, profile).ranked.length, 2)
   const db = new DatabaseSync(path.join(profile, 'History'))
   try {
-    db.exec('CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE visits(url INTEGER, visit_time INTEGER, transition INTEGER)')
+    db.exec('CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT); CREATE TABLE visits(url INTEGER, visit_time INTEGER, transition INTEGER)')
     const now = new Date(2026, 5, 5, 12)
     const add = (address, ago, transition = 0x20000000) => {
       const id = db.prepare('INSERT INTO urls(url) VALUES(?)').run(address).lastInsertRowid
@@ -30,7 +30,11 @@ try {
     add(url, -1)
     add('https://example.test/b', 0)
     for (let i=0; i<24; i++) add('https://example' + i + '.test/', 0)
+    db.exec("UPDATE urls SET title='历史标题'")
     const { ranked, topSites } = rankVisits(db, snapshot(file, profile).ranked, now)
+    assert.equal(topSites[7][0].name, '示例')
+    assert.equal(topSites[7][1].name, '历史标题')
+    assert.equal(rankVisits(db, [{ name: '首页别名', url: 'https://example.test/' }], now).topSites[7][0].name, '首页别名')
     assert.deepEqual(ranked.map(b => [b.todayVisits,b.yesterdayVisits,b.totalVisits]), [[1,1,10],[0,0,0]])
     assert.deepEqual(Object.values(topSites).map(list => list[0].visits), [4,6,8,10])
     assert.ok(Object.values(topSites).every(list => list.length === 20 && list[0].url === 'https://example.test/'))

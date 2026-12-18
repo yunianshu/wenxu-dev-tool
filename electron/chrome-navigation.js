@@ -123,13 +123,13 @@ function rankVisits(db, bookmarks, now) {
 
   // 只计主页面导航的最终落点，排除子框架和重定向中间页。
   const rows = db.prepare(`
-    SELECT u.url, v.visit_time / 1000 - 11644473600000 AS time
+    SELECT u.url, u.title, v.visit_time / 1000 - 11644473600000 AS time
     FROM visits v JOIN urls u ON u.id = v.url
     WHERE (v.transition & 255) NOT IN (3, 4)
       AND (v.transition & 0x20000000) != 0
       AND v.visit_time < ?`);
   const endExclusive = (now.getTime() + 1 + 11644473600000) * 1000;
-  for (const { url, time } of rows.iterate(endExclusive)) {
+  for (const { url, title, time } of rows.iterate(endExclusive)) {
     const count = counts.get(url);
     if (count) {
       count.totalVisits++;
@@ -148,15 +148,37 @@ function rankVisits(db, bookmarks, now) {
       site.latest = time;
       site.url = origin + '/';
     }
+    const home = url === origin + '/';
+    if (title?.trim() && !/^https?:\/\//i.test(title) && title.trim() !== hostname &&
+        (!site.title || (home && !site.home) || (home === site.home && time > site.titleTime))) {
+      Object.assign(site, { title: title.trim(), titleTime: time, home });
+    }
     starts.forEach((start, i) => { if (time >= start) site.visits[i]++; });
   }
 
+  // 同站优先采用首页书签，其余取访问最多的书签。标题不参与统计或跳转。
+  for (const bm of bookmarks) {
+    const name = bm.name?.trim();
+    if (!name || !/^https?:\/\//i.test(bm.url) || !URL.canParse(bm.url)) continue;
+    const { hostname, origin } = new URL(bm.url);
+    const site = sites.get(hostname);
+    if (!site || name === hostname || /^https?:\/\//i.test(name)) continue;
+    const home = bm.url === origin + '/';
+    const visits = counts.get(bm.url).totalVisits;
+    const prev = site.bookmark;
+    if (!prev || (home && !prev.home) || (home === prev.home && visits > prev.visits)) {
+      site.bookmark = { name, home, visits };
+    }
+  }
   const topSites = {};
   periods.forEach((days, i) => {
     topSites[days] = [...sites.values()].filter(site => site.visits[i])
       .sort((a, b) => b.visits[i] - a.visits[i] || b.latest - a.latest || a.hostname.localeCompare(b.hostname))
       .slice(0, 20)
-      .map(site => ({ hostname: site.hostname, url: site.url, visits: site.visits[i] }));
+      .map(site => ({
+        name: site.bookmark?.name || site.title || site.hostname.split('.').find(part => part !== 'www'),
+        hostname: site.hostname, url: site.url, visits: site.visits[i],
+      }));
   });
   const ranked = bookmarks.map(bm => ({ ...bm, ...counts.get(bm.url) }))
     .sort((a,b) => b.todayVisits - a.todayVisits || b.totalVisits - a.totalVisits)

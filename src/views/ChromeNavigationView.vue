@@ -25,12 +25,12 @@
     </div>
     <el-alert v-if="error || data.warning" :title="error || data.warning" type="warning" :closable="false" />
     <template v-for="tab in tabs" :key="tab.id">
-      <div v-if="visited.has(tab.id)" v-show="view === tab.id" class="listing" :data-view="tab.id">
-        <div v-if="!sections[tab.id].length" class="empty">
+      <div v-if="visited.has(tab.id)" v-show="view === tab.id" class="listing" :key="query" :data-view="tab.id">
+        <div v-if="!sections[tab.id].value.groups.length" class="empty">
           {{ loading ? '正在读取 Chrome 数据…' : query ? '没有匹配结果' : tab.id === 'sites' ? '该时段暂无访问记录' : tab.id === 'yesterday' ? '昨日没有访问过的书签' : '暂无书签' }}
         </div>
-        <section v-for="section in sections[tab.id]" :key="section.title" v-memo="[section.items, menuId, view === tab.id && menuId]">
-          <h2 v-if="section.title">{{ section.title }} <small>{{ section.items.length }}</small></h2>
+        <section v-for="section in sections[tab.id].value.groups" :key="section.title" v-memo="[section.items, menuId, view === tab.id && menuId]">
+          <h2 v-if="section.title">{{ section.title }} <small>{{ section.count }}</small></h2>
           <div class="cards">
             <article v-for="item in section.items" :key="item.id" class="nav-card" :class="{ expanded: menuId === item.id && view === tab.id }">
               <button class="open-card" :title="item.url" @click="openSite(item.url)">
@@ -57,6 +57,7 @@
             </article>
           </div>
         </section>
+        <div v-if="sections[tab.id].value.more" :key="limits[tab.id]" v-more="tab.id" class="load-more" aria-hidden="true"></div>
       </div>
     </template>
     <el-dialog v-model="editing" :title="actionTitles[action]" width="420px" append-to-body>
@@ -215,7 +216,7 @@ async function bestSiteIcon(url){
 
 function card(b, mode, index) {
   const site = mode === 'sites', yesterday = mode === 'yesterday'
-  const name = b.hostname || b.name || b.url
+  const name = b.name || b.hostname || b.url
   const count = (site ? b.visits : yesterday ? b.yesterdayVisits : b.todayVisits) || 0
   const origin = /^https?:\/\//i.test(b.url) && URL.canParse(b.url) ? new URL(b.url).origin + '/' : ''
   const icon = highRes.value[origin] || data.value.siteIcons?.[origin] || (origin ? origin + 'favicon.ico' : '')
@@ -230,25 +231,52 @@ function card(b, mode, index) {
   }
 }
 
-const sections = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  const result = {}
-  for (const mode of visited.value) {
-    const search = (mode === 'sites') === sites.value ? q : ''
+// 每个视图独立缓存。接近列表底部才创建下一批卡片，隐藏的列表保留滚动位置。
+const batch = 24
+const limits = ref({})
+watch([query, data], () => { limits.value = {} })
+const vMore = {
+  mounted(el, { value: id }) {
+    const observer = new IntersectionObserver(entries => {
+      if (el.isConnected && entries.at(-1).isIntersecting && view.value === id) {
+        limits.value[id] = (limits.value[id] || batch) + batch
+      }
+    }, { root: el.parentElement, rootMargin: '600px 0px' })
+    observer.observe(el)
+    el.observer = observer
+  },
+  unmounted(el) { el.observer.disconnect() },
+}
+
+const sections = {}
+for (const { id: mode } of tabs) {
+  const matches = computed(() => {
+    const q = query.value.trim().toLowerCase()
     let rows = mode === 'sites' ? siteList.value : data.value.ranked
     if (mode === 'yesterday') rows = rows.filter(b => b.yesterdayVisits).sort((a,b) => b.yesterdayVisits - a.yesterdayVisits)
     if (mode === 'group') rows = rows.slice().sort((a,b) => b.totalVisits - a.totalVisits)
     const groups = new Map()
     rows.forEach((b, index) => {
-      if (search && !(b.hostname || [b.name,b.url,b.folder].join(' ')).toLowerCase().includes(search)) return
+      if (q && ![b.name, b.hostname, b.url, b.folder].join(' ').toLowerCase().includes(q)) return
       const title = mode === 'group' ? b.folder : ''
       if (!groups.has(title)) groups.set(title, [])
-      groups.get(title).push(card(b, mode, index))
+      groups.get(title).push({ b, index })
     })
-    result[mode] = [...groups.keys()].sort().map(title => ({ title, items: groups.get(title) }))
-  }
-  return result
-})
+    return [...groups.keys()].sort().map(title => ({ title, rows: groups.get(title) }))
+  })
+  sections[mode] = computed(() => {
+    let left = limits.value[mode] || batch
+    const groups = []
+    for (const { title, rows } of matches.value) {
+      if (!left) return { groups, more: true }
+      const items = rows.slice(0, left).map(({ b, index }) => card(b, mode, index))
+      groups.push({ title, items, count: rows.length })
+      if (items.length < rows.length) return { groups, more: true }
+      left -= items.length
+    }
+    return { groups, more: false }
+  })
+}
 </script>
 <style scoped>
 .quick-nav { display:flex; flex-direction:column; height:100%; min-height:0; padding:0 var(--page-gutter); color:var(--brand-text); }
@@ -265,6 +293,7 @@ nav { height:100%; gap:22px; }
 .periods button[aria-pressed=true] { background:var(--surface); color:var(--accent-strong); box-shadow:0 1px 4px #16254417; font-weight:600; }
 .summary, small, .empty { color:var(--text-muted); font-size:12px; }
 .listing { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; padding:2px 6px 24px 1px; }
+.load-more { height:1px; }
 .empty { padding:64px 0; text-align:center; }
 h2 { font-size:15px; margin:16px 0 12px; }
 small { margin-left:6px; }
