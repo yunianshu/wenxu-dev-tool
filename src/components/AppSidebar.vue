@@ -72,6 +72,7 @@ const groups = [
   { id: 'workspace', label: '', items: [
     { id: 'dashboard', label: '工作台', icon: 'House' },
     { id: 'projects', label: '项目', icon: 'FolderOpened' },
+    { id: 'navigation', label: '快捷导航', icon: 'Compass' },
     { id: 'knowledge', label: '知识库', icon: 'Collection' },
   ] },
   { id: 'capabilities', label: '项目能力', items: [

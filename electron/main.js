@@ -583,6 +583,13 @@ function registerIpc() {
   ipcMain.handle('knowledge:import', (_e, payload) => knowledgeService.importMarkdown(payload))
   ipcMain.handle('knowledge:export', (_e, id) => knowledgeService.exportMarkdown(id))
 
+  // 快捷导航仅在打开页面时读取本机 Chrome 数据。
+  const navigation = require('./chrome-navigation')
+  const navigationFile = path.join(app.getPath('userData'), 'chrome-navigation.json')
+  ipcMain.handle('navigation:load', () => navigation.loadNavigation(navigationFile))
+  ipcMain.handle('navigation:update', (_event, change) => navigation.updateNavigation(navigationFile, change))
+  ipcMain.handle('navigation:open', (_event, url) => navigation.openSite(navigationFile, url, shell))
+
   // 扩展管理：统一管理 Claude Code / Codex / Kimi CLI / Zcode 的技能与插件
   ipcMain.handle('extensions:list', () => extensionsService.listAll())
   ipcMain.handle('extensions:toggleSkill', (_e, { platform, name, enable }) => {

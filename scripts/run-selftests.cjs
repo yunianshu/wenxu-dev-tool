@@ -74,6 +74,7 @@ const SUITES = [
   'harness-runtime-selftest.cjs',
   'harness-update-selftest.cjs',
   'harness-popup-selftest.cjs',
+  'chrome-navigation-selftest.cjs',
   'extensions-selftest.cjs',
   'terminal-selftest.cjs',
   'terminal-workbench-selftest.cjs',

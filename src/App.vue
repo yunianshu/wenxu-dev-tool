@@ -37,6 +37,7 @@
           <FillReportView v-else-if="view === 'fillreport'" key="fillreport" @navigate="navigate" />
           <LeaveView v-else-if="view === 'leave'" ref="leaveView" key="leave" />
           <DeployView v-else-if="view === 'deploy'" key="deploy" @navigate="navigate" />
+          <ChromeNavigationView v-else-if="view === 'navigation'" key="navigation" />
           <ExtensionsView v-else-if="view === 'extensions'" key="extensions" />
           <SettingsView v-else key="settings" :initial-section="settingsSection" />
         </transition>
@@ -85,6 +86,7 @@ import HarnessView from './views/HarnessView.vue'
 import FillReportView from './views/FillReportView.vue'
 import LeaveView from './views/LeaveView.vue'
 import DeployView from './views/DeployView.vue'
+import ChromeNavigationView from './views/ChromeNavigationView.vue'
 import ExtensionsView from './views/ExtensionsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import { state, deployEventRun, finishDeployRun } from './store'

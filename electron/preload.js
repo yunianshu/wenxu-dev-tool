@@ -96,6 +96,11 @@ contextBridge.exposeInMainWorld('gitReport', {
   knowledgeDelete: (id, revision, contentHash) => ipcRenderer.invoke('knowledge:delete', { id, revision, contentHash }),
   knowledgeImport: (payload) => ipcRenderer.invoke('knowledge:import', toPlain(payload)),
   knowledgeExport: (id) => ipcRenderer.invoke('knowledge:export', id),
+  // 快捷导航（Chrome 本地数据）
+  navigationLoad: () => ipcRenderer.invoke('navigation:load'),
+  navigationUpdate: change => ipcRenderer.invoke('navigation:update', change),
+  navigationOpen: url => ipcRenderer.invoke('navigation:open', url),
+
   // 扩展管理（四平台技能与插件）
   extensionsList: () => ipcRenderer.invoke('extensions:list'),
   extensionsToggleSkill: (platform, name, enable) =>
