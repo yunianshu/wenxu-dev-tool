@@ -13,6 +13,7 @@ const ssh = require('./ssh-service')
 const packager = require('./packager')
 const projects = require('./deploy-projects')
 const history = require('./history')
+const outputCleanup = require('./output-cleanup')
 const releaseNotes = require('./release-notes')
 const store = require('../store')
 const automatic = require('./auto-deploy')
@@ -49,6 +50,7 @@ const STAGES = [
 
 let emitFn = null
 const activeRuns = new Map()
+const cleanups = new Map()
 
 function setEmitter(fn) {
   emitFn = fn
@@ -132,6 +134,44 @@ function workspaceKey(dir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+/** 发布结果先交付。仅传递目录和版本信息，后台任务不接触 SSH 配置和部署凭据。 */
+async function cleanAfterRelease({ dir, record, publish, localArtifact }) {
+  const started = Date.now()
+  let job
+  let report
+  try {
+    if (record.historyError || !dir || [...activeRuns.values()].some(run => run.dir === dir)) {
+      throw new Error('无法独占项目目录或核实发布历史')
+    }
+    const configs = projects.list().map(p => ({ id: p.id, dir: workspaceKey(p.localPath), targets: p.targets }))
+    const shared = configs.filter(p => p.dir === dir)
+    const ids = new Set(shared.map(p => p.id))
+    if (!ids.has(record.projectId)) throw new Error('项目目录已变化')
+    const protectedPaths = [
+      ...configs.filter(p => !ids.has(p.id)).map(p => p.dir),
+      ...shared.flatMap(p => p.targets.map(t => t.dataSync?.localDir)),
+      localArtifact,
+    ].filter(Boolean)
+    const rows = history.list().filter(r => ids.has(r.projectId))
+    if (!rows.some(r => r.id === record.id)) throw new Error('发布记录已清除')
+    job = outputCleanup.start(dir, rows, protectedPaths)
+    cleanups.set(dir, job)
+    report = await job.done
+  } catch {
+    report = { warning: '项目正忙、历史不可用或后台检查未完成' }
+  } finally {
+    if (job && cleanups.get(dir) === job) cleanups.delete(dir)
+  }
+  const level = report.warning ? 'warn' : 'info'
+  const time = ts()
+  const text = outputCleanup.summary(report, Date.now() - started)
+  publish('deploy:log', { cleanup: true, level, text, ts: time })
+  try {
+    history.appendLog(record.logFile, `${time} [${level.toUpperCase()}] ${text}`)
+    publish('deploy:history:updated', { cleanup: true, id: record.id })
+  } catch { /* 用户已清空历史或磁盘不可写时，仍显示本次实时日志 */ }
+}
+
 /** 同项目互斥。共用宿主机或本地目录的操作按提交顺序执行。 */
 async function withRun(projectId, targetId, type, execute, { version = '', requestId, releasePlan } = {}) {
   if (activeRuns.has(projectId)) throw new Error('该项目已有发布任务进行中，请等待完成或取消')
@@ -153,12 +193,13 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
   // 发布依赖本地历史确定提交范围，应在准备构建、连接服务器前发现损坏的历史。
   const anchor = type === 'deploy' ? releaseNotes.anchorFromRecords(history.list(projectId), projectId, target.id) : null
   const host = String(target.server.host || '').trim().toLowerCase().replace(/\.$/, '')
-  const dir = type === 'deploy' ? workspaceKey(project.localPath) : ''
+  const dir = type === 'db-restore' ? '' : workspaceKey(project.localPath)
   const blockers = [...activeRuns.values()].filter((other) =>
     (host && other.host === host) || (dir && other.dir === dir))
   const id = crypto.randomBytes(6).toString('hex')
   const controller = new AbortController()
   let release
+  let clean = false
   const released = new Promise((resolve) => { release = resolve })
   const publish = (channel, payload) => emit(channel, { ...payload, projectId, targetId: target.id, runId: id, requestId })
   const tracker = type === 'db-restore' ? null : newStageTracker(publish)
@@ -205,7 +246,16 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
         notifyStatus()
       }
     }
+    // 如上次清理仍在进行，让它在当前安全点让出目录，避免与新构建或回滚交叉删除。
+    const cleanup = cleanups.get(dir)
+    if (cleanup && record.status === 'running') {
+      await cleanup.stop()
+    }
     if (record.status === 'running') await execute(operation)
+    clean = outputCleanup.isNewRelease(record)
+    if (clean) {
+      operation.log('info', '本地历史产物将在后台检查，清理结果将追加到本次发布日志')
+    }
     record.finishedAt = Date.now()
     record.durationMs = record.finishedAt - record.startedAt
     // 远端操作已经结束，本地留痕故障不能改变部署结果或吞掉完成事件。
@@ -225,6 +275,7 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
   }
   const result = JSON.parse(JSON.stringify(record))
   publish('deploy:done', { record: result })
+  if (clean) setImmediate(() => cleanAfterRelease(operation))
   return result
 }
 
@@ -1174,6 +1225,7 @@ async function runDeployment(operation) {
       }
       if (copy) {
         log('info', `发现版本 ${ver.version} 的发布副本：${copy.rel}，本次发布该副本（工作区保持不动）`)
+        operation.localArtifact = copy.dir
         project.localPath = copy.dir
       }
       problems.push(...releaseContentProblems(project, ver))
@@ -1264,6 +1316,7 @@ async function runDeployment(operation) {
         }
       }
       const sizeMb = (artifact.sizeBytes / 1024 / 1024).toFixed(1)
+      operation.localArtifact = artifact.filePath
       await validateArtifact(artifact.filePath, project.scriptMode?.upgradeScript || 'upgrade.sh')
       log('info', `计算发布包校验和：${artifact.fileName} ……`)
       pack = {
@@ -1272,7 +1325,7 @@ async function runDeployment(operation) {
         sizeBytes: artifact.sizeBytes,
         fileCount: 0,
         sha256: await sha256File(artifact.filePath),
-        keepLocal: true, // 产物目录是用户的构建结果，发布后不删除
+        keepLocal: true, // 当前发布包单独保护，历史包由后台核验后按版本保留
       }
       log('success', `发布包就绪：${artifact.fileName}（${sizeMb} MB）`)
     } else {
@@ -1418,6 +1471,8 @@ async function runDeployment(operation) {
 
     await settleCancel()
     if (resultBox.ok && res.code === 0) {
+      // 后续数据导入仍可能失败。标记服务器已经切换的版本，其他环境发布时也要保护它。
+      record.deployed = !resultBox.rolledBack
       // 补齐脚本未显式标记的阶段（backup/health 可能仍处于 running，统一收尾）
       for (const s of ['backup', 'extract', 'build', 'start', 'health']) {
         const st = tracker.state[s] ? tracker.state[s].status : ''

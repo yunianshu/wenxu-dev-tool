@@ -167,6 +167,7 @@ function onRowCommand(command, row) {
 }
 const logDialog = ref(false)
 const dialogLog = ref('')
+let viewedLog = null
 const changeDialog = ref(false)
 const changeRecordId = ref('')
 const summarizing = ref(false)
@@ -258,14 +259,19 @@ watch(() => props.targetId, () => {
 
 // 发布成功后主进程在后台整理更新内容，完成后推送刷新（弹窗打开时也随之更新）
 onMounted(() => {
-  offHistoryUpdated = window.gitReport.onDeployHistoryUpdated(() => loadHistory())
+  offHistoryUpdated = window.gitReport.onDeployHistoryUpdated((event) => {
+    if (event?.cleanup) {
+      if (logDialog.value && viewedLog?.id === event.id) viewLog(viewedLog, true)
+    } else loadHistory()
+  })
 })
 onUnmounted(() => { if (offHistoryUpdated) offHistoryUpdated() })
 
-async function viewLog(row) {
+async function viewLog(row, refresh = false) {
   const pid = props.projectId
+  viewedLog = row
   const content = await window.gitReport.deployHistoryReadLog(row.logFile) || ''
-  if (pid !== props.projectId) return
+  if (pid !== props.projectId || viewedLog !== row || (refresh && !logDialog.value)) return
   dialogLog.value = content
   logDialog.value = true
 }

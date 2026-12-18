@@ -38,6 +38,19 @@ function writeLog(recordId, text) {
   return name
 }
 
+/** 后台清理可能晚于用户清空历史，只追加到仍存在的本次日志。 */
+function appendLog(logFile, line) {
+  if (!logFile || path.basename(logFile) !== logFile || !logFile.endsWith('.log')) return
+  const file = path.join(logDir(), logFile)
+  const saved = fs.lstatSync(file)
+  if (!saved.isFile() || saved.nlink !== 1) return
+  const fd = fs.openSync(file, 'r+')
+  try {
+    const current = fs.fstatSync(fd)
+    if (saved.dev === current.dev && saved.ino === current.ino) fs.writeSync(fd, '\n' + line, current.size, 'utf8')
+  } finally { fs.closeSync(fd) }
+}
+
 /** 读取某条历史的完整日志 */
 function readLog(logFile) {
   // 只允许读取 deploy-logs 目录内的 .log 文件，避免路径穿越
@@ -102,4 +115,4 @@ function clear(projectId, targetId) {
   return { ok: true }
 }
 
-module.exports = { list, add, get, update, writeLog, readLog, clear }
+module.exports = { list, add, get, update, writeLog, appendLog, readLog, clear }

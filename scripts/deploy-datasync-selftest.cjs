@@ -300,8 +300,10 @@ async function main() {
     // 导入命令退出码非 0 → 整单 failed
     serverState.execScripts[1] = { pattern: /bash \/opt\/import\.sh/, stdout: 'import failed\n', code: 3 }
     serverState.uploads = fs.mkdtempSync(path.join(tmpRoot, 'server-uploads3-'))
-    const { record: recHookFail } = await runDeploy(savedImport.id)
+    const { record: recHookFail, events: failedEvents } = await runDeploy(savedImport.id)
     assert.strictEqual(recHookFail.status, 'failed')
+    assert.strictEqual(recHookFail.deployed, true, '服务已切换的版本应受保护')
+    assert(!failedEvents.logs.some(e => e.runId === recHookFail.id && e.text.includes('本地历史产物')), '导入失败不得安排清理')
     assert.ok(recHookFail.message.includes('数据导入命令执行失败'), '失败消息应含导入失败: ' + recHookFail.message)
     assert.strictEqual(recHookFail.stages.datasync.status, 'failed')
     // 未配置导入钩子 → 不执行导入命令
@@ -357,8 +359,10 @@ async function main() {
       ]
       const recR = await deployService.restoreDbBackup(savedR.id, 't1', 'db_20260905-123401.sql')
       assert.strictEqual(recR.status, 'success', '恢复应成功: ' + recR.message)
-      const dropCmd = serverState.execLog.find((c) => c.includes('DROP DATABASE'))
-      assert.ok(dropCmd && dropCmd.includes('DROP DATABASE "mydb" WITH (FORCE)'), '应安全引用并重建目标库')
+      const swap = serverState.execLog.find(c => c.includes('ALTER DATABASE'))
+      assert.match(swap, /ALTER DATABASE "mydb" RENAME TO "plm_previous_[\w]+"; ALTER DATABASE "plm_import_[\w]+" RENAME TO "mydb";/, '应先导入暂存库，再切换目标库')
+      assert(!swap.includes('DROP DATABASE "mydb"'), '不能直接删除目标库')
+      assert(!require('../electron/deploy/history').readLog(recR.logFile).includes('本地历史产物'), '恢复数据库不触发本地清理')
       assert.ok(serverState.execLog.some((c) => c.includes('db_guard_') && c.includes('pg_dump')), '应先做保底备份')
       assert.ok(serverState.execLog.some((c) => c.includes('ON_ERROR_STOP=1')), '灌入应启用出错即停')
       assert.ok(serverState.execLog.some((c) => c.includes('com.docker.compose.project')), '应重启同 compose 项目容器')

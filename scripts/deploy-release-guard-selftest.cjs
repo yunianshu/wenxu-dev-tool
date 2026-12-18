@@ -170,8 +170,37 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
     'from-copy.txt': 'copy',
   })
   const d = seedProject('guard-pickup', wsMixed, { manual: '2.0.0', evidence: true })
+  // 同一次发布改用 output 内的副本时，仍从原仓库识别其他模块过期产物。
+  const old = path.join(wsMixed, 'module', 'output', 'test-old')
+  writeTree(wsMixed, { '.gitignore': 'output/\n' })
+  writeTree(old, {
+    'build/old.js': 'demo',
+    'result-sha256.json': JSON.stringify({ success: true, temporary: true, directory: 'build',
+      artifacts: [{ file: 'old.js', sha256: crypto.createHash('sha256').update('demo').digest('hex') }] }),
+  })
+  for (const file of ['build/old.js', 'result-sha256.json']) fs.utimesSync(path.join(old, file), 1, 1)
+  const git = (...args) => execFileSync('git', args, { cwd: wsMixed, windowsHide: true })
+  git('init', '--quiet')
+  git('add', '.gitignore')
+  git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+  const events = []
+  const completed = Promise.withResolvers()
+  service.setEmitter((channel, event) => {
+    if (event.projectId !== d) return
+    if (channel === 'deploy:done' || event.cleanup) events.push([channel, event])
+    if (channel === 'deploy:history:updated' && event.cleanup) completed.resolve()
+  })
   record = await service.run(d, targetOf(d).id)
   assert.equal(record.status, 'success', record.message)
+  assert.equal(service.isBusy(d), false)
+  assert(fs.existsSync(path.join(old, 'build')), '发布返回时无需等待后台检查')
+  const timer = setTimeout(() => completed.reject(new Error('未收到清理日志')), 30000)
+  try { await completed.promise } finally { clearTimeout(timer); service.setEmitter(null) }
+  assert.deepEqual(events.map(([channel]) => channel), ['deploy:done', 'deploy:log', 'deploy:history:updated'])
+  assert(events.every(([, event]) => event.runId === record.id))
+  const log = require('../electron/deploy/history').readLog(record.logFile)
+  assert(log.includes(events[1][1].text) && log.includes('释放空间 4 B'), events[1][1].text)
+  assert(!fs.existsSync(path.join(old, 'build')) && fs.existsSync(path.join(old, 'result-sha256.json')))
   assert.equal(connections.length, 2)
   // 上传的 ZIP 必须来自发布副本而非工作区（bsdtar 列包，System32 tar + cwd 避开盘符坑）
   const zipKey = [...remote.keys()].find((k) => k.includes('/uploads/') && k.includes('guard-pickup') && k.endsWith('.zip'))

@@ -181,9 +181,11 @@ export async function submitDeployRun(projectId, targetId, targetName, releasePl
   }
 }
 
-export function deployEventRun({ projectId, runId, requestId }) {
+export function deployEventRun({ projectId, runId, requestId, cleanup }) {
   const run = state.deploy.runs.get(projectId)
-  if (!run?.running || run.requestId !== requestId || !runId || (run.id && run.id !== runId)) return null
+  if (!run || run.requestId !== requestId || !runId || (run.id && run.id !== runId)) return null
+  // 仅允许本次发布的后台清理结果补写日志，禁止旧任务串入下一次发布。
+  if (!run.running && !(cleanup && run.id === runId && run.status === 'success')) return null
   run.id = runId
   return run
 }

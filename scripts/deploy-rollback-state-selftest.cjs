@@ -31,6 +31,7 @@ mod.require = name => {
   if (name === './ssh-service') return ssh
   if (name === './deploy-projects') return { list: () => [project], getCredentials: () => ({}) }
   if (name === './history') return history
+  if (name === './output-cleanup') return require('../electron/deploy/output-cleanup')
   if (name.startsWith('.')) return {}
   return Module.prototype.require.call(mod, name)
 }
