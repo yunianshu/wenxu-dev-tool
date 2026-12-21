@@ -98,6 +98,7 @@
         </el-radio-group>
         <el-select-v2 v-if="source === 'bookmark'" v-model="bookmarkIds" multiple filterable collapse-tags
           :options="bookmarkOptions" :reserve-keyword="false" :item-height="52" :max-collapse-tags="2"
+          popper-class="bookmark-select-popper"
           placeholder="搜索书签名称、网址或文件夹，可多选" no-data-text="暂无可添加的网页书签">
           <template #label="{ value: id }">
             <span class="bookmark-tag">
@@ -118,7 +119,7 @@
               </span>
               <div class="bookmark-option-text">
                 <span>{{ item.name }}</span>
-                <small>{{ item.folder }} · {{ item.url }}</small>
+                <small>{{ item.url }}</small>
               </div>
             </div>
           </template>
@@ -252,15 +253,17 @@ function bookmarkMeta(id) {
 const bookmarkOptions = computed(() => {
   const hidden = new Set(removed.value.map(item => item.id))
   const used = new Set(activeLinks.value.filter(item => !hidden.has(item.id) && URL.canParse(item.url)).map(item => new URL(item.url).href))
-  const options = []
+  const groups = new Map()
   for (const { id, url, name, folder } of data.value.ranked) {
     if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) continue
     const address = new URL(url)
     if (address.username || address.password || used.has(address.href)) continue
     const displayName = name || address.hostname
-    options.push({ value: id, name: displayName, url, folder, label: [name, folder, url].join(' · '), ...siteMeta(url, displayName) })
+    const groupName = folder || '未分类'
+    if (!groups.has(groupName)) groups.set(groupName, [])
+    groups.get(groupName).push({ value: id, name: displayName, url, folder: groupName, label: [name, groupName, url].join(' · '), ...siteMeta(url, displayName) })
   }
-  return options
+  return [...groups.keys()].sort().map(label => ({ label, options: groups.get(label) }))
 })
 
 async function arrange(id, action) {
@@ -503,4 +506,18 @@ strong { font-size:15px; line-height:1.45; overflow-wrap:anywhere; display:-webk
 .bookmark-option-text > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .removed-list { max-height:50vh; overflow:auto; }
 .removed-row { justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
+</style>
+<style>
+.bookmark-select-popper .el-select-group__title {
+  color: var(--accent-strong);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 </style>
