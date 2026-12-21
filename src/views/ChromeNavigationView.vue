@@ -85,7 +85,7 @@
         <div v-if="tab.listing.value.more" :key="limits[tab.id]" v-more="tab.id" class="load-more" aria-hidden="true"></div>
       </div>
     </template>
-    <el-dialog v-model="editing" :title="actionTitles[action]" width="460px" append-to-body destroy-on-close>
+    <el-dialog v-model="editing" :title="actionTitles[action]" width="460px" align-center :close-on-click-modal="false" append-to-body destroy-on-close>
       <p v-if="action === 'delete'">从快捷导航的所有栏目删除「{{ selected.name }}」？Chrome 原书签会保留。</p>
       <p v-else-if="action === 'deleteColumn'">删除专栏「{{ selected.name }}」及其全部链接？其他栏目和 Chrome 原书签会保留。</p>
       <el-select v-else-if="action === 'move'" v-model="value" filterable placeholder="选择文件夹">
@@ -99,11 +99,27 @@
         <el-select-v2 v-if="source === 'bookmark'" v-model="bookmarkIds" multiple filterable collapse-tags
           :options="bookmarkOptions" :reserve-keyword="false" :item-height="52" :max-collapse-tags="2"
           placeholder="搜索书签名称、网址或文件夹，可多选" no-data-text="暂无可添加的网页书签">
-          <template #label="{ value: id }">{{ bookmarks.get(id)?.name || bookmarks.get(id)?.url }}</template>
+          <template #label="{ value: id }">
+            <span class="bookmark-tag">
+              <span class="icon-box xs" aria-hidden="true">
+                <span class="initial" :style="{ background: bookmarkMeta(id).color }">{{ bookmarkMeta(id).initial }}</span>
+                <img v-if="bookmarkMeta(id).icon" :key="bookmarkMeta(id).icon" :src="bookmarkMeta(id).icon" alt="" loading="lazy"
+                  decoding="async" referrerpolicy="no-referrer" @load="showImage" @error="hideImage" />
+              </span>
+              <span class="bookmark-tag-name">{{ bookmarkMeta(id).name }}</span>
+            </span>
+          </template>
           <template #default="{ item }">
             <div class="bookmark-option" :title="item.label">
-              <span>{{ item.name }}</span>
-              <small>{{ item.folder }} · {{ item.url }}</small>
+              <span class="icon-box sm" aria-hidden="true">
+                <span class="initial" :style="{ background: item.color }">{{ item.initial }}</span>
+                <img v-if="item.icon" :key="item.icon" :src="item.icon" alt="" loading="lazy"
+                  decoding="async" referrerpolicy="no-referrer" @load="showImage" @error="hideImage" />
+              </span>
+              <div class="bookmark-option-text">
+                <span>{{ item.name }}</span>
+                <small>{{ item.folder }} · {{ item.url }}</small>
+              </div>
             </div>
           </template>
         </el-select-v2>
@@ -119,10 +135,10 @@
         <el-button :type="deleting ? 'danger' : 'primary'" :loading="saving" :disabled="!canSave" @click="save">{{ deleting ? '删除' : action === 'add' ? '添加' : '确定' }}</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="showRemoved" title="本栏已移除" width="460px" append-to-body>
+    <el-dialog v-model="showRemoved" title="本栏已移除" width="460px" align-center :close-on-click-modal="false" append-to-body>
       <div class="removed-list">
         <div v-for="item in removed" :key="item.id" class="removed-row">
-          <div class="bookmark-option" :title="item.url || item.name">
+          <div class="bookmark-option-text" :title="item.url || item.name">
             <span>{{ item.name }}</span><small v-if="item.url">{{ item.url }}</small>
           </div>
           <el-button link type="primary" :disabled="saving || loading" @click="arrange(item.id, 'restore')">恢复</el-button>
@@ -218,6 +234,21 @@ const removed = computed(() => {
   const entries = column.value ? new Map(activeLinks.value.map(item => [item.id, item])) : bookmarks.value
   return ids.map(id => entries.get(id)).filter(Boolean)
 })
+function siteMeta(url, label) {
+  const name = label || url || ''
+  const origin = /^https?:\/\//i.test(url) && URL.canParse(url) ? new URL(url).origin + '/' : ''
+  const icon = highRes.value[origin] || data.value.siteIcons?.[origin] || (origin ? origin + 'favicon.ico' : '')
+  return {
+    icon,
+    initial: name.replace(/^www\./, '').slice(0, 1).toUpperCase(),
+    color: colors[name.charCodeAt(0) % colors.length],
+  }
+}
+function bookmarkMeta(id) {
+  const item = bookmarks.value.get(id)
+  const name = item?.name || item?.url || ''
+  return { name, ...siteMeta(item?.url || '', name) }
+}
 const bookmarkOptions = computed(() => {
   const hidden = new Set(removed.value.map(item => item.id))
   const used = new Set(activeLinks.value.filter(item => !hidden.has(item.id) && URL.canParse(item.url)).map(item => new URL(item.url).href))
@@ -226,7 +257,8 @@ const bookmarkOptions = computed(() => {
     if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) continue
     const address = new URL(url)
     if (address.username || address.password || used.has(address.href)) continue
-    options.push({ value: id, name: name || address.hostname, url, folder, label: [name, folder, url].join(' · ') })
+    const displayName = name || address.hostname
+    options.push({ value: id, name: displayName, url, folder, label: [name, folder, url].join(' · '), ...siteMeta(url, displayName) })
   }
   return options
 })
@@ -353,12 +385,8 @@ function card(b, mode, index, bottom) {
   const site = mode === 'sites', yesterday = mode === 'yesterday'
   const name = b.name || b.hostname || b.url
   const count = (site ? b.visits : yesterday ? b.yesterdayVisits : b.todayVisits) || 0
-  const origin = /^https?:\/\//i.test(b.url) && URL.canParse(b.url) ? new URL(b.url).origin + '/' : ''
-  const icon = highRes.value[origin] || data.value.siteIcons?.[origin] || (origin ? origin + 'favicon.ico' : '')
   return {
-    id: site ? b.hostname : b.id, name, url: b.url, folder: b.folder, icon, bottom,
-    initial: name.replace(/^www\./, '').slice(0, 1).toUpperCase(),
-    color: colors[name.charCodeAt(0) % colors.length],
+    id: site ? b.hostname : b.id, name, url: b.url, folder: b.folder, ...siteMeta(b.url, name), bottom,
     tag: site ? '第 ' + (index + 1) + ' 名' : b.folder?.replace(/^(书签栏|移动设备书签)\//, '') || '手动添加',
     period: site ? '近 ' + days.value + ' 天' : yesterday ? '昨日' : '今日',
     count, summary: site ? '日均 ' + (count / days.value).toFixed(1) + ' 次' : '总计 ' + (b.totalVisits || 0),
@@ -462,8 +490,17 @@ strong { font-size:15px; line-height:1.45; overflow-wrap:anywhere; display:-webk
 .actions .divider { border-top:1px solid var(--line); border-radius:0; }
 .actions .danger { color:var(--danger); }
 .link-form { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
-.bookmark-option { display:flex; flex-direction:column; justify-content:center; min-width:0; height:100%; line-height:20px; }
-.bookmark-option > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.icon-box.sm { width:28px; height:28px; border-radius:7px; }
+.icon-box.sm .initial { font-size:13px; }
+.icon-box.sm img { width:20px; height:20px; }
+.icon-box.xs { width:14px; height:14px; border-radius:3px; }
+.icon-box.xs .initial { font-size:9px; }
+.icon-box.xs img { width:14px; height:14px; }
+.bookmark-tag { display:inline-flex; align-items:center; gap:5px; max-width:100%; min-width:0; vertical-align:middle; }
+.bookmark-tag-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bookmark-option { display:flex; align-items:center; gap:10px; min-width:0; height:100%; }
+.bookmark-option-text { display:flex; flex-direction:column; justify-content:center; flex:1; min-width:0; line-height:20px; }
+.bookmark-option-text > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .removed-list { max-height:50vh; overflow:auto; }
 .removed-row { justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
 </style>
