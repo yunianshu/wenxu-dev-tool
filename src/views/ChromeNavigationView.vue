@@ -1,5 +1,5 @@
 <template>
-  <section class="quick-nav" @click="menuId = null" @keydown.esc="menuId = null">
+  <section class="quick-nav" :class="{ 'is-dragging': !!draggingId }" @click="menuId = null" @keydown.esc="onEscape">
     <Teleport v-if="topbarReady" to="#app-topbar-slot">
       <div class="topbar-page">
         <h1 class="topbar-page-title">快捷导航</h1>
@@ -45,11 +45,13 @@
         <div v-if="!tab.listing.value.groups.length" class="empty">
           {{ loading ? '正在读取 Chrome 数据…' : query ? '没有匹配结果' : tab.empty }}
         </div>
-        <section v-for="section in tab.listing.value.groups" :key="section.title" v-memo="[section.items, menuId, view === tab.id && menuId]">
+        <section v-for="section in tab.listing.value.groups" :key="section.title" v-memo="[section.items, menuId, view === tab.id && menuId, draggingId, dragOverId]">
           <h2 v-if="section.title">{{ section.title }} <small>{{ section.count }}</small></h2>
           <div class="cards">
-            <article v-for="item in section.items" :key="item.id" class="nav-card" :class="{ expanded: menuId === item.id && view === tab.id }">
-              <button class="open-card" :title="item.url" @click="openSite(item.url)">
+            <article v-for="item in section.items" :key="item.id" class="nav-card" :data-card-id="item.id"
+              :class="{ expanded: menuId === item.id && view === tab.id, dragging: draggingId === item.id && dragTabId === tab.id, 'drag-over': dragOverId === item.id && dragTabId === tab.id }">
+              <button class="open-card" :title="tab.custom && !query.trim() ? item.url + '\n长按拖动可调整顺序' : item.url"
+                @pointerdown="startCardDrag($event, tab, item.id)" @click="openSite(item.url)">
                 <span class="card-top">
                   <span class="icon-box" aria-hidden="true">
                     <span class="initial" :style="{ background: item.color }">{{ item.initial }}</span>
@@ -150,7 +152,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Bottom, Collection, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { useTopbarReady } from '../composables/useTopbarReady'
@@ -203,9 +205,115 @@ async function selectBrowser(id) {
 }
 
 async function openSite(url) {
+  if (suppressClick) {
+    suppressClick = false
+    return
+  }
   try { await window.gitReport.navigationOpen(url) }
   catch (e) { ElMessage.error(e.message) }
 }
+
+const draggingId = ref(null), dragTabId = ref(null), dragOverId = ref(null)
+let dragSession = null, suppressClick = false, suppressTimer = null
+
+function onEscape() {
+  menuId.value = null
+  if (dragSession) endCardDrag(false)
+}
+
+function clearDragListeners() {
+  window.removeEventListener('pointermove', onCardDragMove)
+  window.removeEventListener('pointerup', onCardDragEnd)
+  window.removeEventListener('pointercancel', onCardDragCancel)
+}
+
+function startCardDrag(event, tab, itemId) {
+  if (!tab.custom || query.value.trim() || loading.value || saving.value) return
+  if (event.button !== 0 || dragSession) return
+  const cardEl = event.currentTarget.closest('.nav-card')
+  if (!cardEl) return
+  menuId.value = null
+  const session = {
+    tab,
+    itemId,
+    cardEl,
+    startX: event.clientX,
+    startY: event.clientY,
+    active: false,
+    timer: setTimeout(() => {
+      if (dragSession !== session) return
+      session.active = true
+      draggingId.value = itemId
+      dragTabId.value = tab.id
+      dragOverId.value = null
+    }, 260),
+  }
+  dragSession = session
+  window.addEventListener('pointermove', onCardDragMove)
+  window.addEventListener('pointerup', onCardDragEnd)
+  window.addEventListener('pointercancel', onCardDragCancel)
+}
+
+function onCardDragMove(event) {
+  const session = dragSession
+  if (!session) return
+  const dx = event.clientX - session.startX
+  const dy = event.clientY - session.startY
+  if (!session.active) {
+    if (Math.hypot(dx, dy) > 8) endCardDrag(false)
+    return
+  }
+  event.preventDefault()
+  session.cardEl.style.transform = `translate(${dx}px, ${dy}px) scale(1.03)`
+  const over = document.elementFromPoint(event.clientX, event.clientY)?.closest('.nav-card[data-card-id]')
+  const targetId = over?.dataset.cardId || null
+  dragOverId.value = targetId && targetId !== session.itemId ? targetId : null
+}
+
+function onCardDragEnd() {
+  endCardDrag(true)
+}
+
+function onCardDragCancel() {
+  endCardDrag(false)
+}
+
+async function endCardDrag(commit) {
+  const session = dragSession
+  if (!session) return
+  dragSession = null
+  clearTimeout(session.timer)
+  clearDragListeners()
+  session.cardEl.style.transform = ''
+  const targetId = dragOverId.value
+  const wasActive = session.active
+  draggingId.value = null
+  dragTabId.value = null
+  dragOverId.value = null
+  if (!wasActive) return
+  suppressClick = true
+  clearTimeout(suppressTimer)
+  suppressTimer = setTimeout(() => { suppressClick = false }, 50)
+  if (!commit || !targetId || targetId === session.itemId) return
+  const order = session.tab.listing.value.groups.flatMap(g => g.items.map(i => i.id))
+  const from = order.indexOf(session.itemId)
+  const to = order.indexOf(targetId)
+  if (from < 0 || to < 0 || from === to) return
+  order.splice(from, 1)
+  order.splice(to, 0, session.itemId)
+  saving.value = true
+  try {
+    const result = await window.gitReport.navigationUpdate({ view: session.tab.id, action: 'reorderColumn', value: order })
+    columns.value = result.columns
+    layout.value = result.layout
+  } catch (e) { ElMessage.error(e.message || String(e)) }
+  finally { saving.value = false }
+}
+
+onBeforeUnmount(() => {
+  clearTimeout(suppressTimer)
+  if (dragSession) endCardDrag(false)
+})
 
 async function refresh() {
   if (loading.value) return
@@ -470,6 +578,9 @@ h2 small { margin-left:6px; }
 .nav-card { position:relative; min-width:0; border-radius:14px; border:1px solid var(--line); background:var(--surface); content-visibility:auto; contain-intrinsic-height:auto 200px; }
 .nav-card:hover,.nav-card:focus-within { border-color:var(--accent-strong); box-shadow:0 3px 12px #1625440d; }
 .nav-card.expanded { content-visibility:visible; z-index:2; }
+.nav-card.dragging { content-visibility:visible; z-index:20; pointer-events:none; border-color:var(--accent-strong); box-shadow:0 12px 28px #1625442b; opacity:.96; will-change:transform; }
+.nav-card.drag-over { border:2px dashed var(--accent-strong); background:var(--accent-soft); }
+.quick-nav.is-dragging { user-select:none; cursor:grabbing; }
 .nav-card .open-card { display:flex; flex-direction:column; text-align:left; padding:20px 17px; gap:12px; width:100%; height:200px; border-radius:inherit; }
 .card-top { width:100%; gap:13px; padding-right:12px; box-sizing:border-box; }
 .icon-box { flex:none; position:relative; width:64px; height:64px; border-radius:13px; background:#edf1f8; overflow:hidden; display:grid; place-items:center; }

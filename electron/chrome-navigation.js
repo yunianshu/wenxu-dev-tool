@@ -277,6 +277,19 @@ function updateColumn(state, { view, action, value }, profile) {
     delete state.layout[view]
     return
   }
+  if (action === 'reorderColumn') {
+    if (!Array.isArray(value) || !value.length) throw new Error('无效的排序数据')
+    const byId = new Map(column.items.map(item => [item.id, item]))
+    if (new Set(value).size !== value.length || value.some(id => typeof id !== 'string' || !byId.has(id))) {
+      throw new Error('此项已变化，请刷新后重试')
+    }
+    const chosen = new Set(value)
+    column.items = [...value.map(id => byId.get(id)), ...column.items.filter(item => !chosen.has(item.id))]
+    if (state.layout[view]?.bottom?.length) {
+      state.layout[view].bottom = state.layout[view].bottom.filter(id => !chosen.has(id))
+    }
+    return
+  }
   if (action === 'createColumn' || action === 'renameColumn') {
     const name = typeof value === 'string' && value.trim()
     if (!name || name.length > 32) throw new Error('请输入 1 至 32 个字符的专栏名称')
@@ -328,7 +341,7 @@ function updateNavigation(file, change, profile = chromeProfile()) {
     state.browser = value
   } else if (['bottom', 'unbottom', 'remove', 'restore'].includes(action)) {
     updateLayout(state, change, profile)
-  } else if (['createColumn', 'renameColumn', 'deleteColumn', 'addBookmarks', 'addLink'].includes(action)) {
+  } else if (['createColumn', 'renameColumn', 'deleteColumn', 'addBookmarks', 'addLink', 'reorderColumn'].includes(action)) {
     updateColumn(state, change, profile)
   } else {
     if (!/^\d+$/.test(id) || !loadAllBookmarks(profile).some(b => b.id === id)) throw new Error('书签已变化，请刷新后重试')
