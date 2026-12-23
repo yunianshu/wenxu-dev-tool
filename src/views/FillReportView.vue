@@ -84,41 +84,6 @@
       </div>
 
       <div v-if="plan" class="fill-workspace">
-        <aside class="fill-summary" :class="{ 'is-hanprint': showsHanprint }">
-          <div class="summary-head">
-            <h2>{{ hanprintOnly ? '汉印占比分配' : platform === 'zentao' ? '禅道工时汇总' : '双平台提交汇总' }}</h2>
-            <el-tag v-if="plan.submittedAt" type="success" size="small">已提交</el-tag>
-          </div>
-          <div class="summary-metrics">
-            <div v-if="showsHanprint"><span>汉印总占比</span><strong>{{ hpPercentTotal }}<small>%</small></strong></div>
-            <div><span>{{ plan.timeAllocationError ? '最低所需工时' : '预计分配工时' }}</span><strong>{{ totalHours }}<small> h</small></strong></div>
-          </div>
-          <section v-if="showsHanprint" class="summary-section">
-            <h3 v-if="!hanprintOnly">汉印工时</h3>
-            <template v-if="plan.hpItems?.length">
-              <div v-for="(item, i) in plan.hpItems" :key="i" class="hpline">
-                <div class="hp-item-heading"><span>{{ item.TaskName }}</span><strong>{{ item.Percent }}%</strong></div>
-                <div class="hp-item-project">{{ item.ProjectName }}<span v-if="isHpExisting(item)" class="update-hint"> · 已填，将更新</span></div>
-                <div class="hp-track"><span :style="{ width: item.Percent + '%' }"></span></div>
-              </div>
-              <p class="summary-empty">{{ plan.hpItems.length }} 条任务<template v-if="hpExistingCount"> · {{ hpExistingCount }} 条将更新</template></p>
-            </template>
-            <p v-else-if="plan.hpAllocationError" class="submit-hint">{{ plan.hpAllocationError }}</p>
-            <p v-else class="summary-empty">{{ hpSummaryEmpty }}</p>
-            <p v-if="platform === 'combined' && hanprintConfigured && plan.tasks.length && plan.hpUnmatched?.length" class="submit-hint">未匹配汉印任务，仅写入禅道：#{{ plan.hpUnmatched.join('、#') }}</p>
-            <p v-if="plan.hpZeroSkipped" class="summary-empty">{{ plan.hpZeroSkipped }} 个任务占比为 0%，不写入汉印。</p>
-          </section>
-          <section v-if="showsZentao" class="summary-section">
-            <h3 v-if="platform === 'combined'">禅道工时</h3>
-            <div v-for="t in plan.tasks" :key="t.taskId" class="sumline">
-              <div class="sum-name" :style="{ color: taskColor(t.taskId) }"><i class="task-dot" :style="{ background: taskColor(t.taskId) }" /><span class="task-color">#{{ t.taskId }}</span> {{ t.taskName || '任务已不在「我的任务」列表' }}</div>
-              <div class="sum-meta"><span>{{ t.consumed }}h</span><span v-if="t.taskLeft !== null">剩余 {{ t.taskLeft }}h → {{ t.left }}h</span></div>
-              <span v-if="t.existingToday?.count" class="update-hint">当日已有 {{ t.existingToday.count }} 条（{{ t.existingToday.consumed }}h），将更新</span>
-            </div>
-            <p v-if="!plan.tasks.length" class="summary-empty">{{ plan.planned.length ? '关联禅道任务后显示工时汇总。' : '尚未选择填报项目。' }}</p>
-          </section>
-        </aside>
-
         <section class="fill-detail">
           <div class="section-head">
             <h2>项目与任务 <span class="plan-date">{{ plan.date }}</span></h2>
@@ -157,6 +122,41 @@
           <p v-if="skippedProjects.length" class="selection-hint">{{ skippedProjects.length }} 个未选项目不计入本次填报。</p>
           <p v-if="dayProjects.length && !plan.planned.length" class="submit-hint">勾选项目后计算工时并生成提交汇总。</p>
         </section>
+
+        <aside class="fill-summary" :class="{ 'is-hanprint': showsHanprint }">
+          <div class="summary-head">
+            <h2>{{ hanprintOnly ? '汉印占比分配' : platform === 'zentao' ? '禅道工时汇总' : '双平台提交汇总' }}</h2>
+            <el-tag v-if="plan.submittedAt" type="success" size="small">已提交</el-tag>
+          </div>
+          <div class="summary-metrics">
+            <div v-if="showsHanprint"><span>汉印总占比</span><strong>{{ hpPercentTotal }}<small>%</small></strong></div>
+            <div><span>{{ plan.timeAllocationError ? '最低所需工时' : '预计分配工时' }}</span><strong>{{ totalHours }}<small> h</small></strong></div>
+          </div>
+          <section v-if="showsHanprint" class="summary-section">
+            <h3 v-if="!hanprintOnly">汉印工时</h3>
+            <template v-if="plan.hpItems?.length">
+              <div v-for="(item, i) in plan.hpItems" :key="i" class="hpline">
+                <div class="hp-item-heading"><span>{{ item.TaskName }}</span><strong>{{ item.Percent }}%</strong></div>
+                <div class="hp-item-project">{{ item.ProjectName }}<span v-if="isHpExisting(item)" class="update-hint"> · 已填，将更新</span></div>
+                <div class="hp-track"><span :style="{ width: item.Percent + '%' }"></span></div>
+              </div>
+              <p class="summary-empty">{{ plan.hpItems.length }} 条任务<template v-if="hpExistingCount"> · {{ hpExistingCount }} 条将更新</template></p>
+            </template>
+            <p v-else-if="plan.hpAllocationError" class="submit-hint">{{ plan.hpAllocationError }}</p>
+            <p v-else class="summary-empty">{{ hpSummaryEmpty }}</p>
+            <p v-if="platform === 'combined' && hanprintConfigured && plan.tasks.length && plan.hpUnmatched?.length" class="submit-hint">未匹配汉印任务，仅写入禅道：#{{ plan.hpUnmatched.join('、#') }}</p>
+            <p v-if="plan.hpZeroSkipped" class="summary-empty">{{ plan.hpZeroSkipped }} 个任务占比为 0%，不写入汉印。</p>
+          </section>
+          <section v-if="showsZentao" class="summary-section">
+            <h3 v-if="platform === 'combined'">禅道工时</h3>
+            <div v-for="t in plan.tasks" :key="t.taskId" class="sumline">
+              <div class="sum-name" :style="{ color: taskColor(t.taskId) }"><i class="task-dot" :style="{ background: taskColor(t.taskId) }" /><span class="task-color">#{{ t.taskId }}</span> {{ t.taskName || '任务已不在「我的任务」列表' }}</div>
+              <div class="sum-meta"><span>{{ t.consumed }}h</span><span v-if="t.taskLeft !== null">剩余 {{ t.taskLeft }}h → {{ t.left }}h</span></div>
+              <span v-if="t.existingToday?.count" class="update-hint">当日已有 {{ t.existingToday.count }} 条（{{ t.existingToday.consumed }}h），将更新</span>
+            </div>
+            <p v-if="!plan.tasks.length" class="summary-empty">{{ plan.planned.length ? '关联禅道任务后显示工时汇总。' : '尚未选择填报项目。' }}</p>
+          </section>
+        </aside>
 
       </div>
 
@@ -1406,7 +1406,7 @@ async function copyReport() {
 .fill-empty > .el-icon { color: var(--accent-strong); background: var(--accent-soft); width: 44px; height: 44px; border-radius: 12px; font-size: 22px; margin-bottom: 14px; }
 .fill-empty h2 { margin: 0; font-size: 17px; font-weight: 650; }
 .fill-empty p { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.65; }
-.fill-workspace { display: grid; grid-template-columns: minmax(280px, 0.84fr) minmax(0, 1.16fr); align-items: start; gap: 16px; margin: 14px 0 20px; }
+.fill-workspace { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(280px, 0.84fr); align-items: start; gap: 16px; margin: 14px 0 20px; }
 .fill-detail, .fill-summary { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .fill-detail { padding: 4px 16px 12px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; min-height: 50px; gap: 12px; border-bottom: 1px solid var(--line); }
@@ -1527,7 +1527,7 @@ async function copyReport() {
 .preview-content { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--brand-mono, monospace); font-size: 12px; line-height: 1.7; color: var(--brand-text); max-height: 62vh; overflow: auto; background: var(--surface-subtle); border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 1280px) {
   .fill-page { padding: 0 16px; }
-  .fill-workspace { grid-template-columns: minmax(240px, 0.84fr) minmax(0, 1.16fr); gap: 12px; }
+  .fill-workspace { grid-template-columns: minmax(0, 1.16fr) minmax(240px, 0.84fr); gap: 12px; }
   .fill-toolbar { gap: 8px 16px; }
   .fill-range-tip { max-width: 320px; }
   .fill-group { gap: 8px; }
