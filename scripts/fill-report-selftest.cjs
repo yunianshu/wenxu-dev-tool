@@ -1463,7 +1463,7 @@ await test('默认填报方式可保存并重新加载，旧配置或无效偏�
   const saved = store.load()
   try {
     assert.strictEqual(store.load().defaultFillMode, 'hanprint')
-    for (const mode of ['combined', 'zentao', 'hanprint-projects', 'hanprint', 'unknown']) {
+    for (const mode of ['combined', 'combined-manual', 'zentao', 'zentao-manual', 'hanprint-projects', 'hanprint', 'unknown']) {
       assert.strictEqual(store.save({ ...saved, defaultFillMode: mode }), true)
       assert.strictEqual(store.load().defaultFillMode, mode === 'unknown' ? 'hanprint' : mode)
     }

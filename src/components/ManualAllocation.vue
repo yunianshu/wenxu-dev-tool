@@ -1,7 +1,7 @@
 <template>
-  <section class="manual-allocation" :aria-busy="loading">
+  <section class="manual-allocation" :class="{ 'with-hours': zentao, 'is-combined': combined }" :aria-busy="loading">
     <header class="quick-header">
-      <h2><el-icon><Clock v-if="recent.length" /><Tickets v-else /></el-icon>{{ recent.length ? '最近填报' : '汉印任务' }}</h2>
+      <h2><el-icon><Clock v-if="recent.length" /><Tickets v-else /></el-icon>{{ recent.length ? '最近填报' : source + '任务' }}</h2>
       <span v-if="plan?.historyIncomplete" class="muted">部分近期记录未能读取，可从列表选取任务</span>
       <span v-else-if="recent.length" class="muted">近 7 天</span>
       <span v-else-if="!loading && tasks.length" class="muted">近 7 天暂无填报，直接从列表选任务</span>
@@ -15,7 +15,7 @@
         :title="taskTitle(task)" :aria-label="taskTitle(task)" @click="chooseTask(task.taskKey)">
         <span class="task-label">
           <strong>{{ task.taskName }}</strong>
-          <span class="muted">{{ task.recentDate.slice(5).replace('-', '/') }} · {{ task.projectName || task.typeName }}</span>
+          <span class="muted">{{ task.recentDate.slice(5).replace('-', '/') }} · {{ zentao ? taskMeta(task) : task.projectName || task.typeName }}</span>
         </span>
         <el-icon><Check v-if="selected.has(task.taskKey)" /><Plus v-else /></el-icon>
       </button>
@@ -23,9 +23,9 @@
     <el-alert v-if="plan?.unmatched.length" type="warning" :closable="false" show-icon
       :title="'当天另有未匹配记录，请在汉印工时记录中核对 ' + plan.unmatched.join('、')" />
     <div v-if="!plan" class="allocation-empty" role="status">
-      {{ loading ? '正在读取汉印任务…' : '任务读取失败，请刷新重试。' }}
+      {{ loading ? '正在读取' + source + '任务…' : '任务读取失败，请刷新重试。' }}
     </div>
-    <div v-else-if="!tasks.length && !rows.length" class="allocation-empty">当前汉印账号暂无可选任务。</div>
+    <div v-else-if="!tasks.length && !rows.length" class="allocation-empty">当前{{ source }}账号暂无可选任务。</div>
     <div v-else class="quick-panes" :class="{ 'has-list': remaining.length }">
       <section v-if="remaining.length" class="task-picker">
         <header class="allocation-head">
@@ -34,7 +34,7 @@
         <el-input v-if="remaining.length > 8" v-model="query" size="small" clearable placeholder="筛选列表" aria-label="筛选任务列表">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <div class="task-options" aria-label="可选汉印任务">
+        <div class="task-options" :aria-label="'可选' + source + '任务'">
           <button v-for="task in listed" :key="task.taskKey" type="button" class="task-option"
             :class="{ chosen: selected.has(task.taskKey) }" :disabled="cannotAdd(task.taskKey)"
             :title="taskTitle(task)" :aria-label="taskTitle(task)" @click="chooseTask(task.taskKey)">
@@ -51,12 +51,12 @@
       <section class="allocation-editor">
         <header class="allocation-head">
           <h2>工时分配 <span class="muted">{{ rows.length }} 项任务</span></h2>
-          <span class="muted">{{ rows.length >= HP_MAX_TASKS ? '最多可选 20 项' : '每档 5%，其余任务自动分摊' }}</span>
+          <span class="muted">{{ rows.length >= MAX_TASKS ? '最多可选 20 项' : '每档 5%，其余任务自动分摊' }}</span>
         </header>
         <div v-if="!rows.length" class="allocation-empty">
           <el-icon><Tickets /></el-icon>
-          <strong>选择要填报的任务</strong>
-          <p>点选任务后，可用快捷值、滑块或输入框调整占比。</p>
+          <strong>选择要填报的{{ source }}任务</strong>
+          <p>{{ combined ? '选择禅道任务后，可核对或更换对应的汉印任务。' : '点选任务后，可用快捷值、滑块或输入框调整占比。' }}</p>
         </div>
         <div v-else ref="editorRows" class="allocation-rows">
           <div v-for="(row, index) in rows" :key="row.taskKey" class="allocation-row" :style="{ '--row-color': rowColor(index) }">
@@ -64,8 +64,10 @@
               <i aria-hidden="true" />
               <span class="task-label" :title="row.taskName + ' · ' + taskMeta(row)">
                 <strong>{{ row.taskName }}</strong>
-                <span class="muted">{{ row.projectName || row.typeName }}<span v-if="row.existingPercent"> · 已填 {{ row.existingPercent }}%</span></span>
+                <span v-if="zentao" class="muted">{{ taskMeta(row) }}<template v-if="row.leftAfter != null && row.leftAfter !== row.left && !row.finished"> → {{ row.leftAfter }}h</template></span>
+                <span v-else class="muted">{{ row.projectName || row.typeName }}<span v-if="row.existingPercent"> · 已填 {{ row.existingPercent }}%</span></span>
               </span>
+              <strong v-if="zentao" class="row-hours">{{ row.consumed ? row.consumed + ' h' : '—' }}</strong>
               <el-input class="percent-input" :class="{ invalid: !row.valid }" :model-value="row.percent"
                 inputmode="numeric" placeholder="占比" :disabled="disabled || row.missing"
                 :aria-label="row.taskName + ' 工时占比'" :aria-invalid="!row.valid"
@@ -85,32 +87,64 @@
                     :title="percent > plan.maximum ? '其他任务各需保留 5%，本项最高 ' + plan.maximum + '%' : undefined"
                     :aria-pressed="row.amount === percent" @click="emit('percent', row.taskKey, percent)">{{ percent }}%</button>
                 </div>
-                <el-slider :model-value="Math.max(HP_STEP, Math.min(plan.maximum, row.amount))"
-                  :min="plan.maximum === HP_STEP ? 0 : HP_STEP" :max="plan.maximum" :step="HP_STEP"
-                  :disabled="disabled || plan.maximum === HP_STEP" :format-tooltip="percentLabel"
+                <el-slider :model-value="Math.max(PERCENT_STEP, Math.min(plan.maximum, row.amount))"
+                  :min="plan.maximum === PERCENT_STEP ? 0 : PERCENT_STEP" :max="plan.maximum" :step="PERCENT_STEP"
+                  :disabled="disabled || plan.maximum === PERCENT_STEP" :format-tooltip="percentLabel"
                   :aria-label="'调整 ' + row.taskName + ' 工时占比'" :format-value-text="percentLabel"
                   @input="emit('percent', row.taskKey, $event)" />
               </div>
               <p v-if="!row.valid" class="row-error">每项至少 5%，当前最高 {{ plan.maximum }}%，请输入 5% 的倍数。</p>
+              <template v-if="zentao">
+                <div class="task-field">
+                  <span>工作内容</span>
+                  <el-input type="textarea" class="work-input" :class="{ invalid: !row.work.trim() }"
+                    :autosize="{ minRows: 1, maxRows: 3 }" resize="none" :model-value="row.work" :disabled="disabled"
+                    :aria-label="row.taskName + ' 工作内容'" placeholder="填写本次禅道工作内容"
+                    @update:model-value="emit('edit', row.taskKey, { work: $event })" />
+                </div>
+                <div v-if="combined" class="task-field">
+                  <span>汉印任务</span>
+                  <el-select-v2 :model-value="row.hpTask?.taskKey" :options="hpOptions" :disabled="disabled"
+                    class="hp-choice" :class="{ invalid: !row.hpTask }" filterable
+                    :aria-label="row.taskName + ' 对应的汉印任务'" placeholder="选择对应的汉印任务"
+                    @update:model-value="emit('edit', row.taskKey, { hpTaskKey: $event })">
+                    <template #default="{ item }">
+                      <span v-if="item.recent" class="hp-recent">{{ item.recent }}</span>{{ item.label }}
+                    </template>
+                  </el-select-v2>
+                </div>
+                <p v-if="row.existingCount > 1" class="row-error">当天已有多条工时，请在禅道核对后再填。</p>
+                <p v-else-if="row.historyError" class="row-error">无法核对当天工时，请刷新任务。</p>
+              </template>
             </template>
           </div>
         </div>
       </section>
 
       <aside class="quick-summary">
-        <h2>占比总览</h2>
+        <h2>{{ combined ? '双平台汇总' : zentao ? '工时总览' : '占比总览' }}</h2>
         <div class="donut" :style="{ background: pie }" :class="{ invalid: total > 100 }" role="status">
           <div><b>{{ total }}%</b><span>{{ status }}</span></div>
         </div>
         <div class="quick-legend">
+          <h3 v-if="combined">禅道工时</h3>
           <div v-for="(row, index) in rows" :key="row.taskKey">
             <i :style="{ background: rowColor(index) }" aria-hidden="true" />
             <span :title="row.taskName + ' · ' + taskMeta(row)">{{ row.taskName }}</span>
-            <strong>{{ row.valid ? row.amount + '%' : '待调整' }}</strong>
+            <strong v-if="zentao">{{ row.consumed ? row.consumed + 'h' : '—' }}</strong>
+            <b>{{ row.valid ? row.amount + '%' : '待调整' }}</b>
           </div>
+          <template v-if="combined">
+            <h3>汉印占比</h3>
+            <div v-for="item in plan.hpShares" :key="item.taskKey">
+              <span :title="item.taskName + ' · ' + item.projectName">{{ item.taskName }}</span>
+              <b>{{ item.percent }}%</b>
+            </div>
+            <span v-if="!plan.hpShares.length" class="muted">待选择对应的汉印任务</span>
+          </template>
         </div>
-        <p class="quick-tip" :class="{ ready: plan.valid }">
-          <el-icon v-if="plan.valid"><CircleCheckFilled /></el-icon>{{ tip }}
+        <p class="quick-tip" :class="{ ready: plan.valid && !plan.partialFailure }">
+          <el-icon v-if="plan.valid && !plan.partialFailure"><CircleCheckFilled /></el-icon>{{ tip }}
         </p>
       </aside>
     </div>
@@ -119,15 +153,24 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
-import { HP_MAX_TASKS, HP_STEP } from '../composables/useHanprintAllocation'
+import { MAX_TASKS, PERCENT_STEP } from '../../electron/manual-allocation.mjs'
 
 const props = defineProps({
+  mode: { type: String, required: true },
   tasks: { type: Array, required: true },
+  hpChoices: { type: Array, required: true },
   plan: Object,
   loading: Boolean,
   submitting: Boolean,
 })
-const emit = defineEmits(['refresh', 'add', 'remove', 'percent'])
+const emit = defineEmits(['refresh', 'add', 'remove', 'percent', 'edit'])
+const zentao = computed(() => props.mode !== 'hanprint')
+const combined = computed(() => props.mode === 'combined')
+const source = computed(() => zentao.value ? '禅道' : '汉印')
+const hpOptions = computed(() => props.hpChoices.map(task => ({
+  value: task.taskKey, label: [task.taskName, task.projectName, task.typeName].filter(Boolean).join(' · '),
+  recent: task.recentDate?.slice(5).replace('-', '/'),
+})))
 const presets = [5, 10, 20, 25, 30, 50, 100]
 const query = ref('')
 const editorRows = ref(null)
@@ -146,15 +189,16 @@ const listed = computed(() => {
 const status = computed(() => {
   if (total.value > 100) return '超出 ' + (total.value - 100) + '%'
   if (total.value < 100) return '待分配 ' + (100 - total.value) + '%'
+  if (zentao.value && props.plan.hoursValid) return props.plan.hours + ' 小时'
   return props.plan.valid ? '已分配' : '合计'
 })
 const tip = computed(() => {
   if (props.loading) return '正在刷新任务…'
-  if (props.plan.submittedAt) return '汉印工时已提交'
+  if (props.plan.submittedAt) return combined.value ? '双平台已提交' : source.value + '工时已提交'
+  if (props.plan.partialFailure) return '汉印提交失败，请在记录中重试'
+  if (props.plan.issue) return props.plan.issue
   if (props.plan.valid) return '占比合计 100%，可以提交'
   if (!rows.value.length) return '选中任务后自动分配占比'
-  if (rows.value.some(row => row.missing)) return '请移除已失效的任务'
-  if (rows.value.some(row => !row.valid)) return '请核对各项占比'
   return rows.value.length === 1 ? '可继续添加任务，分配剩余占比' : '请将合计调整到 100%'
 })
 const pie = computed(() => {
@@ -172,6 +216,10 @@ function percentLabel(value) {
   return value + '%'
 }
 function taskMeta(task) {
+  if (zentao.value) {
+    const status = task.finished ? '已完成' : '剩余 ' + task.left + 'h'
+    return [`#${task.taskId}`, task.existingHours ? '已填 ' + task.existingHours + 'h' : '', status].filter(Boolean).join(' · ')
+  }
   return [task.typeName, task.projectName].filter(Boolean).join(' · ')
 }
 function taskTitle(task) {
@@ -179,7 +227,7 @@ function taskTitle(task) {
   return [action + ' ' + task.taskName, taskMeta(task), task.recentDate].filter(Boolean).join(' · ')
 }
 function cannotAdd(key) {
-  return disabled.value || selected.value.has(key) || rows.value.length >= HP_MAX_TASKS
+  return disabled.value || selected.value.has(key) || rows.value.length >= MAX_TASKS
 }
 const colors = ['var(--accent-strong)', ...[1, 3, 4, 7, 2, 5, 6, 8].map(n => 'var(--task-c' + n + ')')]
 function rowColor(index) {
@@ -190,14 +238,14 @@ async function chooseTask(key) {
   await nextTick()
   const row = editorRows.value?.lastElementChild
   row?.scrollIntoView({ block: 'nearest' })
-  const input = row?.querySelector('input')
+  const input = row?.querySelector(zentao.value ? 'textarea' : 'input')
   input?.focus({ preventScroll: true })
   input?.select()
 }
 </script>
 
 <style scoped>
-.manual-allocation { --gap: 14px; --pad: 16px; --list-height: 312px; }
+.manual-allocation { container: allocation / inline-size; --gap: 14px; --pad: 16px; --list-height: 312px; }
 .quick-header, h2, .quick-choice, .task-option, .allocation-head, .row-head, .row-controls, .quick-legend > div, .quick-tip { display: flex; align-items: center; gap: 9px; }
 h2 { margin: 0; font-size: 15px; font-weight: 650; gap: 6px; }
 .muted, .allocation-empty p, .quick-tip, .row-error { font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--text-muted); }
@@ -256,7 +304,24 @@ button:disabled:not(.chosen) { color: var(--text-disabled); }
 .donut.invalid b, .donut.invalid span { color: var(--danger); }
 .quick-legend { max-height: 86px; overflow: auto; margin-bottom: 12px; }
 .quick-legend > div { font-size: 13px; line-height: 28px; }
-.quick-legend strong { margin-left: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.quick-legend strong, .quick-legend b { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.quick-legend strong { color: var(--ink-soft); font-weight: 500; }
+.quick-legend > div > span { flex: 1; }
+.quick-legend b { min-width: 32px; text-align: right; }
+.quick-legend h3 { font-weight: 600; font-size: 12px; color: var(--text-muted); margin: 0 0 3px; }
+.quick-legend div + h3 { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.manual-allocation.with-hours { --list-height: 448px; }
+.manual-allocation.is-combined { --list-height: 568px; }
+.with-hours .quick-legend { max-height: none; min-height: 0; flex: 1; }
+.with-hours .quick-summary { max-height: calc(var(--list-height) + 50px); }
+.with-hours .row-controls { margin-top: 7px; }
+.row-hours { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--row-color); white-space: nowrap; }
+.task-field { display: flex; align-items: center; gap: 10px; margin: 8px 2px 0 18px; }
+.task-field > span { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.task-field .work-input, .task-field .hp-choice { flex: 1; min-width: 0; }
+.work-input :deep(.el-textarea__inner) { padding-block: 5px; font-size: 13px; line-height: 20px; }
+.task-field .invalid :deep(.el-textarea__inner), .task-field .invalid :deep(.el-select__wrapper) { box-shadow: inset 0 0 0 1px var(--danger); }
+.hp-recent { font-size: 12px; color: var(--accent-strong); margin-right: 8px; }
 .quick-tip { margin: auto 0 0; justify-content: center; padding: 8px 3px; background: var(--surface-subtle); border-radius: 6px; gap: 5px; text-align: center; }
 .quick-tip.ready { color: var(--accent-strong); background: var(--accent-soft); }
 @media (max-width: 1280px) {
@@ -269,6 +334,14 @@ button:disabled:not(.chosen) { color: var(--text-disabled); }
   .presets button { min-width: 32px; padding: 0 4px; }
   .donut { width: 130px; height: 130px; }
   .quick-legend > div { font-size: 12px; }
+}
+@media (max-height: 940px) {
+  .manual-allocation.with-hours { --list-height: 374px; }
+  .manual-allocation.is-combined { --list-height: 480px; }
+  .with-hours .allocation-head { min-height: 39px; }
+  .with-hours .allocation-row { padding-block: 7px; }
+  .with-hours .task-label { gap: 1px; }
+  .task-field { margin-top: 5px; }
 }
 @media (max-height: 815px) {
   .manual-allocation { --gap: 9px; --list-height: 244px; }
@@ -286,16 +359,18 @@ button:disabled:not(.chosen) { color: var(--text-disabled); }
   .quick-legend > div { line-height: 25px; }
   .quick-tip { padding-block: 6px; }
 }
-@media (max-width: 1030px) {
+@container allocation (max-width: 795px) {
+  .quick-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quick-panes.has-list { grid-template-columns: minmax(175px, 28%) minmax(0, 1fr); }
   .has-list .quick-summary { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; align-items: center; }
   .has-list .quick-summary h2 { grid-column: 1 / -1; }
   .has-list .quick-tip { margin: 0; }
+  .with-hours.has-list .quick-legend { max-height: 170px; }
 }
-@media (max-width: 890px) {
-  .quick-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container allocation (max-width: 620px) {
   .quick-panes, .quick-panes.has-list, .has-list .quick-summary { grid-template-columns: minmax(0, 1fr); }
   .row-controls, .presets { flex-wrap: wrap; }
   .task-options { max-height: 185px; }
+  .task-field, .row-controls { margin-left: 6px; }
 }
 </style>

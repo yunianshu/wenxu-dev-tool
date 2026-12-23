@@ -246,11 +246,133 @@ async function main() {
     assert.equal(setup.manualPlan.value.date, DAY)
     window.gitReport.fillPlan = normalPlan
 
+    // 不提供本地项目或个人身份，直接通过禅道任务生成手动草稿。
+    const ztOptions = [
+      { taskId: 15, taskKey: '15', taskName: '开发', left: 8, existingHours: 0, recentDate: PREV, hpTaskKey: 'b' },
+      { taskId: 21, taskKey: '21', taskName: '需求评审', left: 4, existingHours: 0, recentDate: BLANK },
+    ]
+    const submitted = []
+    window.gitReport.fillPlan = async payload => {
+      if (!payload.manual || payload.platform === 'hanprint') return normalPlan(payload)
+      manualRequests.push(payload)
+      const ztTaskOptions = payload.date === PREV
+        ? [{ ...ztOptions[0], existingHours: 3, existingCount: 1, existingWork: '当天原文' },
+          { ...ztOptions[1], existingHours: 2, existingCount: 1, existingWork: '复核' }]
+        : ztOptions
+      return {
+        ok: true, date: payload.date, manual: true, ztScope: state.config.zentao.account, ztTaskOptions,
+        ...(!payload.platform && { hpScope: state.config.hanprint.account, hpExisting: [], hpTaskOptions: manualTasks }),
+      }
+    }
+    window.gitReport.fillSubmit = async payload => {
+      submitted.push(payload)
+      const results = payload.zt.allocations.map(row => ({ taskId: row.taskId, consumed: payload.zt.hours * row.percent / 100 }))
+      if (payload.platform === 'zentao') return { ok: true, results }
+      if (!payload.dryRun) return { ok: true, results, hp: { error: '模拟汉印写入失败' }, logAt: retryAt }
+      return { ok: true, results, hp: { json: [{ TaskName: '开发', ProjectName: '研发支持', Percent: 100 }] } }
+    }
+    Object.assign(state.config.zentao, { baseUrl: 'https://example.invalid', account: '禅道测试', pwdConfigured: true })
+    state.config.hanprint.pwdConfigured = false
+    setup.selectPlatform('zentao')
+    await settle()
+    assert.ok(setup.manualMode.value && setup.manualPlan.value, '首次切到禅道默认可手动填报，不依赖汉印')
+    assert.deepEqual(manualRequests.at(-1), { platform: 'zentao', manual: true, date: DAY, refresh: false })
+    assert.deepEqual(setup.manualTasks.value.map(task => task.taskKey), ['15', '21'])
+    setup.addTask('15')
+    setup.addTask('21')
+    setup.setPercent('15', '35')
+    assert.deepEqual(shares(), [35, 65])
+    assert.deepEqual(setup.manualPlan.value.rows.map(row => row.consumed), [2.8, 5.2])
+    assert.equal(setup.manualPlan.value.rows[0].leftAfter, 5.2)
+    for (const value of ['', '-1', '0', '25', '1.555']) {
+      setup.setHours(value)
+      assert.equal(setup.canSubmit.value, false)
+    }
+    setup.setHours('7.5')
+    setup.editTask('15', { work: '  ' })
+    assert.equal(setup.canSubmit.value, false, '不能提交空白工作内容')
+    setup.editTask('15', { work: '补充单元测试' })
+    assert.deepEqual(setup.manualPlan.value.rows.map(row => row.consumed), [2.63, 4.87])
+    assert.equal(setup.canSubmit.value, true)
+    await setup.submitFill(true)
+    assert.deepEqual(submitted[0], {
+      platform: 'zentao', date: DAY, manual: true, dryRun: true,
+      zt: { scope: '禅道测试', hours: 7.5, allocations: [
+        { taskId: 15, work: '补充单元测试', percent: 35 }, { taskId: 21, work: '需求评审', percent: 65 },
+      ] },
+    })
+    assert.match(setup.previewDialog.value.content, /补充单元测试/)
+    assert.doesNotMatch(setup.buildReportText(), /汉印/)
+    setup.fillDate.value = PREV
+    await settle()
+    assert.equal(setup.manualPlan.value.hours, '5')
+    assert.deepEqual(shares(), [60, 40])
+    assert.equal(setup.manualPlan.value.rows[0].work, '当天原文')
+    setup.fillDate.value = DAY
+    await settle()
+    assert.equal(setup.manualPlan.value.hours, '7.5')
+    await setup.submitFill(false)
+    assert.ok(setup.manualPlan.value.submittedAt, '禅道手动提交成功不要求汉印结果')
+    setup.selectPlatform('combined')
+    await settle()
+    assert.equal(setup.manualPlan.value, null, '联报手动分配同时需要两边配置')
+    state.config.hanprint.pwdConfigured = true
+    await settle()
+    assert.deepEqual(manualRequests.at(-1), { manual: true, date: DAY, refresh: false })
+    assert.deepEqual(shares(), [], '双报不继承单报草稿')
+    setup.addTask('15')
+    setup.addTask('21')
+    assert.equal(setup.manualPlan.value.rows[0].hpTask.taskName, '开发')
+    assert.equal(setup.canSubmit.value, false, '缺少汉印对应项不能只写禅道')
+    setup.editTask('21', { hpTaskKey: 'a' })
+    setup.setPercent('15', 70)
+    assert.deepEqual(setup.manualPlan.value.hpShares.map(item => item.percent), [70, 30])
+    setup.editTask('21', { hpTaskKey: 'b' })
+    assert.deepEqual(setup.manualPlan.value.hpShares.map(item => item.percent), [100])
+    assert.equal(setup.canSubmit.value, true)
+    assert.match(setup.buildReportText(), /禅道工时[\s\S]*汉印工时[\s\S]*开发.*100%/)
+    await setup.submitFill(true)
+    assert.strictEqual(submitted.at(-1).platform, undefined)
+    assert.deepEqual(submitted.at(-1).hp, { scope: '汉印测试' })
+    assert.equal(submitted.at(-1).zt.allocations[1].hpTaskKey, 'b')
+    assert.match(setup.previewDialog.value.content, /禅道工时[\s\S]*汉印工时/)
+    await setup.submitFill(false)
+    assert.ok(setup.manualPlan.value.partialFailure)
+    assert.equal(state.fillReport.plans.combined, null, '部分失败不会污染按项目分配的草案')
+    const submittedCount = submitted.length
+    await setup.submitFill(false)
+    assert.equal(submitted.length, submittedCount)
+    setup.selectPlatform('hanprint')
+    await settle()
+    await setup.doResubmit({ at: retryAt, date: DAY, resubmittable: true, retryPlatforms: ['hanprint'] })
+    assert.ok(!setup.manualPlan.value.submittedAt, '补交联报的汉印数据不改变当前单报草稿')
+    setup.selectPlatform('combined')
+    await settle()
+    assert.ok(setup.manualPlan.value.submittedAt, '补交成功后联报手动草稿恢复成功状态')
+    assert.equal(setup.manualPlan.value.partialFailure, false)
+    state.config.zentao.account = '其他账号'
+    await settle()
+    assert.deepEqual(shares(), [])
+    state.config.zentao.account = '禅道测试'
+    await settle()
+    assert.deepEqual(shares(), [70, 30], '切回双报账号后恢复对应草稿')
+    assert.deepEqual([projectCalls, firstCardCalls.length, plans.length], [0, 0, 0])
+    for (const mode of ['zentao-manual', 'combined-manual']) {
+      app.unmount()
+      state.config.defaultFillMode = mode
+      app = mount(); await settle()
+      assert.equal(setup.platform.value, mode.split('-')[0])
+      assert.equal(setup.manualMode.value, true)
+    }
+    window.gitReport.fillPlan = normalPlan
+    state.config.zentao.pwdConfigured = false
+
     // 默认方式用于每次进入，临时切换不能覆盖设置。
     app.unmount()
     state.config.defaultFillMode = 'combined'
     app = mount(); await settle()
     assert.equal(setup.platform.value, 'combined')
+    assert.equal(setup.manualMode.value, false, '旧联报偏好保留按项目分配')
     setup.selectPlatform('hanprint')
     await settle()
     assert.deepEqual(shares(), [50, 50], '切换方式后恢复各自草稿')
@@ -260,6 +382,7 @@ async function main() {
     state.config.defaultFillMode = 'zentao'
     app = mount(); await settle()
     assert.equal(setup.platform.value, 'zentao')
+    assert.equal(setup.manualMode.value, false, '旧禅道偏好保留按项目分配')
     app.unmount()
     state.config.defaultFillMode = 'hanprint-projects'
     state.config.identities = [{ name: '测试', email: 'test@example.invalid' }]
@@ -431,6 +554,7 @@ async function main() {
 
     Object.assign(state.config.zentao, { baseUrl: 'https://example.invalid', account: '禅道测试', pwdConfigured: true })
     setup.selectPlatform('zentao')
+    setup.methods.value.zentao = 'projects'
     assert.equal(setup.plan.value, null, '禅道页不显示汉印计划')
     assert.deepEqual(state.fillReport.selectedIdsByPlatform.hanprint, ['p1'])
     assert.equal(state.fillReport.selectedIdsByPlatform.zentao, null, '禅道不继承汉印项目选择')
@@ -442,6 +566,7 @@ async function main() {
     const ztTask = { taskId: 42, rows: [{ projectId: 'p1', consumed: 0.5, date: PREV }] }
     const ztProject = { projectId: 'p1', taskId: 42, hours: 0.5, selected: true }
     setup.selectPlatform('combined')
+    setup.methods.value.combined = 'projects'
     assert.equal(setup.plan.value, null, '双平台联报有独立草案')
     await setup.generate()
     assert.equal(plans.at(-1).platform, undefined, '双平台联报沿用现有接口契约')
@@ -527,6 +652,7 @@ async function main() {
     await settle()
     app.unmount(); app = mount()
     setup.selectPlatform('zentao')
+    setup.methods.value.zentao = 'projects'
     await new Promise(resolve => setTimeout(resolve, 450))
     assert.equal(plans.length, 1, '修改时段立刻切页，返回后只补算一次')
     assert.equal(plans[0].date, PREV)

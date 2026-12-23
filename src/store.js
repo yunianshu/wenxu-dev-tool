@@ -137,7 +137,7 @@ export const state = reactive({
   },
   /** 一键填报状态，切换方式或离开页面时保留各自的草案 */
   fillReport: {
-    manualDrafts: {}, // 按汉印账号与填报日期保留用户编辑，退出应用后清空
+    manualDrafts: {}, // 按填报平台、账号和日期隔离手动草稿，退出应用后清空
     plans: { hanprint: null, zentao: null, combined: null },
     date: '', // 填报日期 YYYY-MM-DD
     startTime: '', // 实际上班时间 HH:MM（空则用设置页默认）

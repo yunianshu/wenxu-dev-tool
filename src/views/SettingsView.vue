@@ -235,8 +235,10 @@
       <el-select :model-value="state.config.defaultFillMode" :disabled="savingFillMode" aria-label="默认填报方式" @change="saveDefaultFillMode">
         <el-option value="hanprint" label="汉印工时 · 手动分配" />
         <el-option value="hanprint-projects" label="汉印工时 · 按项目分配" />
-        <el-option value="zentao" label="禅道工时" />
-        <el-option value="combined" label="双平台联报" />
+        <el-option value="zentao-manual" label="禅道工时 · 手动分配" />
+        <el-option value="zentao" label="禅道工时 · 按项目分配" />
+        <el-option value="combined-manual" label="双平台联报 · 手动分配" />
+        <el-option value="combined" label="双平台联报 · 按项目分配" />
       </el-select>
       <span class="ai-hint">每次打开「一键填报」时优先显示</span>
     </section>

@@ -17,6 +17,7 @@ const date = '2026-09-21'
 let cfg = { zentao: { baseUrl: 'https://zt.example.invalid', account: 'review' }, hanprint: { baseUrl: 'https://hp.example.invalid', account: 'review' } }
 store.load = () => cfg
 store.getHanprintPwd = () => '模拟凭据'
+store.getZentaoPwd = () => '模拟凭据'
 const manualGroups = [
   { type: 1, typeName: '日常事务', projectId: 'A', projectName: '团队事务', tasks: [{ Key: '15', Name: '会议' }] },
   { type: 3, typeName: '研发', projectId: 'B', projectName: '研发支持', tasks: [{ Key: '15', Name: '开发', ProductKey: 'product' }] },
@@ -32,6 +33,11 @@ function reset() {
 }
 zentao.ensureClient = async () => ({
   myTasks: async () => { zentaoQueries++; if (queryGate) await queryGate; return [{ id: 1, left: 8 }, { id: 2, left: 8 }] },
+  myTaskOptions: async () => {
+    zentaoQueries++
+    return [{ id: 1, name: '需求分析', left: 8 }, { id: 2, name: '交互评审', left: 8 }, { id: 15, name: '开发', finished: true, left: 0 }]
+  },
+  getTaskById: async id => id === 15 ? { id, name: '开发', left: 0 } : null,
   getTaskEfforts: async (id) => (efforts.get(id) || []).map((row) => ({ ...row })),
   recordEfforts: async (id, rows, dryRun) => {
     if (dryRun) return { dryRun: true }
@@ -292,7 +298,6 @@ async function main() {
     const draft = await fill.plan(request)
     const [first, second] = draft.hpTaskOptions
     const submit = (allocations) => fill.submit({ ...request, hp: { scope: draft.hpScope, allocations } })
-    await assert.rejects(() => fill.plan({ ...request, platform: 'zentao' }), /仅适用于汉印/)
     await assert.rejects(() => fill.plan({ ...request, date: '2026-02-30' }), /日期/)
     await assert.rejects(() => submit([]), /选择汉印任务/)
     for (const percent of [-5, 0, 7, 15.5, 105, '5', null]) {
@@ -309,6 +314,139 @@ async function main() {
     } finally { cfg = previous }
     assert.deepStrictEqual(writes, [])
     assert.strictEqual(zentaoQueries, 0)
+  })
+  await test('禅道手动页直接按近七天本人记录排序，排除未来记录，无需汉印、项目或 Git', async () => {
+    const previous = cfg
+    cfg = { zentao: cfg.zentao }
+    try {
+      efforts.set(1, [{ id: 11, date: '2026-09-15', consumed: 4 }, { id: 12, date: '2026-09-22', consumed: 8 }])
+      efforts.set(2, [{ id: 40, date, work: '当天记录', consumed: 1.5 }])
+      efforts.set(15, [{ id: 13, date: '2026-09-14', consumed: 4 }, { id: 14, date, consumed: 0 }])
+      const request = { platform: 'zentao', manual: true, date }
+      const draft = await fill.plan(request)
+      assert.deepStrictEqual(draft.ztTaskOptions.map(t => [t.taskId, t.recentDate]), [[2, date], [1, '2026-09-15'], [15, '']])
+      assert.strictEqual(draft.ztTaskOptions[0].existingWork, '当天记录')
+      assert.strictEqual(draft.ztTaskOptions[0].existingHours, 1.5)
+      assert.strictEqual(draft.hpScope, undefined)
+      await fill.plan(request)
+      assert.strictEqual(zentaoQueries, 1, '短时间再次进入复用任务与历史')
+      const manual = { ...request, zt: { scope: draft.ztScope, hours: 7.5, allocations: [
+        { taskId: 1, percent: 35, work: ' 拆解需求 ' }, { taskId: 2, percent: 65, work: '评审和答疑' },
+      ] } }
+      const preview = await fill.submit({ ...manual, dryRun: true })
+      assert.strictEqual(preview.hp, null)
+      assert.deepStrictEqual(preview.results.map(t => [t.taskName, t.consumed, t.updated]), [['需求分析', 2.63, 0], ['交互评审', 4.87, 1]])
+      assert.deepStrictEqual(writes, [])
+      await fill.submit(manual)
+      assert.deepStrictEqual(writes, ['zt:1', 'zt:2'])
+      assert.strictEqual(efforts.get(1).at(-1).work, '拆解需求')
+      assert.strictEqual(efforts.get(2)[0].id, 40)
+      assert.strictEqual(efforts.get(2)[0].left, 4.63)
+      assert.strictEqual(efforts.get(2)[0].work, '评审和答疑')
+      assert.strictEqual((await fill.plan(request)).ztTaskOptions[0].recentDate, date)
+      assert.strictEqual(hanprintQueries, 0)
+    } finally { cfg = previous }
+  })
+  await test('手动双报自动匹配软件任务，也可改选其他汉印任务，失败只重试汉印', async () => {
+    efforts.set(15, [{ id: 15, date: '2026-09-20', consumed: 4 }])
+    const request = { date, manual: true }
+    const draft = await fill.plan({ ...request, refresh: true })
+    const [meeting, dev] = draft.hpTaskOptions
+    assert.strictEqual(draft.ztTaskOptions[0].taskId, 15)
+    assert.strictEqual(draft.ztTaskOptions[0].hpTaskKey, dev.taskKey)
+    assert.strictEqual(draft.ztTaskOptions[1].hpTaskKey, '')
+    const allocations = [
+      { taskId: 15, percent: 50, work: '实现原型', hpTaskKey: dev.taskKey },
+      { taskId: 1, percent: 35, work: '核对需求', hpTaskKey: meeting.taskKey },
+      { taskId: 2, percent: 15, work: '评审设计', hpTaskKey: meeting.taskKey },
+    ]
+    const manual = { ...request, zt: { scope: draft.ztScope, hours: 8, allocations }, hp: { scope: draft.hpScope } }
+    const preview = await fill.submit({ ...manual, dryRun: true })
+    assert.deepStrictEqual(preview.results.map(t => t.consumed), [4, 2.8, 1.2])
+    assert.deepStrictEqual(preview.hp.json.map(t => [t.ProjectId, t.Percent]), [['B', 50], ['A', 50]])
+    assert.deepStrictEqual(writes, [])
+    failHpWrite = true
+    const failed = await fill.submit(manual)
+    assert.ok(failed.hp.error)
+    assert.deepStrictEqual(writes, ['zt:15', 'zt:1', 'zt:2'])
+    assert.deepStrictEqual(fill.listLog()[0].retryPlatforms, ['hanprint'])
+    failHpWrite = false
+    await fill.resubmit(failed.logAt)
+    assert.deepStrictEqual(writes, ['zt:15', 'zt:1', 'zt:2', 'hp'])
+    assert.deepStrictEqual(hpRows.map(t => [t.ProjectId, t.Percent]), [['B', 50], ['A', 50]])
+  })
+  await test('手动双报拒绝错误工时、空内容、过期账号和漏配任务，写入前完成两边校验', async () => {
+    const request = { date, manual: true }
+    const draft = await fill.plan({ ...request, refresh: true })
+    const row = { taskId: 1, percent: 100, work: '复核', hpTaskKey: draft.hpTaskOptions[0].taskKey }
+    const submit = (allocations, hours = 8, ztScope = draft.ztScope, hpScope = draft.hpScope) => fill.submit({
+      ...request, zt: { scope: ztScope, hours, allocations }, hp: { scope: hpScope },
+    })
+    await assert.rejects(() => submit([]), /选择禅道任务/)
+    for (const n of [-1, 0, 24.1, 8.125, NaN, '8']) await assert.rejects(() => submit([row], n), /总工时/)
+    await assert.rejects(() => submit([{ ...row, percent: 99 }]), /倍数/)
+    await assert.rejects(() => submit([{ ...row, percent: 95 }]), /合计/)
+    await assert.rejects(() => submit([{ ...row, work: '  ' }]), /工作内容/)
+    await assert.rejects(() => submit([{ ...row, taskId: 999 }]), /禅道任务已不可用/)
+    await assert.rejects(() => submit([{ ...row, hpTaskKey: '' }]), /对应的汉印任务/)
+    await assert.rejects(() => submit([{ ...row, hpTaskKey: '已过期' }]), /汉印任务已不可用/)
+    await assert.rejects(() => submit([{ ...row, percent: 50 }, { ...row, taskId: '1', percent: 50 }]), /重复/)
+    await assert.rejects(() => submit([{ ...row, percent: 50 }, { ...row, taskId: 2, percent: 50 }], 0.01), /大于 0/)
+    await assert.rejects(() => submit([row], 8, '其他'), /禅道账号/)
+    await assert.rejects(() => submit([row], 8, draft.ztScope, '其他'), /汉印账号/)
+    assert.deepStrictEqual(writes, [])
+  })
+  await test('手动联报按汉印最近记录排序，跨项目的同号软件任务不能自动选错', async () => {
+    const getGroups = hanprint.getGroups
+    const client = hanprint.ensureClient
+    const request = { date, manual: true, refresh: true }
+    try {
+      hanprint.ensureClient = async () => ({
+        getByDate: async day => day === '2026-09-20'
+          ? [{ WorkDate: day, TaskId: '15', ProjectId: 'B', ProjectType: 3, Percent: 100 }] : [],
+      })
+      const matched = await fill.plan(request)
+      assert.strictEqual(matched.ztTaskOptions[0].taskId, 15)
+      assert.strictEqual(matched.ztTaskOptions[0].recentDate, '2026-09-20')
+      assert.strictEqual(matched.ztTaskOptions[0].hpTaskKey, matched.hpTaskOptions[0].taskKey)
+      hanprint.getGroups = async () => [...manualGroups, { ...manualGroups[1], projectId: 'C' }]
+      const duplicate = await fill.plan(request)
+      assert.strictEqual(duplicate.ztTaskOptions.find(t => t.taskId === 15).hpTaskKey, '')
+      assert.strictEqual(duplicate.hpTaskOptions.length, 3, '重号的两个软件任务都在可选列表中')
+      assert.strictEqual((await fill.plan({ platform: 'zentao', date, manual: true })).ztTaskOptions[0].taskId, 1, '汉印排序不污染单报')
+    } finally {
+      hanprint.ensureClient = client
+      hanprint.getGroups = getGroups
+    }
+  })
+  await test('禅道任务查询部分失败可恢复，切换账号后不会拿到先前记录', async () => {
+    const ensureClient = zentao.ensureClient
+    const original = cfg
+    const request = { platform: 'zentao', date, manual: true }
+    try {
+      let broken = true
+      zentao.ensureClient = async () => ({
+        ...await ensureClient(),
+        myTaskOptions: async () => { throw new Error('近期完成任务不可用') },
+        getTaskEfforts: async id => {
+          if (id === 1 && broken) throw new Error('读取失败')
+          return cfg === original ? [{ date, consumed: 2, work: '原账号内容' }] : []
+        },
+      })
+      const first = await fill.plan({ ...request, refresh: true })
+      assert.strictEqual(first.ztTaskOptions.length, 2)
+      assert.strictEqual(first.ztTaskOptions[0].taskId, 2)
+      assert.strictEqual(first.ztTaskOptions[1].historyError, true)
+      broken = false
+      assert.strictEqual((await fill.plan({ ...request, refresh: true })).ztTaskOptions[0].existingHours, 2)
+      cfg = { ...cfg, zentao: { ...cfg.zentao, account: 'another' } }
+      const other = await fill.plan(request)
+      assert.notStrictEqual(other.ztScope, first.ztScope)
+      assert.ok(other.ztTaskOptions.every(t => !t.recentDate && !t.existingWork))
+    } finally {
+      cfg = original
+      zentao.ensureClient = ensureClient
+    }
   })
   await test('汉印同任务 ID 跨项目按复合键更新，预览不清理记录', async () => {
     const item = { ProjectType: 1, TaskId: 'task-guid', WorkDate: date }

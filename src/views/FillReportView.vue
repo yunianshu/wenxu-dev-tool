@@ -13,8 +13,8 @@
         <el-tab-pane label="双平台联报" name="combined" />
       </el-tabs>
 
-      <section class="fill-toolbar" :class="{ 'with-method': hanprintOnly, 'is-manual': manualMode }">
-        <el-radio-group v-if="hanprintOnly" v-model="hanprintMethod" class="method-picker" aria-label="汉印分配方式" :disabled="workspaceBusy">
+      <section class="fill-toolbar" :class="{ 'is-manual': manualMode }">
+        <el-radio-group v-model="methods[platform]" class="method-picker" :aria-label="platformTitle + '分配方式'" :disabled="workspaceBusy">
           <el-radio-button value="manual">手动分配</el-radio-button>
           <el-radio-button value="projects">按项目分配</el-radio-button>
         </el-radio-group>
@@ -29,7 +29,16 @@
             <span class="time-separator">至</span>
             <el-time-select v-model="endTime" start="00:00" end="23:30" step="00:30" clearable :disabled="state.fillReport.submitting" class="fill-end" :placeholder="endPlaceholder" aria-label="下班时间，留空使用当前时间" />
           </template>
+          <template v-else-if="showsZentao">
+            <span class="fill-field-label period-label">总工时</span>
+            <el-input class="manual-hours" :class="{ invalid: manualPlan && !manualPlan.hoursValid }"
+              :model-value="manualPlan?.hours" :disabled="!manualPlan || manualLoading || workspaceBusy"
+              aria-label="当天总工时（小时）" inputmode="decimal" placeholder="小时" @update:model-value="setHours">
+              <template #suffix>小时</template>
+            </el-input>
+          </template>
         </div>
+        <span v-if="manualMode && showsZentao" class="manual-hint">{{ showsHanprint ? '禅道填工时，汉印同步占比' : '按任务占比换算工时' }}</span>
         <div v-if="!manualMode" class="fill-toolbar-end">
           <div class="fill-range-tip">
             <span>午休 {{ state.config.zentao?.lunchStart || '12:00' }}–{{ state.config.zentao?.lunchEnd || '13:00' }}</span>
@@ -43,7 +52,7 @@
 
       <div class="fill-notices">
         <el-alert v-if="plan?.timeAllocationError" type="error" :closable="false" show-icon :title="plan.timeAllocationError" />
-        <el-alert v-if="showsHanprint && !hanprintConfigured" :type="hanprintOnly ? 'warning' : 'info'" :closable="false" show-icon class="binding-warning" :title="hanprintOnly ? '请先配置汉印工时账号' : '汉印账号未配置，本次可提交禅道工时'">
+        <el-alert v-if="showsHanprint && !hanprintConfigured" :type="hanprintOnly || manualMode ? 'warning' : 'info'" :closable="false" show-icon class="binding-warning" :title="hanprintOnly || manualMode ? '请先配置汉印工时账号' : '汉印账号未配置，本次可提交禅道工时'">
           <el-button text @click="emit('navigate', 'fill-settings')">去设置<el-icon><ArrowRight /></el-icon></el-button>
         </el-alert>
         <el-alert v-else-if="showsHanprint && plan?.hpError" type="error" :closable="false" show-icon :title="`汉印数据获取失败 · ${plan.hpError}`" />
@@ -61,9 +70,9 @@
         </el-alert>
       </div>
 
-      <HanprintAllocation v-if="manualMode && hanprintConfigured" :key="manualPlan?.draftKey" :tasks="manualTasks" :plan="manualPlan"
+      <ManualAllocation v-if="manualPlatform" :key="manualPlan?.draftKey" :mode="platform" :tasks="manualTasks" :plan="manualPlan" :hp-choices="hpChoices"
         :loading="manualLoading" :submitting="state.fillReport.submitting" @refresh="loadTasks(true)"
-        @add="addTask" @remove="removeTask" @percent="setPercent" />
+        @add="addTask" @remove="removeTask" @percent="setPercent" @edit="editTask" />
 
       <div v-if="!manualMode && state.fillReport.running" class="fill-phase" role="status"><el-icon class="is-loading"><Loading /></el-icon><span>正在获取提交并计算工时…</span></div>
       <div v-if="!manualMode && !plan && !state.fillReport.running" class="fill-empty">
@@ -205,7 +214,7 @@
     </div>
 
     <footer v-if="activeDraft" class="fill-actions">
-      <span class="action-hint" :class="{ 'is-warning': unmatchedCount && samePlanDate }">{{ actionHint }}</span>
+      <span class="action-hint" :class="{ 'is-warning': manualPlan?.issue || (unmatchedCount && samePlanDate) }">{{ actionHint }}</span>
       <el-button :disabled="!canCopy" @click="copyReport"><el-icon><CopyDocument /></el-icon><span>复制报告</span></el-button>
       <el-button :disabled="!canSubmit" @click="submitFill(true)"><el-icon><View /></el-icon><span>预览提交</span></el-button>
       <el-button type="primary" :disabled="!canSubmit || !!activeDraft.submittedAt || activeDraft.partialFailure" :loading="state.fillReport.submitting" @click="submitFill(false)"><el-icon><Position /></el-icon><span>{{ activeDraft.submittedAt ? '已提交' : hanprintOnly ? '提交汉印工时' : platform === 'zentao' ? '提交禅道工时' : '一键提交' }}</span></el-button>
@@ -238,8 +247,8 @@ import { todayStr } from '../utils/date'
 import { toPlain } from '../utils/ipc'
 import { reposForProject } from '../utils/project-context'
 import { useProjects } from '../composables/useProjects'
-import { useHanprintAllocation } from '../composables/useHanprintAllocation'
-import HanprintAllocation from '../components/HanprintAllocation.vue'
+import { useManualAllocation } from '../composables/useManualAllocation'
+import ManualAllocation from '../components/ManualAllocation.vue'
 
 const emit = defineEmits(['navigate'])
 const { loadProjects } = useProjects()
@@ -247,15 +256,19 @@ const topbarReady = useTopbarReady()
 
 const PLATFORM_TITLES = { hanprint: '汉印工时', zentao: '禅道工时', combined: '双平台联报' }
 const platform = ref('hanprint')
-const hanprintMethod = ref('manual')
+const methods = ref({ hanprint: 'manual', zentao: 'manual', combined: 'manual' })
 // 页签只在本次访问内切换。重新进入或启动配置晚到时，按用户设定的默认方式打开。
 watch(() => state.config.defaultFillMode, (mode) => {
-  platform.value = Object.hasOwn(PLATFORM_TITLES, mode) ? mode : 'hanprint'
-  hanprintMethod.value = mode === 'hanprint-projects' ? 'projects' : 'manual'
+  const [target, method] = String(mode).split('-')
+  platform.value = Object.hasOwn(PLATFORM_TITLES, target) ? target : 'hanprint'
+  // 旧版的禅道和双报配置代表按项目分配，升级后保留原有习惯。
+  methods.value[platform.value] = platform.value === 'hanprint'
+    ? (mode === 'hanprint-projects' ? 'projects' : 'manual')
+    : (method === 'manual' ? 'manual' : 'projects')
 }, { immediate: true })
 const platformTitle = computed(() => PLATFORM_TITLES[platform.value])
 const hanprintOnly = computed(() => platform.value === 'hanprint')
-const manualMode = computed(() => hanprintOnly.value && hanprintMethod.value === 'manual')
+const manualMode = computed(() => methods.value[platform.value] === 'manual')
 const showsHanprint = computed(() => platform.value !== 'zentao')
 const showsZentao = computed(() => !hanprintOnly.value)
 const requestPlatform = computed(() => platform.value === 'combined' ? {} : { platform: platform.value })
@@ -497,10 +510,14 @@ const accountScope = computed(() => JSON.stringify([
   ...(showsHanprint.value ? [state.config.hanprint?.baseUrl, state.config.hanprint?.clientId, state.config.hanprint?.account] : []),
   ...(showsZentao.value ? [state.config.zentao?.baseUrl, state.config.zentao?.account] : []),
 ]))
+const manualPlatform = computed(() => {
+  if (!manualMode.value || (showsHanprint.value && !hanprintConfigured.value) || (showsZentao.value && !zentaoConfigured.value)) return ''
+  return platform.value
+})
 const {
-  manualPlan, manualTasks, loading: manualLoading, loadError: manualError,
-  loadTasks, addTask, removeTask, setPercent, markSubmitted,
-} = useHanprintAllocation(computed(() => manualMode.value && hanprintConfigured.value), fillDate, accountScope)
+  manualPlan, manualTasks, hpChoices, loading: manualLoading, loadError: manualError,
+  loadTasks, addTask, removeTask, setPercent, setHours, editTask, markSubmitted,
+} = useManualAllocation(manualPlatform, fillDate, accountScope)
 const activeDraft = computed(() => manualMode.value ? manualPlan.value : plan.value)
 const planAccountChanged = computed(() => plan.value?.accountScope != null && plan.value.accountScope !== accountScope.value)
 const canBindTask = computed(() => !planAccountChanged.value && (hanprintOnly.value
@@ -548,7 +565,13 @@ const actionHint = computed(() => {
   if (manualMode.value) {
     const draft = manualPlan.value
     if (draft?.submittedAt) return `${draft.submittedAt} 已提交`
+    if (draft?.partialFailure) return '禅道已提交，请在提交记录中重试汉印'
     if (draft?.rows.some((row) => row.percent === '')) return '请填写每项任务的占比'
+    if (draft?.issue) return draft.issue
+    if (showsZentao.value) {
+      if (!draft?.rows.length) return '从最近填报或任务列表中选择禅道任务'
+      return `禅道 ${draft.rows.length} 项 · ${draft.hours} 小时${showsHanprint.value ? '　汉印 ' + draft.hpShares.length + ' 项 · ' + draft.total + '%' : ''}`
+    }
     return '考勤系统次日凌晨回填实际工时'
   }
   if (!samePlanDate.value) return '请为当前日期重新生成草案'
@@ -797,8 +820,15 @@ async function doResubmit(log) {
       if (draft?.failedLogAt === log.at) {
         state.fillReport.plans.combined = { ...draft, partialFailure: false, failedLogAt: '', submittedAt }
       }
-      if (manualPlan.value?.failedLogAt === log.at) markSubmitted(manualPlan.value, submittedAt)
-      else if (manualMode.value && log.date === fillDate.value) await loadTasks()
+      // 联报中的汉印失败也可从汉印单报页重试，成功状态应回到原草稿。
+      const completed = log.retryPlatforms.every(target => targets.includes(target))
+      if (completed && manualPlan.value?.failedLogAt === log.at) {
+        markSubmitted(manualPlan.value, submittedAt)
+      } else {
+        const retryDraft = Object.values(state.fillReport.manualDrafts).find(item => item.failedLogAt === log.at)
+        if (completed && retryDraft) Object.assign(retryDraft, { edited: false, failedLogAt: '', partialFailure: false, submittedAt })
+        if (manualMode.value && log.date === fillDate.value) await loadTasks()
+      }
     }
   } catch (e) {
     ElMessage.error(`重新提交失败：${e?.message || e}`)
@@ -1068,21 +1098,22 @@ async function submitFill(preview) {
   const p = activeDraft.value
   if (!canSubmit.value || (!preview && (p.submittedAt || p.partialFailure))) return
   const mode = platform.value
-  const tasks = showsZentao.value ? p.tasks.map((t) => ({ taskId: t.taskId, taskName: t.taskName, rows: t.rows })) : []
+  const tasks = !p.manual && showsZentao.value ? p.tasks.map((t) => ({ taskId: t.taskId, taskName: t.taskName, rows: t.rows })) : []
   const hpItems = showsHanprint.value ? p.hpItems || [] : []
-  const hpCount = p.manual ? p.rows.length : hpItems.length
+  const ztCount = p.manual && showsZentao.value ? p.rows.length : tasks.length
+  const hpCount = p.manual && showsHanprint.value ? (mode === 'combined' ? p.hpShares.length : p.rows.length) : hpItems.length
   const targets = []
-  if (tasks.length) targets.push('zentao')
+  if (ztCount) targets.push('zentao')
   if (hpCount) targets.push('hanprint')
   if (!preview) {
     const destination = [
-      tasks.length ? `禅道 ${tasks.length} 个任务（${totalHours.value} 小时）` : '',
+      ztCount ? `禅道 ${ztCount} 个任务（${p.manual ? p.hours : totalHours.value} 小时）` : '',
       hpCount ? `汉印 ${hpCount} 条工时（占比合计 ${p.manual ? p.total : hpPercentTotal.value}%）` : '',
     ].filter(Boolean).join('、')
     const existing = p.manual
-      ? p.rows.some((row) => row.existingPercent)
+      ? p.rows.some((row) => row.existingPercent || row.existingHours)
       : (tasks.length && ztExistingCount.value) || (hpItems.length && hpExistingCount.value)
-    const scope = mode === 'combined' && !hpItems.length ? '本次只提交禅道。' : ''
+    const scope = mode === 'combined' && !hpCount ? '本次只提交禅道。' : ''
     try {
       await ElMessageBox.confirm(
         `确认提交 ${p.date} 的${destination}？${existing ? '匹配的当日记录将更新。' : ''}${scope}`,
@@ -1099,9 +1130,20 @@ async function submitFill(preview) {
     const payload = { ...requestPlatform.value, date: p.date, dryRun: preview }
     if (p.manual) {
       payload.manual = true
-      payload.hp = {
-        scope: p.hpScope,
-        allocations: p.rows.map((row) => ({ taskKey: row.taskKey, percent: row.amount })),
+      if (ztCount) {
+        payload.zt = {
+          scope: p.ztScope, hours: Number(p.hours),
+          allocations: p.rows.map(row => ({
+            taskId: row.taskId, percent: row.amount, work: row.work.trim(),
+            ...(hpCount && { hpTaskKey: row.hpTaskKey }),
+          })),
+        }
+        if (hpCount) payload.hp = { scope: p.hpScope }
+      } else {
+        payload.hp = {
+          scope: p.hpScope,
+          allocations: p.rows.map((row) => ({ taskKey: row.taskKey, percent: row.amount })),
+        }
       }
     } else {
       payload.workWindow = { startTime: p.rangeStart, endTime: p.rangeEnd, crossDay: !!p.crossDay, ...p.workConfig }
@@ -1122,7 +1164,11 @@ async function submitFill(preview) {
       ElMessage.error(r.error || '提交失败')
       return
     }
-    if (p.manual && !r.hp) {
+    if (p.manual && ztCount && r.results?.length !== ztCount) {
+      ElMessage.error('禅道填报结果不完整，请核对平台工时记录')
+      return
+    }
+    if (p.manual && hpCount && !r.hp) {
       ElMessage.error('未收到汉印填报结果，请核对平台工时记录')
       return
     }
@@ -1131,10 +1177,7 @@ async function submitFill(preview) {
         ElMessage.error(`汉印预览失败 · ${r.hp.error}`)
         return
       }
-      const sections = p.manual ? [
-        `汉印工时 · ${p.date} · 合计 ${p.total}%`,
-        r.hp.json.map((item) => `${item.TaskName} · ${item.ProjectName}    ${item.Percent}%    ${item.Id ? '更新' : '新增'}`).join('\n'),
-      ] : [
+      const sections = p.manual ? [manualReportText(p, r)] : [
         tasks.length ? `【禅道工时】\n${JSON.stringify(r.results, null, 2)}` : '',
         hpItems.length ? `【汉印工时】\n${JSON.stringify(r.hp?.json ?? hpItems, null, 2)}` : '',
       ].filter(Boolean)
@@ -1151,7 +1194,8 @@ async function submitFill(preview) {
         if (p.manual) markSubmitted(p, submittedAt)
         else state.fillReport.plans[mode] = { ...p, submittedAt }
       } else if (r.results?.length) {
-        state.fillReport.plans[mode] = { ...p, partialFailure: true, failedLogAt: r.logAt }
+        if (p.manual) state.fillReport.manualDrafts[p.draftKey].partialFailure = true
+        else state.fillReport.plans[mode] = { ...p, partialFailure: true, failedLogAt: r.logAt }
         historyTab.value = 'logs'
       }
     }
@@ -1186,13 +1230,29 @@ function showSubmitResult(result, verb) {
   return true
 }
 
+function manualReportText(p, preview) {
+  const sections = []
+  if (p.mode !== 'hanprint') {
+    const lines = [`禅道工时 · ${p.date} · 合计 ${p.hours} 小时`]
+    for (const [i, row] of p.rows.entries()) {
+      const result = preview?.results[i]
+      const action = result ? (result.updated ? ' · 更新' : ' · 新增') : ''
+      lines.push(`#${row.taskId} ${result?.taskName || row.taskName}    ${result?.consumed ?? row.consumed}h（${row.amount}%）${action}`, row.work.trim())
+    }
+    sections.push(lines.join('\n'))
+  }
+  if (p.mode !== 'zentao') {
+    const rows = p.mode === 'combined' ? p.hpShares : p.rows
+    const lines = preview ? preview.hp.json.map(item => `${item.TaskName} · ${item.ProjectName}    ${item.Percent}%    ${item.Id ? '更新' : '新增'}`)
+      : rows.map(row => `${row.taskName} · ${row.projectName}  ${row.amount ?? row.percent}%`)
+    sections.push([`汉印工时 · ${p.date} · 合计 ${p.total}%`, ...lines].join('\n'))
+  }
+  return sections.join('\n\n')
+}
+
 function buildReportText() {
   const p = activeDraft.value
-  if (p.manual) {
-    return [`汉印工时 · ${p.date} · 合计 ${p.total}%`,
-      ...p.rows.map((row) => `${row.taskName} · ${row.projectName}  ${row.amount}%`),
-    ].join('\n')
-  }
+  if (p.manual) return manualReportText(p)
   const lines = [`${platformTitle.value} · ${p.date}`, `${p.rangeStart}–${p.crossDay ? '次日 ' : ''}${p.rangeEnd} · 共 ${p.commitCount} 条提交 · ${p.planned.length} 个项目 · 合计 ${totalHours.value}h`, '']
   if (p.timeAllocationError) lines.unshift('草案未通过工时校验 · ' + p.timeAllocationError, '')
   for (const item of p.planned) {
@@ -1258,8 +1318,10 @@ async function copyReport() {
 .fill-platform-tabs :deep(.el-tabs__item.is-active) { color: var(--accent-strong); }
 .fill-platform-tabs :deep(.el-tabs__active-bar) { background-color: var(--accent-strong); }
 .fill-platform-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background-color: var(--line); }
-.fill-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; min-height: 66px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.fill-toolbar.with-method { justify-content: flex-start; }
+.fill-toolbar { display: flex; align-items: center; gap: 12px 20px; min-height: 66px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.manual-hint { margin-left: auto; color: var(--text-muted); font-size: 12px; }
+.manual-hours { width: 100px; }
+.manual-hours.invalid :deep(.el-input__wrapper) { box-shadow: inset 0 0 0 1px var(--danger); }
 @media (max-height: 815px) {
   .fill-toolbar.is-manual { min-height: 48px; padding: 7px 12px; margin-bottom: 7px; }
   .fill-platform-tabs { margin: 4px 0 8px; }

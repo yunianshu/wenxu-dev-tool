@@ -156,7 +156,7 @@ function load() {
     if (cfg.harness.channel !== 'alpha') cfg.harness.channel = DEFAULTS.harness.channel
     // 关闭行为偏好：历史配置缺失或脏值回落「每次询问」
     if (!['ask', 'minimize', 'quit'].includes(cfg.closeAction)) cfg.closeAction = DEFAULTS.closeAction
-    if (!['hanprint', 'hanprint-projects', 'zentao', 'combined'].includes(cfg.defaultFillMode)) {
+    if (!['hanprint', 'hanprint-projects', 'zentao', 'zentao-manual', 'combined', 'combined-manual'].includes(cfg.defaultFillMode)) {
       cfg.defaultFillMode = DEFAULTS.defaultFillMode
     }
     return cfg
