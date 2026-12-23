@@ -63,10 +63,6 @@
         <el-alert v-if="manualMode && manualError" type="error" :closable="false" show-icon :title="manualError" />
         <el-alert v-if="plan && !samePlanDate" type="info" :closable="false" show-icon :title="`当前明细仍为 ${plan.date} 的计划，请重新生成 ${fillDate} 的报告。`" />
         <el-alert v-if="planAccountChanged" type="info" :closable="false" show-icon title="填报账号已变更，请重新生成报告。" />
-        <el-alert v-if="plan && samePlanDate && unmatchedCount && canBindTask" type="warning" :closable="false" show-icon class="binding-warning">
-          <template #title><span>{{ unmatchedCount }} 个已选项目需要关联{{ hanprintOnly ? '汉印' : '禅道' }}任务</span></template>
-          <el-button text :disabled="workspaceBusy" @click="locateUnbound">定位待关联项目<el-icon><ArrowRight /></el-icon></el-button>
-        </el-alert>
       </div>
 
       <KeepAlive :max="3">
@@ -102,18 +98,18 @@
             </div>
           </div>
           <div v-if="dayProjects.length" ref="projectList" class="plan-list">
-            <div v-for="p in dayProjects" :key="p.projectId" class="prow" :class="{ unbound: !projectTask(p), 'prow-off': !p.selected, 'is-expanded': expandedProjects.has(p.projectId), 'is-located': locatedProjectId === p.projectId }">
+            <div v-for="p in dayProjects" :key="p.projectId" class="prow" :class="{ unbound: !projectTask(p), 'prow-off': !p.selected, 'is-expanded': expandedProjects.has(p.projectId), 'is-needs-binding': samePlanDate && canBindTask && p.selected && !projectTask(p) }">
               <div class="pline">
                 <el-checkbox class="pcheck" :model-value="p.selected" :aria-label="`填报 ${p.projectName}`" :disabled="!samePlanDate || state.fillReport.running || state.fillReport.submitting" @change="(v) => toggleProject(p.projectId, v)" />
                 <button class="project-detail-toggle" :aria-expanded="expandedProjects.has(p.projectId)" :aria-label="`${expandedProjects.has(p.projectId) ? '收起' : '展开'} ${p.projectName} 的提交明细`" @click="toggleProjectDetail(p.projectId)">
                   <el-icon aria-hidden="true"><component :is="expandedProjects.has(p.projectId) ? 'ArrowUp' : 'ArrowDown'" /></el-icon>
                   <span class="project-detail-name">
                     <span class="pname">{{ p.projectName }}</span>
-                    <span class="pproj">{{ p.commitCount }} 条提交</span>
+                    <span class="pproj">{{ p.commitCount }} 条提交<span v-if="samePlanDate && canBindTask && p.selected && !projectTask(p)" class="unbind-inline-hint"> · 待关联{{ hanprintOnly ? '汉印' : '禅道' }}任务</span></span>
                   </span>
                 </button>
                 <span class="phours">{{ p.selected ? `${Number(p.hours || 0).toFixed(2)}h` : '未选' }}</span>
-                <el-button class="bind-button" :type="hanprintOnly && !projectTask(p) && p.selected ? 'primary' : 'default'" :plain="hanprintOnly && !projectTask(p)" :disabled="!canBindTask || !samePlanDate || state.fillReport.running || state.fillReport.submitting" :title="p.taskName || undefined" @click="openBind(p.projectId)"><el-icon><Link /></el-icon><span>{{ hanprintOnly ? p.taskName || '选择汉印任务' : p.taskId ? `禅道 #${p.taskId}` : '绑定禅道任务' }}</span></el-button>
+                <el-button class="bind-button" :type="!projectTask(p) && p.selected && samePlanDate && canBindTask ? 'warning' : 'default'" :plain="!projectTask(p) && p.selected && samePlanDate && canBindTask" :disabled="!canBindTask || !samePlanDate || state.fillReport.running || state.fillReport.submitting" :title="p.taskName || undefined" @click="openBind(p.projectId)"><el-icon><Link /></el-icon><span>{{ hanprintOnly ? p.taskName || '选择汉印任务' : p.taskId ? `禅道 #${p.taskId}` : '绑定禅道任务' }}</span></el-button>
               </div>
               <div v-if="expandedProjects.has(p.projectId)" class="project-work"><pre class="pwork">{{ p.work }}</pre></div>
             </div>
@@ -657,26 +653,6 @@ function toggleProjectDetail(projectId) {
   const next = new Set(expandedProjects.value)
   next.has(projectId) ? next.delete(projectId) : next.add(projectId)
   expandedProjects.value = next
-}
-const locatedProjectId = ref('')
-let locateTimer = null
-function locateUnbound() {
-  const target = dayProjects.value.find((p) => p.selected && !projectTask(p))
-  if (!target) return
-  if (locateTimer) clearTimeout(locateTimer)
-  locatedProjectId.value = ''
-  const row = projectList.value?.querySelector('.prow.unbound:not(.prow-off)')
-  const button = row?.querySelector('.bind-button')
-  row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  button?.focus({ preventScroll: true })
-  // 下一帧重设高亮类，保证连续点击时也能重新触发闪烁反馈
-  requestAnimationFrame(() => {
-    locatedProjectId.value = target.projectId
-    locateTimer = setTimeout(() => {
-      locatedProjectId.value = ''
-      locateTimer = null
-    }, 1800)
-  })
 }
 const totalHours = computed(() =>
   plan.value ? (Math.round(plan.value.planned.reduce((s, p) => s + p.hours, 0) * 100) / 100).toFixed(2) : '0.00',
@@ -1435,10 +1411,10 @@ async function copyReport() {
 .project-option { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .project-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-option-meta { color: var(--text-muted); font-size: 11px; }
-.prow { border-bottom: 1px solid var(--line-soft); border-radius: 6px; transition: background-color 0.25s ease, box-shadow 0.25s ease; }
+.prow { border-bottom: 1px solid var(--line-soft); border-radius: 6px; transition: background-color 0.2s ease, box-shadow 0.2s ease; }
 .prow:last-child { border-bottom: 0; }
-.prow.is-located { background-color: var(--el-color-warning-light-9); box-shadow: inset 3px 0 0 var(--el-color-warning); }
-.prow.is-located .bind-button { border-color: var(--el-color-warning); color: var(--el-color-warning-dark-2, var(--el-color-warning)); }
+.prow.is-needs-binding { padding-left: 8px; padding-right: 4px; background-color: var(--el-color-warning-light-9); box-shadow: inset 3px 0 0 var(--el-color-warning); }
+.unbind-inline-hint { color: var(--el-color-warning-dark-2, var(--el-color-warning)); font-weight: 500; }
 .prow .bind-button:focus-visible { outline: 2px solid var(--el-color-warning); outline-offset: 2px; }
 .pline { display: flex; align-items: center; gap: 10px; min-height: 62px; }
 .prow-off .pname, .prow-off .phours { color: var(--text-muted); }
