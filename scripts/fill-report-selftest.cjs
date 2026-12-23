@@ -1396,24 +1396,67 @@ await test('getGroups：空结果不进 60s 缓存（重试必须真实重取）
   }
 })
 
+await test('汉印同一账号并发查询共享登录，切换账号重新取任务组', async () => {
+  const realFetch = globalThis.fetch
+  let logins = 0
+  let dictionaries = 0
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    const results = {
+      '/login/getToken': () => { logins++; return u.searchParams.get('userName') },
+      '/com/workhour/GetDict': () => { dictionaries++; return [{ Key: 3, Name: '软件项目' }] },
+      '/com/workhour/GetProjectList': () => [{ Key: '1', Name: '项目' }],
+      '/com/workhour/GetProjectTaskList': () => [{ Key: '66', Name: '任务' }],
+    }
+    return makeResp({ body: JSON.stringify({ code: 0, data: results[u.pathname]() }) })
+  }
+  const config = { baseUrl: 'http://hp-account-cache.example', clientId: '1', password: 'fixture' }
+  try {
+    store.save({ hanprint: { ...config, account: 'first' } })
+    const [first, second] = await Promise.all([hpSvc.ensureClient(), hpSvc.ensureClient()])
+    assert.strictEqual(first, second)
+    assert.strictEqual(first.token, 'first')
+    await hpSvc.getGroups()
+    await hpSvc.getGroups()
+    assert.strictEqual(logins, 1)
+    assert.strictEqual(dictionaries, 1)
+    store.save({ hanprint: { ...config, account: 'second' } })
+    await hpSvc.getGroups()
+    assert.strictEqual(logins, 2)
+    assert.strictEqual(dictionaries, 2)
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
 // ═══════════ store 禅道配置（密码加密往返） ═══════════
 console.log('填报审查回归:')
 function submitFixture() {
   return { date: '2026-09-07', tasks: [{ taskId: 66, rows: [{ date: '2026-09-07', consumed: 2, left: 0, work: '工作' }] }], hp: { items: [{ TaskId: '66', WorkDate: '2026-09-07', Percent: 100 }] } }
 }
 
-await test('页面提交携带计划日期（执行真实 submitFill，截取 IPC 参数）', async () => {
+await test('页面按平台提交计划日期与工作时段，只发送当前平台的条目', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/views/FillReportView.vue'), 'utf8')
-  const fn = source.slice(source.indexOf('async function submitFill(preview)'), source.indexOf('function buildReportText()'))
+  const fn = source.slice(source.indexOf('async function submitFill(preview)'), source.indexOf('function showSubmitResult('))
   let sent
   const fixture = submitFixture()
-  const run = new Function('plan', 'unmatchedCount', 'state', 'window', 'toPlain', 'previewDialog', 'ElMessage', 'loadLogs', 'planTimeChanged', `${fn}; return submitFill(true)`)
+  const run = new Function(
+    'plan', 'canSubmit', 'state', 'window', 'toPlain', 'previewDialog', 'ElMessage',
+    'platform', 'showsZentao', 'showsHanprint', 'requestPlatform', `${fn}; return submitFill(true)`,
+  )
   const workConfig = { lunchStart: '12:00', lunchEnd: '13:00' }
-  await run({ value: { ...fixture, rangeStart: '08:30', rangeEnd: '10:30', workConfig, hpItems: fixture.hp.items } }, { value: 0 }, { fillReport: {} }, {
-    gitReport: { fillSubmit: async (payload) => { sent = payload; return { ok: true, results: [] } } },
-  }, (v) => v, { value: null }, { error: (message) => { throw new Error(message) } }, async () => {}, { value: false })
-  assert.strictEqual(sent.date, fixture.date)
-  assert.deepStrictEqual(sent.workWindow, { ...workConfig, startTime: '08:30', endTime: '10:30', crossDay: false })
+  for (const platform of ['hanprint', 'zentao', 'combined']) {
+    const plan = { ...fixture, rangeStart: '08:30', rangeEnd: '10:30', workConfig, hpItems: fixture.hp.items }
+    await run({ value: plan }, { value: true }, { fillReport: {} }, {
+      gitReport: { fillSubmit: async (payload) => { sent = payload; return { ok: true, results: [] } } },
+    }, (v) => v, { value: null }, { error: (message) => { throw new Error(message) } }, { value: platform },
+    { value: platform !== 'hanprint' }, { value: platform !== 'zentao' }, { value: platform === 'combined' ? {} : { platform } })
+    assert.strictEqual(sent.date, fixture.date)
+    assert.strictEqual(sent.platform, platform === 'combined' ? undefined : platform)
+    assert.strictEqual(Object.hasOwn(sent, 'tasks'), platform !== 'hanprint')
+    assert.strictEqual(Object.hasOwn(sent, 'hp'), platform !== 'zentao')
+    assert.deepStrictEqual(sent.workWindow, { ...workConfig, startTime: '08:30', endTime: '10:30', crossDay: false })
+  }
 })
 
 await test('保底超过可用时段时，预览和正式提交均在平台查询前停止', async () => {
@@ -1821,6 +1864,49 @@ if (gitOk()) {
     roots: [],
     identities: [{ name: 'Me', email: 'me@corp.com' }],
     hanprint: { baseUrl: 'http://hp.example', clientId: '1', account: '21290', password: 'secret' },
+  })
+
+  await test('汉印独立计划从本平台选任务，只有唯一的旧禅道绑定可作默认值', async () => {
+    const projects = HP_PROJECTS.map((project) => ({ ...project, id: `independent-${project.id}` }))
+    const payload = { platform: 'hanprint', date: pastDayStr, startTime: '09:00', endTime: '10:00', projects }
+    const originalGroups = hpSvc.getGroups
+    const originalZentao = ztSvc.ensureClient
+    let zentaoRequests = 0
+    hpSvc.getGroups = async () => [
+      ...(await originalGroups()),
+      { type: 1, typeName: '行政事务', projectId: 'internal', projectName: '日常事务', tasks: [{ Key: '66', Name: '整理资料' }] },
+    ]
+    ztSvc.ensureClient = async () => { zentaoRequests++; throw new Error('不应访问禅道') }
+    try {
+      assert.strictEqual(store.load().zentao.pwdConfigured, false)
+      fill.bindProject(projects[0].id, 66, '旧禅道任务')
+      const first = await fill.plan(payload)
+      assert.strictEqual(first.tasks.length, 0)
+      assert.strictEqual(first.ztError, '')
+      assert.strictEqual(first.dayProjects[0].taskName, '任务A')
+      assert.deepStrictEqual(first.hpUnmatched, [projects[1].id])
+      assert.deepStrictEqual(first.hpItems, [])
+      const administrative = first.hpTaskOptions.find((task) => task.typeName === '行政事务')
+      assert.strictEqual(administrative.projectName, '日常事务')
+      const { taskId, taskName, taskKey } = administrative
+      fill.bindProject(projects[1].id, taskId, taskName, 'hanprint', taskKey)
+      assert.strictEqual(fill.listBindings('hanprint')[projects[1].id].taskKey, taskKey)
+      const zentaoPlan = await fill.plan({ ...payload, platform: 'zentao', reuse: true })
+      assert.strictEqual(zentaoPlan.reused, false)
+      assert.deepStrictEqual(zentaoPlan.hpTaskOptions, [])
+      const second = await fill.plan({ ...payload, reuse: true })
+      assert.strictEqual(second.reused, true)
+      assert.deepStrictEqual(second.hpItems.map((item) => [item.ProjectType, item.TaskId, item.Percent]), [[3, '66', 50], [1, '66', 50]])
+      fill.unbindProject(projects[0].id, 'hanprint')
+      const third = await fill.plan({ ...payload, reuse: true })
+      assert.strictEqual(third.dayProjects[0].taskId, null)
+      assert.strictEqual(fill.listBindings()[projects[0].id].taskId, 66)
+      assert.strictEqual(zentaoRequests, 0)
+    } finally {
+      hpSvc.getGroups = originalGroups
+      ztSvc.ensureClient = originalZentao
+      fill.unbindProject(projects[0].id)
+    }
   })
 
   await test('plan 端到端：有提交的项目保底 0.5h（不再被抹成 0，汉印占比 50/50）', async () => {
@@ -2239,6 +2325,22 @@ await test('records：单任务/单日失败不阻断整体，错误按平台回
   assert.strictEqual(r.hp.records.length, 0)
   fill.unbindProject('recA')
   fill.unbindProject('recB')
+})
+
+await test('records：独立查询只访问指定平台', async () => {
+  const date = '2026-10-14'
+  const { ztQueried, hpQueried } = stubRecordClients({
+    hpByDate: { [date]: [{ Id: 14, ProjectType: 1, TaskId: 'task-id', WorkDate: date, Percent: 100 }] },
+  })
+  const hp = await fill.records({ platform: 'hanprint', date, days: 1 })
+  assert.deepStrictEqual(hp.zt, { error: '', records: [] })
+  assert.strictEqual(hp.hp.records[0].taskId, 'task-id')
+  assert.deepStrictEqual(ztQueried, [])
+  assert.deepStrictEqual(hpQueried, [date])
+  const zt = await fill.records({ platform: 'zentao', date, days: 1 })
+  assert.deepStrictEqual(zt.hp, { error: '', records: [] })
+  assert.ok(ztQueried.length > 0)
+  assert.deepStrictEqual(hpQueried, [date])
 })
 
 await test('records：平台未配置时只回报提示，不抛异常也不发起查询', async () => {

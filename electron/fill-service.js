@@ -1,5 +1,5 @@
 /**
- * 一键填报 —— Git 提交 → 工时计划 → 禅道任务工时
+ * 一键填报 —— Git 提交 → 工时计划 → 汉印或禅道工时
  *
  * 按工作窗口计算总量，按各项目提交数估算份额。提交时间仅用于筛选日期和排序。
  */
@@ -239,39 +239,61 @@ async function collectTimedCommits(projects, { date, identities }) {
   return all.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
 }
 
-// ─── 项目 ↔ 禅道任务绑定（userData/fill-bindings.json，绑定一次长期生效） ───
+// ─── 项目与各平台的任务绑定 ───
 
-function bindingsFile() {
-  return path.join(app.getPath('userData'), 'fill-bindings.json')
+function bindingsFile(platform) {
+  const filename = platform === 'hanprint' ? 'fill-hanprint-bindings.json' : 'fill-bindings.json'
+  return path.join(app.getPath('userData'), filename)
 }
 
-function listBindings() {
+function listBindings(platform) {
   try {
-    return JSON.parse(fs.readFileSync(bindingsFile(), 'utf8')) || {}
+    const map = JSON.parse(fs.readFileSync(bindingsFile(platform), 'utf8')) || {}
+    return platform === 'hanprint' ? (map[submissionScope().hanprint] || {}) : map
   } catch {
     return {}
   }
 }
 
-function saveBindings(map) {
-  const file = bindingsFile()
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(map, null, 2), { encoding: 'utf8', mode: 0o600 })
+function saveBindings(map, platform) {
+  const file = bindingsFile(platform)
+  if (platform === 'hanprint') {
+    let scopes
+    try { scopes = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      scopes = {}
+    }
+    scopes[submissionScope().hanprint] = map
+    map = scopes
+  }
+  writeHistoryFile(file, map)
 }
 
-function bindProject(projectId, taskId, taskName) {
+function bindProject(projectId, taskId, taskName, platform, taskKey) {
   if (!projectId) throw new Error('缺少项目 ID')
-  if (!taskId) throw new Error('缺少禅道任务 ID')
-  const map = listBindings()
-  map[String(projectId)] = { taskId: Number(taskId), taskName: String(taskName || ''), boundAt: new Date().toISOString() }
-  saveBindings(map)
-  return map[String(projectId)]
+  fillPlatform(platform)
+  const isHanprint = platform === 'hanprint'
+  if (!taskId || (isHanprint && !taskKey)) throw new Error(isHanprint ? '缺少汉印任务' : '缺少禅道任务 ID')
+  const map = listBindings(platform)
+  const binding = {
+    taskId: isHanprint ? String(taskId) : Number(taskId),
+    taskName: String(taskName || ''),
+    boundAt: new Date().toISOString(),
+    ...(isHanprint && { taskKey: String(taskKey) }),
+  }
+  map[String(projectId)] = binding
+  saveBindings(map, platform)
+  return binding
 }
 
-function unbindProject(projectId) {
-  const map = listBindings()
-  delete map[String(projectId)]
-  saveBindings(map)
+function unbindProject(projectId, platform) {
+  if (!projectId) throw new Error('缺少项目 ID')
+  fillPlatform(platform)
+  const map = listBindings(platform)
+  // 汉印明确解除绑定后不再套用旧禅道绑定作为初始建议。
+  if (platform === 'hanprint') map[String(projectId)] = null
+  else delete map[String(projectId)]
+  saveBindings(map, platform)
   return true
 }
 
@@ -323,6 +345,32 @@ function buildSubmitTasks(planned, ztTasks, date, efforts = {}) {
 const HP_PERCENT_STEP = 5
 const HP_PERCENT_SLOTS = 100 / HP_PERCENT_STEP
 
+function hpTaskKey(type, projectId, taskId) {
+  return JSON.stringify([Number(type), String(projectId ?? ''), String(taskId ?? '')])
+}
+
+function hpEntryKey(item) {
+  return hpTaskKey(item.ProjectType, item.ProjectId, item.TaskId)
+}
+
+/** 早期接口/留痕可能缺项目 ID，只有类型和任务能唯一确定项目时才回退匹配。 */
+function hpRecordKeyFor(rows) {
+  const projectsByTask = new Map()
+  for (const item of rows) {
+    if (item.ProjectId == null || item.ProjectId === '') continue
+    const task = hpTaskKey(item.ProjectType, '', item.TaskId)
+    if (!projectsByTask.has(task)) projectsByTask.set(task, new Set())
+    projectsByTask.get(task).add(hpEntryKey(item))
+  }
+  return (item) => {
+    if (item.ProjectId != null && item.ProjectId !== '') return hpEntryKey(item)
+    const task = hpEntryKey(item)
+    const keys = projectsByTask.get(task)
+    if (keys?.size > 1) return null
+    return keys ? keys.values().next().value : task
+  }
+}
+
 function hpAllocationError(count) {
   return count > HP_PERCENT_SLOTS
     ? `汉印每个有工时的任务至少占 ${HP_PERCENT_STEP}%，本次 ${count} 项超过 ${HP_PERCENT_SLOTS} 项，请减少勾选后再提交。`
@@ -359,12 +407,11 @@ function allocateHpPercentages(weights, total) {
  */
 function buildHpItems(tasks, groups, date) {
   const total = round2((tasks || []).reduce((s, t) => s + (t.consumed || 0), 0))
-  if (!(total > 0) || !Number.isFinite(total)) return { items: [], unmatched: [], zeroSkipped: 0 }
   const list = []
   const unmatched = []
   for (const t of tasks || []) {
     const group = (groups || []).find(
-      (g) => g.type === 3 && (g.tasks || []).some((x) => String(x.Key) === String(t.taskId)),
+      (g) => Number(g.type) === 3 && (g.tasks || []).some((x) => String(x.Key) === String(t.taskId)),
     )
     if (!group) {
       unmatched.push(t.taskId)
@@ -374,6 +421,11 @@ function buildHpItems(tasks, groups, date) {
     const consumed = Number(t.consumed) || 0
     list.push({ group, task, consumed })
   }
+  return allocateHpItems(list, unmatched, total, date)
+}
+
+function allocateHpItems(list, unmatched, total, date) {
+  if (!(total > 0) || !Number.isFinite(total)) return { items: [], unmatched: [], zeroSkipped: 0 }
   const kept = list.filter((item) => item.consumed > 0)
   const zeroSkipped = list.length - kept.length
   if (!kept.length) return { items: [], unmatched, zeroSkipped }
@@ -415,13 +467,67 @@ function buildHpItems(tasks, groups, date) {
   return { items, unmatched, zeroSkipped }
 }
 
-// ─── 编排：生成工时计划 / 提交禅道 ───
+/** 优先采用汉印绑定；旧禅道绑定只在唯一命中汉印的软件项目任务时作默认值。 */
+function hanprintPlanBindings(projects, groups) {
+  const stored = listBindings('hanprint')
+  const legacy = listBindings()
+  const options = new Map()
+  const legacyKeys = new Map()
+  for (const group of groups) {
+    for (const task of group.tasks || []) {
+      if (task.Key == null || task.Key === '') continue
+      const taskId = String(task.Key)
+      const taskKey = hpTaskKey(group.type, group.projectId, taskId)
+      const option = { taskKey, taskId, taskName: task.Name, projectName: group.projectName, typeName: group.typeName }
+      options.set(taskKey, { group, task, option })
+      if (Number(group.type) === 3) {
+        const previous = legacyKeys.get(taskId)
+        legacyKeys.set(taskId, previous === undefined || previous === taskKey ? taskKey : null)
+      }
+    }
+  }
+  const bindings = {}
+  for (const project of projects) {
+    const id = String(project.id)
+    const taskKey = Object.hasOwn(stored, id) ? stored[id]?.taskKey : legacyKeys.get(String(legacy[id]?.taskId))
+    const entry = options.get(taskKey)
+    if (entry) bindings[id] = entry.option
+  }
+  return { bindings, options }
+}
+
+function buildIndependentHpItems(planned, options, date) {
+  const entries = new Map()
+  const unmatched = []
+  for (const project of planned) {
+    const entry = options.get(project.taskKey)
+    if (!entry) {
+      unmatched.push(project.projectId)
+      continue
+    }
+    const consumed = project.hours + (entries.get(project.taskKey)?.consumed || 0)
+    entries.set(project.taskKey, { ...entry, consumed })
+  }
+  if (unmatched.length) return { items: [], unmatched, zeroSkipped: 0 }
+  const total = round2(planned.reduce((sum, project) => sum + project.hours, 0))
+  return allocateHpItems([...entries.values()], unmatched, total, date)
+}
+
+// ─── 编排：生成工时计划与提交 ───
+
+const FILL_PLATFORMS = ['hanprint', 'zentao']
+
+function fillPlatform(platform) {
+  if (platform == null) return null
+  if (!FILL_PLATFORMS.includes(platform)) throw new Error('不支持的工时平台')
+  return platform
+}
 
 /**
  * 当天采集结果缓存：切换所选项目时复用（不重复跑 git / 禅道 / 汉印接口）。
  * 只缓存「原始数据」，工时与占比每次按所选子集重新计算。
  */
-let rawCache = null
+const rawCache = new Map()
 
 /** 仓库路径规范化（Windows 大小写不敏感），用于缓存签名 */
 function repoKey(p) {
@@ -430,26 +536,24 @@ function repoKey(p) {
 }
 
 function projectsSignature(projects) {
-  const keys = []
-  for (const p of projects || []) for (const r of p.repos || []) keys.push(repoKey(r))
-  return keys.sort().join('|')
+  return projects.map((p) => [String(p.id), p.name, p.repos.map(repoKey).sort()])
 }
 
 /**
  * 采集当天原始数据：本人提交 + 禅道我的任务 + 各绑定任务的当日已有工时 + 汉印任务字典/当日记录。
  * 容错口径与旧实现一致：禅道/汉印任一失败都不阻断计划，只回报错误文本。
  */
-async function collectRaw({ date, projects, cfg, identities, win, signature }) {
+async function collectRaw({ date, projects, cfg, identities, win, signature, platform }) {
   const identitiesMissing = !identities.length
   const commits = identitiesMissing ? [] : await collectTimedCommits(projects, { date, identities })
-  const bindings = listBindings()
-
-  const zentaoConfigured = !!(cfg.zentao && cfg.zentao.baseUrl && cfg.zentao.account && store.getZentaoPwd())
+  const queryZentao = platform !== 'hanprint'
+  const zentaoConfigured = queryZentao && cfg.zentao?.baseUrl && cfg.zentao.account && store.getZentaoPwd()
   let ztTasks = []
   let ztTaskOptions = []
   let ztError = ''
   const ztEfforts = {}
   if (zentaoConfigured) {
+    const bindings = listBindings()
     try {
       ztTasks = await zentao.ensureClient().then((c) => c.myTasks())
     } catch (e) {
@@ -471,7 +575,7 @@ async function collectRaw({ date, projects, cfg, identities, win, signature }) {
         ztEfforts[String(taskId)] = { count: today.length, consumed: round2(today.reduce((s, e) => s + e.consumed, 0)), records: today }
       } catch (e) { ztError = `已有工时查询失败：${e.message || e}` }
     }))
-  } else {
+  } else if (queryZentao) {
     ztError = '禅道未配置：请到「设置 → 一键填报」填写地址、账号与密码'
   }
 
@@ -479,23 +583,33 @@ async function collectRaw({ date, projects, cfg, identities, win, signature }) {
   let hpExisting = []
   let hpReady = false
   let hpError = ''
-  const hanprintConfigured = !!(cfg.hanprint && cfg.hanprint.baseUrl && cfg.hanprint.account && store.getHanprintPwd())
+  const queryHanprint = platform !== 'zentao'
+  const hanprintConfigured = queryHanprint && cfg.hanprint?.baseUrl && cfg.hanprint.account && store.getHanprintPwd()
   if (hanprintConfigured) {
     try {
       hpGroups = await hanprint.getGroups()
       hpReady = true
       hpExisting = (await hanprint.ensureClient().then((c) => c.getByDate(date)))
         .filter((r) => r && r.ProjectType !== -2)
-        .map((r) => ({ id: r.Id, taskId: String(r.TaskId), taskName: String(r.TaskName || ''), percent: Number(r.Percent || 0) }))
+        .map((r) => ({
+          id: r.Id,
+          taskId: String(r.TaskId),
+          taskKey: hpEntryKey(r),
+          taskName: String(r.TaskName || ''),
+          projectType: r.ProjectType ?? null,
+          projectId: r.ProjectId == null || r.ProjectId === '' ? null : String(r.ProjectId),
+          percent: Number(r.Percent || 0),
+        }))
     } catch (e) {
       hpError = (e && e.message) || String(e)
     }
-  } else {
-    hpError = '汉印未配置：将只填报禅道工时（可到「设置 → 一键填报」配置汉印账号）'
+  } else if (queryHanprint) {
+    hpError = '汉印未配置，请到「设置 → 一键填报」配置汉印账号'
   }
 
   return {
     signature,
+    platform,
     date,
     win,
     commits,
@@ -518,7 +632,9 @@ async function collectRaw({ date, projects, cfg, identities, win, signature }) {
  * - 禅道汇总 / 汉印条目只覆盖所选子集
  */
 function buildPlanResult({ raw, projects, selectedInput }) {
-  const bindings = listBindings()
+  const hanprintOnly = raw.platform === 'hanprint'
+  const hpPlan = hanprintOnly ? hanprintPlanBindings(projects, raw.hpGroups) : null
+  const bindings = hpPlan ? hpPlan.bindings : listBindings()
   const commits = raw.commits || []
   const allIds = [...new Set(commits.map((c) => String(c.projectId)))]
   // selectedIds 为 null = 用户从未手动选择过 → 默认勾选「当天有提交的全部项目」
@@ -542,6 +658,7 @@ function buildPlanResult({ raw, projects, selectedInput }) {
     const binding = bindings[String(p.projectId)]
     p.taskId = binding ? binding.taskId : null
     p.taskName = binding ? binding.taskName : ''
+    if (hanprintOnly) p.taskKey = binding ? binding.taskKey : ''
   }
   const dayProjects = dayPlanned.map((p) => {
     const id = String(p.projectId)
@@ -552,13 +669,14 @@ function buildPlanResult({ raw, projects, selectedInput }) {
       work: p.work,
       taskId: p.taskId,
       taskName: p.taskName,
+      ...(hanprintOnly && { taskKey: p.taskKey }),
       selected: selSet.has(id),
       // 未选择的项目不显示工时：勾选后会按新的子集重新分配
       hours: selSet.has(id) ? (hoursOf.has(id) ? hoursOf.get(id) : 0) : null,
     }
   })
 
-  const tasks = buildSubmitTasks(planned, raw.ztTasks, raw.date, raw.ztEfforts)
+  const tasks = hanprintOnly ? [] : buildSubmitTasks(planned, raw.ztTasks, raw.date, raw.ztEfforts)
   for (const t of tasks) {
     const existing = raw.ztEfforts[String(t.taskId)]
     if (existing) t.existingToday = existing
@@ -579,11 +697,15 @@ function buildPlanResult({ raw, projects, selectedInput }) {
     .filter((p) => allIds.includes(String(p.id)) && !boundProjects[String(p.id)])
     .map((p) => ({ id: p.id, name: p.name }))
 
-  const built = raw.hpReady
-    ? buildHpItems(tasks, raw.hpGroups, raw.date)
-    : { items: [], unmatched: [], zeroSkipped: 0 }
+  let built = { items: [], unmatched: [], zeroSkipped: 0 }
+  if (raw.hpReady) {
+    built = hanprintOnly
+      ? buildIndependentHpItems(planned, hpPlan.options, raw.date)
+      : buildHpItems(tasks, raw.hpGroups, raw.date)
+  }
 
   return {
+    platform: raw.platform,
     date: raw.date,
     timeAllocationError,
     workConfig: { lunchStart: raw.win.lunchStart, lunchEnd: raw.win.lunchEnd },
@@ -603,6 +725,7 @@ function buildPlanResult({ raw, projects, selectedInput }) {
     ztTaskOptions: raw.ztTaskOptions && raw.ztTaskOptions.length ? raw.ztTaskOptions : raw.ztTasks,
     ztError: raw.ztError,
     hpItems: built.items,
+    hpTaskOptions: hpPlan ? [...hpPlan.options.values()].map((entry) => entry.option) : [],
     hpUnmatched: built.unmatched,
     hpZeroSkipped: built.zeroSkipped,
     hpAllocationError: built.allocationError || '',
@@ -632,10 +755,13 @@ async function plan(payload) {
   }
 
   const cfg = store.load()
+  const platform = fillPlatform(payload.platform)
+  const scope = submissionScope(cfg)
   const identities = cfg.identities || []
   const selectedInput = Array.isArray(payload.selectedIds) ? payload.selectedIds.map(String) : null
-  const signature = `${date}||${projectsSignature(projects)}||${identities.map((i) => `${i.name || ''}<${i.email || ''}>`).join(',')}`
-  const reused = !!payload.reuse && !!rawCache && rawCache.signature === signature
+  const signature = JSON.stringify([date, platform, platform ? scope[platform] : scope, projectsSignature(projects), identities])
+  const cached = rawCache.get(platform)
+  const reused = !!payload.reuse && cached?.signature === signature
 
   // 总工时区间 = 页面填写的实际上班时间 → 终点（显式填写优先，否则取点击生成报告的
   // 当前时刻）；git 提交时刻只用于收集内容与计数，故区间不影响采集，复用采集时也按本次
@@ -661,17 +787,17 @@ async function plan(payload) {
   let raw
   if (reused) {
     // 复用采集结果，但区间按本次入参覆盖（缓存里的 win 只记录首次生成时的区间）
-    raw = { ...rawCache, win }
+    raw = { ...cached, win }
   } else {
-    raw = await collectRaw({ date, projects, cfg, identities, win, signature })
-    rawCache = raw
+    raw = await collectRaw({ date, projects, cfg, identities, win, signature, platform })
+    rawCache.set(platform, raw)
   }
 
   return { ...buildPlanResult({ raw, projects, selectedInput }), reused }
 }
 
 /**
- * 提交工时（双平台，已提交过则更新覆盖）。payload: { date, tasks: [{ taskId, rows }], dryRun, hp?: { items } }
+ * 提交工时（已提交过则更新覆盖）。platform 省略时沿用双平台联报。
  * - 禅道：逐任务查询当日已有工时记录，本次行依次复用已有记录 ID（表单键=effortID →
  *   更新覆盖）；行数超过已有记录时，多出的行按行号键追加（同 KnowMore 行为）
  * - 汉印：GetByDate 取当日已填记录，TaskId 匹配的条目带原 Id 提交（更新占比）；
@@ -680,11 +806,15 @@ async function plan(payload) {
  * - 日期必须与所有工时行一致；写入前刷新剩余工时与已有记录，任一查询失败即停止
  */
 async function submitCore(payload, platformScope) {
-  const { date, tasks, dryRun, hp } = payload || {}
+  const { date, dryRun } = payload || {}
+  const platform = fillPlatform(payload?.platform)
+  const submitZentao = platform !== 'hanprint'
+  const submitHanprint = platform !== 'zentao'
+  const tasks = submitZentao ? payload?.tasks : []
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
     throw new Error('请选择有效的填报日期')
   }
-  if (!Array.isArray(tasks) || !tasks.length) throw new Error('没有可提交的工时数据')
+  if (submitZentao && (!Array.isArray(tasks) || !tasks.length)) throw new Error('没有可提交的禅道工时数据')
   const taskIds = new Set()
   for (const t of tasks) {
     if (!t.taskId || !Array.isArray(t.rows) || !t.rows.length) throw new Error('任务数据不完整（缺少 taskId 或工时行）')
@@ -699,12 +829,15 @@ async function submitCore(payload, platformScope) {
   if (payload.workWindow) {
     const { startTime, endTime, crossDay, lunchStart, lunchEnd } = payload.workWindow
     const total = tasks.flatMap(t => t.rows).reduce((sum, row) => sum + row.consumed, 0)
+    const hours = windowHours(payload.workWindow)
     if (![startTime, endTime, lunchStart, lunchEnd].every(validHM) || typeof crossDay !== 'boolean'
-      || total !== windowHours(payload.workWindow)) {
+      || hours <= 0 || (submitZentao && total !== hours)) {
       throw new Error('填报合计与工作时段不一致，请重新生成计划。本次未写入')
     }
   }
+  const hp = submitHanprint ? payload.hp : null
   const hpItems = hp && Array.isArray(hp.items) ? hp.items.filter((it) => Number(it.Percent) > 0).map((it) => ({ ...it, Id: 0 })) : []
+  if (platform === 'hanprint' && !hpItems.length) throw new Error('没有可提交的汉印工时数据')
   if (hpItems.some((it) => it.WorkDate !== date)) throw new Error('汉印工时日期与填报日期不一致')
   if (hpItems.length && (hpItems.some((it) => !Number.isFinite(Number(it.Percent)) || Number(it.Percent) > 100) || round2(hpItems.reduce((sum, it) => sum + Number(it.Percent), 0)) !== 100)) {
     throw new Error('汉印本次占比合计必须为 100%，请重新生成填报计划；本次未写入')
@@ -712,16 +845,17 @@ async function submitCore(payload, platformScope) {
   if (hpItems.some((item) => Number(item.Percent) % HP_PERCENT_STEP !== 0)) {
     throw new Error(`汉印占比必须按 ${HP_PERCENT_STEP}% 划分，请重新生成填报计划；本次未写入`)
   }
-  if (new Set(hpItems.map((it) => String(it.TaskId))).size !== hpItems.length) throw new Error('汉印同一任务存在重复条目，请重新生成填报计划；本次未写入')
+  if (hpItems.some((item) => item.TaskId == null || item.TaskId === '')) throw new Error('缺少汉印任务 ID，请重新生成填报计划；本次未写入')
+  if (new Set(hpItems.map(hpEntryKey)).size !== hpItems.length) throw new Error('汉印同一任务存在重复条目，请重新生成填报计划；本次未写入')
   const history = readFillLog().filter((entry) => entry && !entry.dryRun && entry.date === date && entry.payload)
   // 分项进度：逐任务/汉印记录已写入的结果，失败时随错误带出（fill-log 分项留痕的数据源）
   const progress = { tasks: [], hp: null, stage: 'prepare' }
   // 预览时带出的「本次未包含、提交会清理」的旧工时，渲染层据此提示；正式提交走确认后删除
   let previewLeftovers = []
   try {
-    const client = await zentao.ensureClient()
-    progress.stage = 'zentao-query'
-    const latestTasks = await client.myTasks()
+    if (submitZentao) progress.stage = 'zentao-query'
+    const client = submitZentao ? await zentao.ensureClient() : null
+    const latestTasks = client ? await client.myTasks() : []
     const prepared = []
     // 所有查询在写入前完成；不能把查询失败当成「没有记录」。
     for (const t of tasks) {
@@ -749,7 +883,7 @@ async function submitCore(payload, platformScope) {
     // 旧工时归属：只按本工具留痕的工作内容与工时精确匹配，不猜测记录归属。
     // 本次未包含但平台仍有本工具写入的工时 → 预览只提示；正式提交需用户确认后先删除再写入。
     const previous = new Map()
-    for (const entry of history) {
+    for (const entry of submitZentao ? history : []) {
       if (entry.platformScope && entry.platformScope.zentao !== platformScope.zentao) continue
       const written = new Set((entry.tasks || []).map((t) => String(t.taskId)))
       for (const task of entry.payload.tasks || []) {
@@ -772,31 +906,34 @@ async function submitCore(payload, platformScope) {
         effortIds: owned.map((row) => row.id),
       })
     }
-    // 汉印旧记录归属：只认本工具成功写入（整批 add 成功）的条目，按任务 + 类型 + 占比精确匹配
-    const hpPrevious = new Map()
-    for (const entry of history) {
-      if (entry.platformScope && entry.platformScope.hanprint !== platformScope.hanprint) continue
-      if (!entry.hp || !entry.hp.sent || entry.hp.error) continue
-      const items = entry.payload.hp && Array.isArray(entry.payload.hp.items) ? entry.payload.hp.items : []
-      for (const item of items) {
-        if (Number(item.Percent) <= 0) continue
-        const key = `${String(item.TaskId)}|${Number(item.ProjectType)}|${Number(item.Percent)}`
-        hpPrevious.set(key, (hpPrevious.get(key) || 0) + 1)
-      }
-    }
     let hpClient = null
     let hpUpdated = 0
     const hpLeftovers = []
-    const hadHp = history.some((entry) => entry.hp && entry.hp.sent && (!entry.platformScope || entry.platformScope.hanprint === platformScope.hanprint))
-    if (hpItems.length || hadHp) {
+    const hpHistory = submitHanprint ? history.filter((entry) => entry.hp?.sent
+      && (!entry.platformScope || entry.platformScope.hanprint === platformScope.hanprint)) : []
+    if (hpItems.length || hpHistory.length) {
+      progress.stage = 'hanprint-query'
+      if (submissionScope().hanprint !== platformScope.hanprint) throw new Error('汉印账号已切换，请重新生成填报计划')
       hpClient = await hanprint.ensureClient()
       const saved = (await hpClient.getByDate(date)).filter((r) => r && r.ProjectType !== -2)
+      // 只有本工具写入成功且类型、项目、任务、占比吻合，才允许确认删除旧记录。
+      const previouslyWritten = hpHistory.filter((entry) => !entry.hp.error).flatMap((entry) => entry.payload.hp?.items || [])
+      const recordKey = hpRecordKeyFor([...hpItems, ...saved, ...previouslyWritten])
+      const quota = new Map()
+      for (const item of previouslyWritten) {
+        const key = recordKey(item)
+        if (key === null || Number(item.Percent) <= 0) continue
+        const signature = `${key}|${Number(item.Percent)}`
+        quota.set(signature, (quota.get(signature) || 0) + 1)
+      }
       const matched = new Set()
       // 更新已有报工时平台会校验归属；不带本人归属字段会被判成「修改其他人的报工记录」
       // （2026-11-05 真实平台实测）。匹配到的记录一定来自当前账号的 GetByDate，原样带回。
       const OWNER_FIELDS = ['UserId', 'UserNo', 'UserName', 'DepartId', 'DepartName']
       for (const item of hpItems) {
-        const hit = saved.find((s) => String(s.TaskId) === String(item.TaskId) && !matched.has(s))
+        const key = recordKey(item)
+        const candidates = key === null ? [] : saved.filter((row) => !matched.has(row) && recordKey(row) === key)
+        const hit = candidates.find((row) => hpEntryKey(row) === hpEntryKey(item)) || candidates[0]
         if (hit) {
           item.Id = hit.Id
           for (const field of OWNER_FIELDS) {
@@ -807,14 +944,17 @@ async function submitCore(payload, platformScope) {
         }
       }
       const leftover = saved.filter((item) => !matched.has(item) && Number(item.Percent) > 0)
-      const quota = new Map(hpPrevious)
       const foreignHp = []
       for (const item of leftover) {
-        const key = `${String(item.TaskId)}|${Number(item.ProjectType)}|${Number(item.Percent)}`
+        const taskKey = recordKey(item)
+        const key = `${taskKey}|${Number(item.Percent)}`
         const remain = quota.get(key) || 0
         if (remain > 0) {
           quota.set(key, remain - 1)
-          hpLeftovers.push({ platform: 'hanprint', taskId: Number(item.TaskId), count: 1, percent: Number(item.Percent), recordIds: [item.Id] })
+          hpLeftovers.push({
+            platform: 'hanprint', taskId: String(item.TaskId), taskKey, projectName: String(item.ProjectName || ''),
+            count: 1, percent: Number(item.Percent), recordIds: [item.Id],
+          })
         } else {
           foreignHp.push(item)
         }
@@ -822,7 +962,8 @@ async function submitCore(payload, platformScope) {
       // 非本工具写入的记录不能删，仍按原有规则拦截
       if (foreignHp.length) {
         const details = foreignHp.map((item) => `#${item.TaskId}（${item.Percent}%）`).join('、')
-        throw new Error(`汉印 ${date} 仍有本次未包含的记录：${details}。直接提交会遗留占比；请重新选中相应项目，或先在汉印核对处理这些记录后再提交。程序不会删除平台记录；本次两个平台均未写入`)
+        const status = platform === 'hanprint' ? '本次未写入汉印' : '本次两个平台均未写入'
+        throw new Error(`汉印 ${date} 仍有本次未包含的记录：${details}。直接提交会遗留占比；请重新选中相应项目，或先在汉印核对处理这些记录后再提交。程序不会删除平台记录；${status}`)
       }
     }
     const results = []
@@ -889,7 +1030,7 @@ async function submitCore(payload, platformScope) {
     let hpResult = null
     if (hpItems.length) {
       progress.stage = 'hanprint'
-      // 禅道已写入后才走汉印：汉印失败不能抛整体异常掩盖禅道成功，以 hpError 回报
+      // 联报时保留之前已完成的禅道结果，单独记录汉印结果。
       try {
         hpResult = await hpClient.add(hpItems, !!dryRun)
         hpResult.updated = hpUpdated
@@ -949,6 +1090,29 @@ function isFailedLog(e) {
   return !!(e && (e.error || (e.hp && e.hp.error)))
 }
 
+function logPlatforms(entry) {
+  const platform = entry.payload?.platform
+  if (FILL_PLATFORMS.includes(platform)) return [platform]
+  const zentaoCount = entry.payload?.tasks?.length || entry.ztTasks || entry.tasks?.length
+  const hanprintCount = entry.payload?.hp?.items?.some((item) => Number(item.Percent) > 0) || entry.hp?.sent || entry.hpSent
+  return FILL_PLATFORMS.filter((key) => key === 'hanprint' ? hanprintCount : zentaoCount)
+}
+
+function logFailedPlatforms(entry) {
+  if (entry.error) return logPlatforms(entry)
+  return entry.hp?.error ? ['hanprint'] : []
+}
+
+function logRetryPlatforms(entry, scope) {
+  const payload = entry.payload
+  if (entry.dryRun || !payload || !isFailedLog(entry)) return []
+  return logFailedPlatforms(entry).filter((platform) => {
+    if (entry.platformScope && entry.platformScope[platform] !== scope[platform]) return false
+    if (platform === 'zentao') return !!entry.error && !!payload.tasks?.length
+    return !!(entry.error || entry.hp?.error) && !!payload.hp?.items?.some((item) => Number(item.Percent) > 0)
+  })
+}
+
 /**
  * 提交记录（渲染层「提交记录」面板数据）：倒序最近 limit 条，不含提交载荷全文
  * （载荷只在主进程按 at 索引取，重新提交用）；resubmittable=失败且有存档载荷。
@@ -972,24 +1136,32 @@ function listLog(limit = 30) {
       }]
     })
   }
+  const scope = submissionScope()
   return all
     .slice(-Math.max(1, Number(limit) || 30))
     .reverse()
-    .map((e) => ({
-      at: e.at,
-      date: e.date,
-      dryRun: !!e.dryRun,
-      tasks: Array.isArray(e.tasks) ? e.tasks : [],
-      // 计划提交的任务总数（失败条目的 tasks 只含已写入项，总数以存档载荷为准）
-      ztTotal: e.payload && Array.isArray(e.payload.tasks) ? e.payload.tasks.length : (Array.isArray(e.tasks) ? e.tasks.length : 0),
-      hp: e.hp || null,
-      ztTasks: e.ztTasks,
-      hpSent: e.hpSent,
-      error: e.error,
-      stage: e.stage,
-      failed: isFailedLog(e),
-      resubmittable: isFailedLog(e) && !e.dryRun && !!(e.payload && Array.isArray(e.payload.tasks) && e.payload.tasks.length),
-    }))
+    .map((e) => {
+      const retryPlatforms = logRetryPlatforms(e, scope)
+      return {
+        at: e.at,
+        date: e.date,
+        dryRun: !!e.dryRun,
+        tasks: Array.isArray(e.tasks) ? e.tasks : [],
+        // 失败条目的 tasks 只含已写入项，总数以存档载荷为准。
+        ztTotal: e.payload?.tasks?.length ?? e.tasks?.length ?? 0,
+        hp: e.hp || null,
+        ztTasks: e.ztTasks,
+        hpSent: e.hpSent,
+        error: e.error,
+        stage: e.stage,
+        failed: isFailedLog(e),
+        platform: e.payload?.platform || null,
+        platforms: logPlatforms(e),
+        failedPlatforms: logFailedPlatforms(e),
+        retryPlatforms,
+        resubmittable: retryPlatforms.length > 0,
+      }
+    })
 }
 
 /** 删除一条提交记录（仅移除留痕，不动已写入平台的工时）：按 at 唯一定位 */
@@ -1010,10 +1182,18 @@ async function resubmit(at, options) {
   if (!entry) throw new Error('没有这条提交记录')
   if (entry.dryRun) throw new Error('预览记录不能重新提交')
   if (!isFailedLog(entry)) throw new Error('该记录已提交成功，无需重新提交')
-  if (!entry.payload || !Array.isArray(entry.payload.tasks) || !entry.payload.tasks.length) {
+  if (!entry.payload) {
     throw new Error('该记录没有存档提交载荷，请在填报页重新提交')
   }
-  const { hp } = entry.payload
+  const requestedPlatform = fillPlatform(options?.platform)
+  const scope = submissionScope()
+  const retryPlatforms = logRetryPlatforms(entry, scope)
+  if (!retryPlatforms.length || (requestedPlatform && !retryPlatforms.includes(requestedPlatform))) {
+    throw new Error('该平台无可重提的失败工时，或账号已切换，请在填报页重新生成')
+  }
+  const platform = requestedPlatform || entry.payload.platform
+    || (retryPlatforms.length === 1 && (entry.hp?.error || logPlatforms(entry).length > 1) ? retryPlatforms[0] : null)
+  const hp = platform === 'zentao' ? null : entry.payload.hp
   let replayHp = hp
   if (Array.isArray(hp?.items)) {
     const positive = hp.items.filter((item) => Number(item.Percent) > 0)
@@ -1028,7 +1208,7 @@ async function resubmit(at, options) {
       replayHp = { ...hp, items: positive.map((item, index) => ({ ...item, Percent: percentages[index] })) }
     }
   }
-  return submit({ ...entry.payload, hp: replayHp, dryRun: false, cleanupLeftovers: !!(options && options.cleanupLeftovers) })
+  return submit({ ...entry.payload, platform, hp: replayHp, dryRun: false, cleanupLeftovers: !!options?.cleanupLeftovers })
 }
 
 /** 本机当天日期（YYYY-MM-DD） */
@@ -1049,11 +1229,17 @@ const RECORD_DAYS = 7
  * - 汉印：基准日往前 days 天的报工（GetByDate 只接受单日），跳过 ProjectType=-2 的删除标记行。
  * 单个任务或单日失败不阻断整体：已取到的记录照常返回，错误按平台汇总回传。
  */
-async function records({ date, days = RECORD_DAYS } = {}) {
+async function records({ date, days = RECORD_DAYS, platform: inputPlatform } = {}) {
   const end = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? String(date) : todayLocal()
   const span = Math.min(31, Math.max(1, Number(days) || RECORD_DAYS))
   const cfg = store.load()
+  const platform = fillPlatform(inputPlatform)
+  const zt = platform === 'hanprint' ? { error: '', records: [] } : await readZentaoRecords(cfg)
+  const hp = platform === 'zentao' ? { error: '', records: [] } : await readHanprintRecords(cfg, end, span)
+  return { date: end, days: span, zt, hp }
+}
 
+async function readZentaoRecords(cfg) {
   const zt = { error: '', records: [] }
   const targets = []
   const seen = new Set()
@@ -1107,7 +1293,10 @@ async function records({ date, days = RECORD_DAYS } = {}) {
   } else {
     zt.error = '禅道未配置，无法读取任务工时'
   }
+  return zt
+}
 
+async function readHanprintRecords(cfg, end, span) {
   const hp = { error: '', records: [] }
   if (cfg.hanprint && cfg.hanprint.baseUrl && cfg.hanprint.account && store.getHanprintPwd()) {
     const failures = []
@@ -1139,11 +1328,14 @@ async function records({ date, days = RECORD_DAYS } = {}) {
     hp.error = '汉印未配置，无法读取报工记录'
   }
 
-  return { date: end, days: span, zt, hp }
+  return hp
 }
 
+let lastFillTime = 0
+
 function localStamp() {
-  const d = new Date()
+  lastFillTime = Math.max(Date.now(), lastFillTime + 1)
+  const d = new Date(lastFillTime)
   const p = (n) => String(n).padStart(2, '0')
   // 带毫秒：同一秒内可能连发多条留痕（失败后立刻重放），秒级时间戳会撞键导致
   // resubmit 匹配到错误的条目；显示层自行截断到秒
@@ -1169,19 +1361,23 @@ async function submit(payload) {
 
 /** 包住 submitCore 做成败留痕（分项结果 + 提交载荷），失败原样抛出。 */
 async function submitLogged(payload) {
-  const { date, dryRun, hp } = payload || {}
-  const tasksIn = Array.isArray(payload && payload.tasks) ? payload.tasks : []
+  const { date, dryRun } = payload || {}
+  const platform = fillPlatform(payload?.platform)
+  const hp = platform === 'zentao' ? null : payload?.hp
+  const tasksIn = platform !== 'hanprint' && Array.isArray(payload?.tasks) ? payload.tasks : []
   const platformScope = submissionScope()
   const archive = {
     date, tasks: tasksIn, hp: hp && Array.isArray(hp.items) ? { items: hp.items } : null,
+    ...(platform && { platform }),
     ...(payload?.workWindow && { workWindow: payload.workWindow }),
   }
   try {
     const r = await submitCore(payload, platformScope)
     if (!dryRun) {
       const sent = hp && Array.isArray(hp.items) ? hp.items.filter((it) => Number(it.Percent) > 0).length : 0
+      const at = localStamp()
       const warning = appendFillLog({
-        at: localStamp(),
+        at,
         platformScope,
         date,
         dryRun: false,
@@ -1194,6 +1390,7 @@ async function submitLogged(payload) {
         payload: archive,
       })
       if (warning) r.historyError = warning
+      else r.logAt = at
     }
     return r
   } catch (e) {
@@ -1204,8 +1401,9 @@ async function submitLogged(payload) {
       if (done > 0) e.message += `（已写入 ${done}/${total} 个禅道任务）`
       // 待用户确认的旧工时清理不是失败：确认后同一动作会重新提交，不在这里留痕免得误导
       if (e.code !== 'leftovers') {
+        const at = localStamp()
         const warning = appendFillLog({
-          at: localStamp(),
+          at,
           platformScope,
           date,
           dryRun: false,
@@ -1218,6 +1416,7 @@ async function submitLogged(payload) {
           raw: prog.raw,
           payload: archive,
         })
+        if (!warning) e.logAt = at
         if (done > 0) e.message += warning ? '，请先到平台核对' : '，可在提交记录中重新提交'
         if (warning && warning !== e.message) e.message += `。本次记录未保存：${warning}`
       }

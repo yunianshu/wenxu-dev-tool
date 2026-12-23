@@ -943,7 +943,7 @@ function registerIpc() {
     })
   }
 
-  // ─── 一键填报模块（Git 提交 → 工时计划 → 禅道任务工时） ───
+  // ─── 一键填报模块（Git 提交 → 工时计划 → 汉印或禅道工时） ───
   // 读某天北森首打卡并换算成上班时间档位：填报页进页面、改日期时自动带出。
   // 复用一键请假的通道；未连接或读不到时由页面沿用默认值，不阻断填报。
   ipcMain.handle('fill:firstCard', async (_e, date) => {
@@ -967,7 +967,7 @@ function registerIpc() {
       return { ok: true, ...(await fillService.submit(payload)) }
     } catch (err) {
       // code/leftovers：本次未包含的旧工时需渲染层确认后带 cleanupLeftovers 重试
-      return { ok: false, error: (err && err.message) || String(err), code: err && err.code, leftovers: err && err.leftovers }
+      return { ok: false, error: (err && err.message) || String(err), code: err && err.code, leftovers: err && err.leftovers, logAt: err && err.logAt }
     }
   })
   // 提交记录（fill-log 留痕摘要）与按记录重新提交（重放存档载荷，已有记录按 ID 更新覆盖）
@@ -982,7 +982,7 @@ function registerIpc() {
     try {
       return { ok: true, ...(await fillService.resubmit(at, options)) }
     } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err), code: err && err.code, leftovers: err && err.leftovers }
+      return { ok: false, error: (err && err.message) || String(err), code: err && err.code, leftovers: err && err.leftovers, logAt: err && err.logAt }
     }
   })
   // 删除一条提交记录（仅移除留痕，已写入平台的工时不受影响）
@@ -1026,15 +1026,21 @@ function registerIpc() {
       return { ok: false, error: (err && err.message) || String(err) }
     }
   })
-  ipcMain.handle('fill:bindings', () => fillService.listBindings())
-  ipcMain.handle('fill:bind', (_e, { projectId, taskId, taskName }) => {
+  ipcMain.handle('fill:bindings', (_e, platform) => fillService.listBindings(platform))
+  ipcMain.handle('fill:bind', (_e, { projectId, taskId, taskName, platform, taskKey }) => {
     try {
-      return { ok: true, binding: fillService.bindProject(projectId, taskId, taskName) }
+      return { ok: true, binding: fillService.bindProject(projectId, taskId, taskName, platform, taskKey) }
     } catch (err) {
       return { ok: false, error: (err && err.message) || String(err) }
     }
   })
-  ipcMain.handle('fill:unbind', (_e, projectId) => ({ ok: fillService.unbindProject(projectId) }))
+  ipcMain.handle('fill:unbind', (_e, projectId, platform) => {
+    try {
+      return { ok: fillService.unbindProject(projectId, platform) }
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) }
+    }
+  })
 
   // ─── DeepSeek Harness（内置 dsh web 服务） ───
   // 状态变化（启动/就绪/崩溃/关闭）经 broadcast 推送，界面无需轮询

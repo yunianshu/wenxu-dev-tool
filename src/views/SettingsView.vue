@@ -230,49 +230,6 @@
       </div>
     </el-card>
 
-    <!-- 一键填报（禅道工时） -->
-    <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>一键填报 · 禅道账号</span></div>
-      </template>
-      <div class="ai-manager">
-        <div class="ai-form">
-          <div class="ai-row">
-            <span class="ai-label">禅道地址</span>
-            <el-input v-model="state.config.zentao.baseUrl" placeholder="如 http://10.11.34.2" style="width: 320px" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">账号</span>
-            <el-input v-model="state.config.zentao.account" placeholder="禅道登录账号" style="width: 320px" autocomplete="off" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">密码</span>
-            <el-input
-              v-model="ztPwdInput"
-              type="password"
-              show-password
-              :placeholder="state.config.zentao.pwdConfigured ? `${state.config.zentao.pwdMasked}（留空保持不变，输入新密码替换）` : '禅道登录密码（未配置）'"
-              style="width: 320px"
-            />
-            <el-button v-if="state.config.zentao.pwdConfigured" size="small" text type="danger" @click="clearZtPwd">
-              <el-icon><Delete /></el-icon>清除密码
-            </el-button>
-          </div>
-        </div>
-        <div class="ai-actions">
-          <el-button type="primary" plain @click="saveConfig">
-            <el-icon style="margin-right: 4px"><Check /></el-icon>保存配置
-          </el-button>
-          <el-button :loading="ztTesting" :disabled="!state.config.zentao.baseUrl || !state.config.zentao.account || (!state.config.zentao.pwdConfigured && !ztPwdInput)" @click="testZentao">
-            <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
-          </el-button>
-          <span v-if="ztTestResult" :class="['ai-result', ztTestResult.ok ? 'ok' : 'err']">
-            {{ ztTestResult.ok ? '登录成功' : `登录失败：${ztTestResult.error}` }}
-          </span>
-        </div>
-      </div>
-    </el-card>
-
     <!-- 一键填报 · 汉印工时账号 -->
     <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
       <template #header>
@@ -318,6 +275,49 @@
           </el-button>
           <span v-if="hpTestResult" :class="['ai-result', hpTestResult.ok ? 'ok' : 'err']">
             {{ hpTestResult.ok ? '登录成功' : `登录失败：${hpTestResult.error}` }}
+          </span>
+        </div>
+      </div>
+    </el-card>
+
+    <!-- 一键填报（禅道工时） -->
+    <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
+      <template #header>
+        <div class="card-header"><span>一键填报 · 禅道账号</span></div>
+      </template>
+      <div class="ai-manager">
+        <div class="ai-form">
+          <div class="ai-row">
+            <span class="ai-label">禅道地址</span>
+            <el-input v-model="state.config.zentao.baseUrl" placeholder="如 http://10.11.34.2" style="width: 320px" />
+          </div>
+          <div class="ai-row">
+            <span class="ai-label">账号</span>
+            <el-input v-model="state.config.zentao.account" placeholder="禅道登录账号" style="width: 320px" autocomplete="off" />
+          </div>
+          <div class="ai-row">
+            <span class="ai-label">密码</span>
+            <el-input
+              v-model="ztPwdInput"
+              type="password"
+              show-password
+              :placeholder="state.config.zentao.pwdConfigured ? `${state.config.zentao.pwdMasked}（留空保持不变，输入新密码替换）` : '禅道登录密码（未配置）'"
+              style="width: 320px"
+            />
+            <el-button v-if="state.config.zentao.pwdConfigured" size="small" text type="danger" @click="clearZtPwd">
+              <el-icon><Delete /></el-icon>清除密码
+            </el-button>
+          </div>
+        </div>
+        <div class="ai-actions">
+          <el-button type="primary" plain @click="saveConfig">
+            <el-icon style="margin-right: 4px"><Check /></el-icon>保存配置
+          </el-button>
+          <el-button :loading="ztTesting" :disabled="!state.config.zentao.baseUrl || !state.config.zentao.account || (!state.config.zentao.pwdConfigured && !ztPwdInput)" @click="testZentao">
+            <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
+          </el-button>
+          <span v-if="ztTestResult" :class="['ai-result', ztTestResult.ok ? 'ok' : 'err']">
+            {{ ztTestResult.ok ? '登录成功' : `登录失败：${ztTestResult.error}` }}
           </span>
         </div>
       </div>

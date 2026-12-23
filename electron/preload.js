@@ -206,10 +206,10 @@ contextBridge.exposeInMainWorld('gitReport', {
   fillZtTasks: () => ipcRenderer.invoke('fill:ztTasks'),
   fillTestLogin: (opts) => ipcRenderer.invoke('fill:testLogin', toPlain(opts)),
   fillHpTest: (opts) => ipcRenderer.invoke('fill:hpTest', toPlain(opts)),
-  fillBindings: () => ipcRenderer.invoke('fill:bindings'),
-  fillBind: (projectId, taskId, taskName) =>
-    ipcRenderer.invoke('fill:bind', { projectId, taskId, taskName }),
-  fillUnbind: (projectId) => ipcRenderer.invoke('fill:unbind', projectId),
+  fillBindings: (platform) => ipcRenderer.invoke('fill:bindings', platform),
+  fillBind: (projectId, taskId, taskName, platform, taskKey) =>
+    ipcRenderer.invoke('fill:bind', { projectId, taskId, taskName, platform, taskKey }),
+  fillUnbind: (projectId, platform) => ipcRenderer.invoke('fill:unbind', projectId, platform),
   // ─── DeepSeek Harness（内置 dsh web 服务） ───
   harnessStatus: () => ipcRenderer.invoke('harness:status'),
   harnessStart: (opts) => ipcRenderer.invoke('harness:start', toPlain(opts)),

@@ -1,6 +1,6 @@
 /**
- * 挂载真实 Vue setup，核对一键填报按北森首打卡自动带出上班时间的状态流转：
- * 进页面带出、手动选择优先、改日期重取、读不到回退默认、过期响应作废。全部使用隔离状态与桩 IPC。
+ * 挂载真实 Vue setup，核对一键填报的独立平台、联报兼容和时间校验。
+ * 全部使用隔离状态与桩 IPC。
  */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -23,7 +23,7 @@ async function main() {
     mod.paths = Module._nodeModulePaths(path.dirname(filename))
     mod.require = id => {
       if (id === 'element-plus') return {
-        ElMessage: Object.fromEntries(['success', 'warning', 'error'].map(kind => [kind, message => { messages.push(message) }])),
+        ElMessage: Object.fromEntries(['success', 'warning', 'error'].map(kind => [kind, message => { messages.push({ kind, message }) }])),
         ElMessageBox: { confirm: () => confirm() },
       }
       if (id.startsWith('.')) {
@@ -45,10 +45,12 @@ async function main() {
   const DAY = '2026-12-03'
   const PREV = '2026-12-02'
   const BLANK = '2026-12-01'
+  const project = { id: 'p1', name: '测试项目', localPath: 'D:/fixtures/project' }
   // 北森侧数据：日期 → 首打卡与主进程换算好的上班时间档位；不在表里的日期视为读不到
   const cards = { [DAY]: { firstCard: '08:47', startTime: '09:00' } }
   const firstCardCalls = []
   const plans = []
+  const recordRequests = []
   const originalWindow = global.window
   const originalDocument = global.document
   global.document = new EventTarget()
@@ -58,7 +60,11 @@ async function main() {
       fillFirstCard: async (date) => { firstCardCalls.push(date); const hit = cards[date]; return hit ? { ok: true, date, ...hit } : offline() },
       fillLog: async () => ({ ok: true, entries: [] }),
       fillBindings: async () => ({}),
-      projectsList: async () => [],
+      fillRecords: async (payload) => {
+        recordRequests.push(payload)
+        return { ok: true, zt: { records: [] }, hp: { records: [] } }
+      },
+      projectsList: async () => [project],
       uiPrefsLoad: async () => ({}),
       uiPrefsSave: async () => ({ ok: true }),
       fillPlan: async (payload) => {
@@ -76,10 +82,15 @@ async function main() {
   const choose = (value) => { setup.startTime.value = value; setup.pickStartTime(value) }
   const settle = async () => { for (let i = 0; i < 4; i++) { await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() } }
   state.config.zentao = { workStart: '08:30', lunchStart: '12:00', lunchEnd: '13:00' }
+  Object.assign(state.config.hanprint, { baseUrl: 'https://example.invalid', account: '汉印测试', pwdConfigured: true })
+  state.config.identities = [{ name: '测试', email: 'test@example.invalid' }]
+  state.discoveredRepos = [{ path: project.localPath }]
   Object.assign(state.fillReport, { date: DAY, startTime: '', startTimePickedFor: '', startTimeAuto: null })
   let app = mount()
   try {
     await settle()
+    assert.equal(setup.platform.value, 'hanprint', '默认打开汉印工时')
+    assert.deepEqual(recordRequests, [], '打开一键填报时不预取平台工时记录')
     assert.deepEqual(firstCardCalls, [DAY], '进页面按填报日期读取北森首打卡')
     assert.equal(setup.startTime.value, '09:00', '首打卡 08:47 带出 09:00')
     assert.equal(setup.startTimeTitle.value, '北森首打卡 08:47', '悬停可见首打卡原值')
@@ -116,6 +127,7 @@ async function main() {
     await setup.generate()
     assert.equal(setup.startTime.value, '13:30')
     assert.equal(plans.at(-1).date, BLANK)
+    assert.equal(plans.at(-1).platform, 'hanprint', '默认生成汉印专用计划')
     assert.equal(plans.at(-1).startTime, '13:30', '生成报告使用带出的上班时间')
     const known = firstCardCalls.length
     await setup.autoStartTime()
@@ -128,8 +140,8 @@ async function main() {
     setup.fillDate.value = PREV
     await new Promise(resolve => setTimeout(resolve, 450))
     assert.equal(plans.length, 0, '日期不同时不混用旧计划与新打卡')
-    assert.equal(state.fillReport.plan.date, BLANK)
-    assert.equal(state.fillReport.plan.rangeStart, '13:30')
+    assert.equal(state.fillReport.plans.hanprint.date, BLANK)
+    assert.equal(state.fillReport.plans.hanprint.rangeStart, '13:30')
     assert.equal(setup.startTime.value, '09:30')
 
     // 请求期间改了日期：旧日期的响应作废
@@ -163,27 +175,154 @@ async function main() {
     assert.equal(setup.startTime.value, '07:30')
     window.gitReport.fillFirstCard = withApi
 
-    Object.assign(state.config.zentao, { baseUrl: 'https://example.invalid', account: '测试', pwdConfigured: true })
     const submissions = []
-    window.gitReport.fillSubmit = async payload => { submissions.push(payload); return { ok: true, results: [] } }
+    let submitResponse = { ok: true, results: [] }
+    window.gitReport.fillSubmit = async payload => { submissions.push(payload); return submitResponse }
     const workConfig = { lunchStart: '12:00', lunchEnd: '13:00' }
-    state.fillReport.plan = {
-      date: PREV, rangeStart: '07:30', rangeEnd: '08:00', crossDay: false, workConfig,
-      tasks: [{ taskId: 42, rows: [{ projectId: 'p1', consumed: 0.5, date: PREV }] }], planned: [{ taskId: 42, hours: 0.5 }],
+    const currentWindow = { date: PREV, rangeStart: '07:30', rangeEnd: '08:00', crossDay: false, workConfig }
+    const hpItem = { ProjectType: 3, ProjectId: 'hp-p1', TaskId: 'hp-42', ProjectName: '汉印项目', TaskName: '汉印任务', Percent: 100, WorkDate: PREV }
+    const hpProject = {
+      projectId: 'p1', projectName: '测试项目', taskId: hpItem.TaskId, taskName: hpItem.TaskName,
+      taskKey: JSON.stringify([hpItem.ProjectType, hpItem.ProjectId, hpItem.TaskId]), hours: 0.5, selected: true,
+    }
+    const boundHpPlan = {
+      ...currentWindow,
+      tasks: [],
+      planned: [hpProject],
+      dayProjects: [hpProject],
+      selectedIds: ['p1'],
+      hpItems: [hpItem],
+      hpTaskOptions: [{ taskId: hpProject.taskId, taskKey: hpProject.taskKey, taskName: hpItem.TaskName, projectName: hpItem.ProjectName }],
+    }
+    const unboundHpProject = { ...hpProject, taskKey: '', taskId: null, taskName: '' }
+    state.fillReport.selectedIdsByPlatform.hanprint = ['p1']
+    state.fillReport.plans.hanprint = { ...boundHpPlan, planned: [unboundHpProject], dayProjects: [unboundHpProject], hpItems: [] }
+    assert.equal(setup.zentaoConfigured.value, false)
+    assert.equal(setup.canSubmit.value, false, '所选项目需关联汉印任务才能提交')
+    const bindingCalls = []
+    window.gitReport.fillBind = async (...args) => {
+      bindingCalls.push(args)
+      return { ok: true, binding: { taskId: hpProject.taskId, taskKey: hpProject.taskKey, taskName: hpItem.TaskName } }
+    }
+    const previousFillPlan = window.gitReport.fillPlan
+    window.gitReport.fillPlan = async (payload) => {
+      plans.push(payload)
+      return { ...boundHpPlan, ok: true }
+    }
+    await setup.openBind(project.id)
+    assert.deepEqual(setup.filteredBindTasks.value.map(task => task.name), [hpItem.TaskName])
+    setup.bindDialog.value.taskId = hpProject.taskKey
+    await setup.doBind()
+    window.gitReport.fillPlan = previousFillPlan
+    assert.deepEqual(bindingCalls, [[project.id, hpProject.taskId, hpItem.TaskName, 'hanprint', hpProject.taskKey]])
+    assert.equal(plans.at(-1).platform, 'hanprint', '关联汉印任务只重算汉印计划')
+    assert.equal(plans.at(-1).reuse, true)
+    assert.equal(setup.canSubmit.value, true, '仅配置汉印即可预览和提交')
+    setup.historyTab.value = 'hanprint'
+    await settle()
+    assert.deepEqual(recordRequests.map(({ date, platform }) => ({ date, platform })), [{ date: PREV, platform: 'hanprint' }])
+
+    submitResponse = { ok: true, results: [], hp: { json: [hpItem] } }
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 1, '汉印预览调用一次填报接口')
+    assert.equal(submissions[0].platform, 'hanprint')
+    assert.equal(submissions[0].dryRun, true)
+    assert.deepEqual(submissions[0].hp.items, [hpItem])
+    assert.deepEqual(submissions[0].tasks || [], [], '汉印预览没有禅道任务')
+    assert.match(setup.previewDialog.value.content, /汉印任务/)
+    assert.doesNotMatch(setup.previewDialog.value.content, /禅道/)
+
+    confirm = async () => {}
+    submitResponse = { ok: true, results: [], hp: { error: '汉印模拟写入失败' } }
+    await setup.submitFill(false)
+    assert.equal(submissions.length, 2)
+    assert.equal(submissions[1].dryRun, false)
+    assert.equal(submissions[1].platform, 'hanprint')
+    assert.ok(!state.fillReport.plans.hanprint.submittedAt, '汉印写入失败时可继续重新提交')
+    assert.notEqual(messages.at(-1).kind, 'success')
+    submitResponse = { ok: true, results: [], hp: { updated: 0, appended: 1 } }
+    await setup.submitFill(false)
+    assert.equal(submissions.length, 3)
+    assert.ok(state.fillReport.plans.hanprint.submittedAt, '汉印写入成功时标记当前计划')
+    assert.equal(messages.at(-1).kind, 'success')
+    const hanprintPlan = state.fillReport.plans.hanprint
+    const originalAccount = state.config.hanprint.account
+    state.config.hanprint.account = '另一个汉印账号'
+    assert.equal(setup.canSubmit.value, false, '切换汉印账号后禁止提交旧草案')
+    state.config.hanprint.account = originalAccount
+
+    Object.assign(state.config.zentao, { baseUrl: 'https://example.invalid', account: '禅道测试', pwdConfigured: true })
+    setup.selectPlatform('zentao')
+    assert.equal(setup.plan.value, null, '禅道页不显示汉印计划')
+    assert.deepEqual(state.fillReport.selectedIdsByPlatform.hanprint, ['p1'])
+    assert.equal(state.fillReport.selectedIdsByPlatform.zentao, null, '禅道不继承汉印项目选择')
+    setup.historyTab.value = 'zentao'
+    await settle()
+    assert.equal(recordRequests.at(-1).platform, 'zentao')
+    assert.ok(recordRequests.slice(0, -1).every(({ platform }) => platform === 'hanprint'), '汉印工作区只查询汉印工时记录')
+
+    const ztTask = { taskId: 42, rows: [{ projectId: 'p1', consumed: 0.5, date: PREV }] }
+    const ztProject = { projectId: 'p1', taskId: 42, hours: 0.5, selected: true }
+    setup.selectPlatform('combined')
+    assert.equal(setup.plan.value, null, '双平台联报有独立草案')
+    await setup.generate()
+    assert.equal(plans.at(-1).platform, undefined, '双平台联报沿用现有接口契约')
+    state.fillReport.selectedIdsByPlatform.combined = ['p1']
+    state.fillReport.plans.combined = {
+      ...currentWindow, tasks: [ztTask], planned: [ztProject], dayProjects: [ztProject], selectedIds: ['p1'], hpItems: [hpItem],
+    }
+    await setup.submitFill(true)
+    assert.equal(submissions.length, 4, '双平台联报可预览')
+    assert.equal(submissions[3].platform, undefined)
+    assert.equal(submissions[3].tasks[0].taskId, ztTask.taskId)
+    assert.deepEqual(submissions[3].hp.items, [hpItem])
+    const logAt = '2026-12-02 08:00:00'
+    submitResponse = { ok: true, logAt, results: [{ taskId: ztTask.taskId, appended: 1 }], hp: { error: '汉印模拟写入失败' } }
+    await setup.submitFill(false)
+    assert.ok(state.fillReport.plans.combined.partialFailure, '联报中的禅道成功、汉印失败需通过记录重试')
+    assert.ok(!state.fillReport.plans.combined.submittedAt)
+    assert.equal(messages.at(-1).kind, 'warning')
+    const retryCalls = []
+    window.gitReport.fillResubmit = async (...args) => {
+      retryCalls.push(args)
+      return { ok: true, results: [], hp: { appended: 1 } }
+    }
+    const retryLog = { at: logAt, date: PREV, resubmittable: true, retryPlatforms: ['hanprint'] }
+    await setup.doResubmit({ ...retryLog, at: '2026-12-02 07:30:00' })
+    assert.ok(state.fillReport.plans.combined.partialFailure, '重试同日其他记录不会修改草案的状态')
+    await setup.doResubmit(retryLog)
+    assert.deepEqual(retryCalls.at(-1), [logAt, { platform: 'hanprint' }], '联报重试不重写已成功的禅道工时')
+    assert.ok(state.fillReport.plans.combined.submittedAt, '重试草案对应的失败记录成功后标记已提交')
+    setup.selectPlatform('hanprint')
+    assert.equal(setup.plan.value, hanprintPlan, '切回汉印保留其计划和提交结果')
+    setup.selectPlatform('zentao')
+
+    submissions.length = 0
+    submitResponse = { ok: true, results: [] }
+    state.fillReport.plans.zentao = {
+      ...currentWindow, tasks: [ztTask], planned: [ztProject],
       timeAllocationError: '所选项目所需时间超过窗口',
     }
     assert.equal(setup.canSubmit.value, false)
     assert.match(setup.buildReportText(), /^草案未通过工时校验/)
     await setup.submitFill(true)
     assert.equal(submissions.length, 0, '窗口不足不能通过预览调用提交')
-    state.fillReport.plan.timeAllocationError = ''
+    state.fillReport.plans.zentao.timeAllocationError = ''
     assert.equal(setup.canSubmit.value, true)
     await setup.submitFill(true)
     assert.equal(submissions.length, 1)
+    assert.equal(submissions[0].platform, 'zentao')
+    assert.equal(submissions[0].hp, undefined, '禅道预览没有汉印条目')
     assert.equal(submissions[0].tasks[0].rows[0].projectId, 'p1', '保留项目归属供主进程记录')
     assert.deepEqual(submissions[0].workWindow, { startTime: '07:30', endTime: '08:00', crossDay: false, ...workConfig })
     let approve
     confirm = () => new Promise(resolve => { approve = resolve })
+    const switchDuringConfirm = setup.submitFill(false)
+    setup.selectPlatform('hanprint')
+    approve()
+    await switchDuringConfirm
+    assert.equal(submissions.length, 1, '确认框期间切换平台不能提交先前平台的工时')
+    setup.selectPlatform('zentao')
     const submitting = setup.submitFill(false)
     setup.fillDate.value = DAY
     assert.equal(setup.canSubmit.value, false, '日期刚切换、首打卡响应前也不可提交旧计划')
@@ -209,12 +348,13 @@ async function main() {
     assert.equal(submissions.length, 1)
     await settle()
     app.unmount(); app = mount()
+    setup.selectPlatform('zentao')
     await new Promise(resolve => setTimeout(resolve, 450))
     assert.equal(plans.length, 1, '修改时段立刻切页，返回后只补算一次')
     assert.equal(plans[0].date, PREV)
     assert.equal(plans[0].startTime, '08:30')
     assert.equal(plans[0].reuse, true)
-    assert.equal(state.fillReport.plan.workConfig.lunchEnd, '13:30')
+    assert.equal(state.fillReport.plans.zentao.workConfig.lunchEnd, '13:30')
     assert.equal(setup.planTimeChanged.value, false)
 
     replies.length = 0
@@ -230,16 +370,16 @@ async function main() {
     await settle()
     let finish
     window.gitReport.fillPlan = () => new Promise(resolve => { finish = resolve })
-    const previous = state.fillReport.plan
+    const previous = state.fillReport.plans.zentao
     const late = setup.generate()
     await settle()
     setup.fillDate.value = BLANK
     finish({ ...previous, ok: true, date: DAY })
     await late
-    assert.equal(state.fillReport.plan, previous, '迟到的其他日期计划不能替换保留的明细')
+    assert.equal(state.fillReport.plans.zentao, previous, '迟到的其他日期计划不能替换保留的明细')
     assert.equal(setup.canSubmit.value, false)
     app.unmount()
-    console.log('一键填报界面自测通过，覆盖打卡、手选、跨日期保护、确认期间切换、午休变化、切页补算和迟到响应。')
+    console.log('一键填报界面自测通过，覆盖汉印与禅道独立提交、联报入口、计划隔离、工时记录、北森首打卡和时间校验。')
   } finally { app.unmount(); global.window = originalWindow; global.document = originalDocument }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

@@ -16,15 +16,16 @@ const hanprint = require('../electron/hanprint-service')
 const date = '2026-09-21'
 let cfg = { zentao: { baseUrl: 'https://zt.example.invalid', account: 'review' }, hanprint: { baseUrl: 'https://hp.example.invalid', account: 'review' } }
 store.load = () => cfg
-let efforts, hpRows, writes, nextId, failWrite, queryGate, hpItemsSent
+let efforts, hpRows, writes, nextId, failWrite, failHpWrite, queryGate, hpItemsSent, zentaoQueries, hanprintQueries
 const logPath = path.join(root, 'fill-log.json')
 function reset() {
   efforts = new Map([[1, []], [2, []]])
-  hpRows = []; writes = []; nextId = 100; failWrite = false; queryGate = null; hpItemsSent = []
+  hpRows = []; writes = []; nextId = 100; failWrite = false; failHpWrite = false; queryGate = null; hpItemsSent = []
+  zentaoQueries = 0; hanprintQueries = 0
   fs.writeFileSync(logPath, '[]')
 }
 zentao.ensureClient = async () => ({
-  myTasks: async () => { if (queryGate) await queryGate; return [{ id: 1, left: 8 }, { id: 2, left: 8 }] },
+  myTasks: async () => { zentaoQueries++; if (queryGate) await queryGate; return [{ id: 1, left: 8 }, { id: 2, left: 8 }] },
   getTaskEfforts: async (id) => (efforts.get(id) || []).map((row) => ({ ...row })),
   recordEfforts: async (id, rows, dryRun) => {
     if (dryRun) return { dryRun: true }
@@ -45,13 +46,14 @@ zentao.ensureClient = async () => ({
   },
 })
 hanprint.ensureClient = async () => ({
-  getByDate: async () => hpRows.map((row) => ({ ...row })),
+  getByDate: async () => { hanprintQueries++; return hpRows.map((row) => ({ ...row })) },
   del: async (id) => {
     const index = hpRows.findIndex((row) => row.Id === id)
     if (index >= 0) hpRows.splice(index, 1)
   },
   add: async (rows, dryRun) => {
     if (dryRun) return { dryRun: true, json: rows }
+    if (failHpWrite) throw new Error('模拟汉印写入失败')
     hpItemsSent.push(rows.map((row) => ({ ...row })))
     writes.push('hp')
     for (const row of rows) {
@@ -188,6 +190,68 @@ async function main() {
     await fill.resubmit(failed.at)
     assert.strictEqual(efforts.get(1).length, 1)
     assert.strictEqual(hpRows.length, 1)
+  })
+  await test('汉印独立提交无需禅道工时，禅道独立提交仍略过已有汉印记录', async () => {
+    const { hp } = payload([1])
+    const hanprintResult = await fill.submit({ platform: 'hanprint', date, hp })
+    assert.deepStrictEqual(hanprintResult.results, [])
+    assert.strictEqual(zentaoQueries, 0)
+    assert.strictEqual(hpRows.length, 1)
+    assert.strictEqual(fill.listLog()[0].at, hanprintResult.logAt)
+    assert.deepStrictEqual(fill.listLog()[0].platforms, ['hanprint'])
+    const queries = hanprintQueries
+    const zentaoResult = await fill.submit({ ...payload([2]), platform: 'zentao' })
+    assert.strictEqual(zentaoResult.hp, null)
+    assert.strictEqual(hanprintQueries, queries)
+    assert.strictEqual(hpRows.length, 1)
+    assert.strictEqual(fill.listLog()[0].platform, 'zentao')
+    assert.deepStrictEqual(writes, ['hp', 'zt:2'])
+  })
+  await test('汉印同任务 ID 跨项目按复合键更新，预览不清理记录', async () => {
+    const item = { ProjectType: 1, TaskId: 'task-guid', WorkDate: date }
+    const items = [{ ...item, ProjectId: 'project-a', Percent: 50 }, { ...item, ProjectId: 'project-b', ProjectName: '独立项目 B', Percent: 50 }]
+    const original = { platform: 'hanprint', date, hp: { items } }
+    await fill.submit(original)
+    const expectedIds = new Map(hpRows.map((row) => [row.ProjectId, row.Id]))
+    await fill.submit({ ...original, hp: { items: [...items].reverse() } })
+    assert.deepStrictEqual(hpItemsSent.at(-1).map((row) => row.Id), [expectedIds.get('project-b'), expectedIds.get('project-a')])
+    const next = { ...original, hp: { items: [{ ...items[0], Percent: 100 }] }, cleanupLeftovers: true }
+    const preview = await fill.submit({ ...next, dryRun: true })
+    assert.strictEqual(preview.logAt, undefined)
+    assert.deepStrictEqual(preview.leftovers[0].recordIds, [expectedIds.get('project-b')])
+    assert.strictEqual(preview.leftovers[0].taskId, 'task-guid')
+    assert.strictEqual(preview.leftovers[0].taskKey, JSON.stringify([1, 'project-b', 'task-guid']))
+    assert.strictEqual(preview.leftovers[0].projectName, '独立项目 B')
+    assert.strictEqual(hpRows.length, 2)
+    assert.strictEqual(writes.length, 2)
+    await fill.submit(next)
+    assert.deepStrictEqual(hpRows.map((row) => [row.Id, row.Percent]), [[expectedIds.get('project-a'), 100]])
+  })
+  await test('合并提交中汉印失败只重试汉印，换账号仍保留失败平台标记', async () => {
+    failHpWrite = true
+    const first = await fill.submit(payload([1]))
+    assert.ok(first.hp.error)
+    assert.deepStrictEqual(writes, ['zt:1'])
+    const failed = fill.listLog()[0]
+    assert.strictEqual(failed.at, first.logAt)
+    assert.deepStrictEqual(failed.failedPlatforms, ['hanprint'])
+    assert.deepStrictEqual(failed.retryPlatforms, ['hanprint'])
+    await assert.rejects(() => fill.resubmit(failed.at, { platform: 'zentao' }), /无可重提/)
+    const previous = cfg
+    try {
+      cfg = { ...cfg, hanprint: { ...cfg.hanprint, account: 'other' } }
+      assert.deepStrictEqual(fill.listLog()[0].failedPlatforms, ['hanprint'])
+      assert.deepStrictEqual(fill.listLog()[0].retryPlatforms, [])
+      await assert.rejects(() => fill.resubmit(failed.at), /账号已切换/)
+    } finally { cfg = previous }
+    const queries = zentaoQueries
+    failHpWrite = false
+    const retry = await fill.resubmit(failed.at)
+    assert.strictEqual(zentaoQueries, queries)
+    assert.deepStrictEqual(writes, ['zt:1', 'hp'])
+    assert.strictEqual(fill.listLog()[0].at, retry.logAt)
+    assert.strictEqual(fill.listLog()[0].platform, 'hanprint')
+    assert.deepStrictEqual(fill.listLog()[0].failedPlatforms, [])
   })
   console.log(`\n结果：${passed} 通过，0 失败（未调用真实平台）`)
 }

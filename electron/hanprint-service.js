@@ -157,6 +157,7 @@ class HanprintClient {
 // ─── 模块级共享客户端 + 任务组短缓存（凭据变化时双双失效） ───
 let shared = null
 let sharedKey = ''
+let pending = null
 let groupsCache = null
 let groupsCacheAt = 0
 const GROUPS_TTL_MS = 60 * 1000
@@ -176,24 +177,33 @@ async function ensureClient(overrides = {}) {
     throw new Error('汉印未配置：请到「设置 → 一键填报」填写汉印地址、工号与密码')
   }
   const key = JSON.stringify([baseUrl, clientId, account, password])
-  if (!shared || sharedKey !== key) {
-    shared = new HanprintClient({ baseUrl, clientId, account, password })
+  if (shared && sharedKey === key) return shared
+  if (pending?.key === key) return pending.promise
+  const promise = (async () => {
+    const client = new HanprintClient({ baseUrl, clientId, account, password })
+    await client.login()
+    shared = client
     sharedKey = key
     groupsCache = null
-    await shared.login()
+    return client
+  })()
+  pending = { key, promise }
+  try {
+    return await promise
+  } finally {
+    if (pending?.promise === promise) pending = null
   }
-  return shared
 }
 
 /** 任务组列表（60s 进程内缓存；force=true 绕过）。空结果不缓存：
  * 瞬时失败得到的不完整分组若按成功缓存 60s，重试也会拿到同样的残缺数据。 */
 async function getGroups(force = false) {
-  if (!force && groupsCache && groupsCache.length && Date.now() - groupsCacheAt < GROUPS_TTL_MS) {
+  const client = await ensureClient()
+  if (!force && client === shared && groupsCache?.length && Date.now() - groupsCacheAt < GROUPS_TTL_MS) {
     return groupsCache
   }
-  const client = await ensureClient()
   const groups = await client.allTypeTasks()
-  if (Array.isArray(groups) && groups.length) {
+  if (client === shared && Array.isArray(groups) && groups.length) {
     groupsCache = groups
     groupsCacheAt = Date.now()
   }
