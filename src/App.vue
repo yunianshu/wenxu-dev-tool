@@ -15,7 +15,6 @@
       @update:model-value="selectSidebarView"
       :collapsed="state.ui.sidebarCollapsed"
       @toggle-collapse="toggleSidebar"
-      @show-changelog="changelogVisible = true"
     />
     <section class="shell-main">
       <!-- 各页面通过 Teleport 将页头投递到顶栏 -->
@@ -58,7 +57,11 @@
     </section>
 
     <footer v-if="!state.ui.fullscreen" class="app-statusbar">
-      <span>Personnel PLM <span class="statusbar-version">v{{ appVersion }}</span></span>
+      <span>
+        Personnel PLM
+        <button type="button" class="statusbar-version" title="查看版本更新日志" aria-haspopup="dialog"
+          :aria-label="`v${appVersion}，查看版本更新日志`" @click="changelogVisible = true">v{{ appVersion }}</button>
+      </span>
       <span v-if="backendDown" class="statusbar-error">后台连接中断</span>
       <span v-else-if="state.scan.scanning || state.scan.collecting">正在同步 Git 活动…</span>
       <span v-else>所有数据保存在本机</span>

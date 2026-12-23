@@ -7,7 +7,7 @@
  *   S1 侧栏顶部有收起按钮（真实 <button>，带可访问名），初始为展开态
  *   S2 点「收起」：侧栏宽度收窄到 64px；菜单项只剩图标——文案在 DOM 中消失、
  *      图标仍完整可见且横向居中；品牌名与分组标题让位（分组标题退化为细线）；
- *      页脚仍能看清在线状态点与版本号
+ *      版本入口仅保留在底部状态栏
  *   S3 收起后仍能认出每个图标：悬停菜单项弹出文字提示（工作台 / 部署 / 设置 …）
  *   S4 收起状态落盘 <userData>/ui-prefs.json；重启应用后仍是收起态（真持久化，非内存态）
  *   S5 再点「展开」：完整侧栏恢复（文案、品牌名、分组标题回来），落盘恢复 false
@@ -90,7 +90,7 @@ const PROBE = `
   const items = [...document.querySelectorAll('.app-menu .el-menu-item')]
   const titles = [...document.querySelectorAll('.app-menu .el-menu-item-group__title')]
   const toggle = document.querySelector('.sidebar-toggle')
-  const footerVersion = document.querySelector('.sidebar-version')
+  const statusVersion = document.querySelector('.app-statusbar button.statusbar-version')
   const sb = sidebar.getBoundingClientRect()
   const iconBox = (item) => {
     const svg = item.querySelector('.el-icon svg')
@@ -126,12 +126,9 @@ const PROBE = `
     }),
     groupTitleFont: titles.map((e) => getComputedStyle(e).fontSize),
     groupTitleHeight: titles.map((e) => Math.round(e.getBoundingClientRect().height)),
-    footerLabelShown: shown('.footer-label'),
-    // 注意用 .version-num 取版本号：textContent 会把 display:none 的「· 更新日志」也算进来
-    versionText: norm(document.querySelector('.version-num')?.textContent),
-    versionLabelShown: shown('.version-label'),
-    versionWidth: footerVersion ? Math.round(footerVersion.getBoundingClientRect().width) : 0,
-    statusDotShown: !!document.querySelector('.status-dot') && document.querySelector('.status-dot').getBoundingClientRect().width > 0,
+    hasSidebarFooter: !!sidebar.querySelector('.sidebar-footer, .status-dot, .sidebar-version') || sidebar.textContent.includes('本地数据'),
+    versionText: norm(statusVersion?.textContent),
+    versionVisible: shown('.app-statusbar button.statusbar-version'),
     // 收起态下页面主体是否拿回了空间（侧栏变窄应让内容区变宽）
     mainWidth: Math.round(document.querySelector('.shell-main').getBoundingClientRect().width),
   }
@@ -218,10 +215,9 @@ async function main() {
   assert('S2 分组标题退化为细线（字号 0、高度 ≤ 1px）',
     a1 && a1.groupTitleFont.every((f) => f === '0px') && a1.groupTitleHeight.every((h) => h <= 1),
     `font=${JSON.stringify(a1 && a1.groupTitleFont)} h=${JSON.stringify(a1 && a1.groupTitleHeight)}`)
-  assert('S2 页脚仍能看清状态点与版本号（「本地数据 / 更新日志」文字让位）',
-    a1 && a1.statusDotShown === true && /^v\d+\.\d+\.\d+$/.test(a1.versionText) && a1.versionWidth <= COLLAPSED_WIDTH &&
-      a1.footerLabelShown === false && a1.versionLabelShown === false,
-    JSON.stringify(a1 && { dot: a1.statusDotShown, version: a1.versionText, w: a1.versionWidth, label: a1.footerLabelShown, vlabel: a1.versionLabelShown }))
+  assert('S2 收起侧栏后仅状态栏保留版本入口',
+    a1 && !a1.hasSidebarFooter && a1.versionVisible && /^v\d+\.\d+\.\d+$/.test(a1.versionText),
+    JSON.stringify(a1 && { sidebarFooter: a1.hasSidebarFooter, version: a1.versionText }))
   assert('S2 内容区随侧栏收窄让出空间', a1 && b1 && a1.mainWidth > b1.mainWidth + 100,
     `before=${b1 && b1.mainWidth} after=${a1 && a1.mainWidth}`)
 
@@ -274,8 +270,9 @@ async function main() {
   assert('S5 文案与品牌名全部回归',
     a2 && a2.labels[0] === '工作台' && a2.labels[MENU_COUNT - 1] === '设置' && a2.brandNameShown === true && a2.brandText === 'Personnel PLM',
     JSON.stringify(a2 && { first: a2.labels[0], last: a2.labels[MENU_COUNT - 1], brand: a2.brandText }))
-  assert('S5 页脚「本地数据 · 更新日志」文案回归', a2 && a2.footerLabelShown === true && a2.versionLabelShown === true,
-    JSON.stringify(a2 && { label: a2.footerLabelShown, vlabel: a2.versionLabelShown }))
+  assert('S5 展开侧栏后仍只有状态栏版本入口',
+    a2 && !a2.hasSidebarFooter && a2.versionVisible && a2.versionText === a1?.versionText,
+    JSON.stringify(a2 && { sidebarFooter: a2.hasSidebarFooter, version: a2.versionText }))
   assert('S5 分组标题恢复（字号 12px）',
     a2 && a2.groupTitleFont.every((f) => f === '12px'),
     `font=${JSON.stringify(a2 && a2.groupTitleFont)}`)

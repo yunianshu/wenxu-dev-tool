@@ -139,7 +139,8 @@ button, input, select, textarea { font-family: inherit; }
 .win-btn:hover { background: var(--pressed); }
 .win-btn-close:hover { color: #fff; background: #c42b32; }
 .app-statusbar { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding: 0 16px; border-top: 1px solid var(--line); background: var(--brand-bg); color: var(--text-muted); font-size: 11px; user-select: none; }
-.statusbar-version { margin-left: 8px; color: var(--text-disabled); }
+.statusbar-version { margin-left: 8px; padding: 2px 0; border: 0; border-radius: 3px; font: inherit; background: transparent; color: inherit; cursor: pointer; }
+.statusbar-version:hover, .statusbar-version:focus-visible { color: var(--accent-strong); text-decoration: underline; outline-offset: 0; }
 .statusbar-error { color: var(--danger); }
 .app-shell.is-immersive { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .shell-main { overflow: hidden; background: var(--surface); }
@@ -156,23 +157,14 @@ button, input, select, textarea { font-family: inherit; }
 .sidebar-item-label { position: absolute; left: 36px; white-space: nowrap; }
 .app-menu .el-menu-item.is-active { font-weight: 500; }
 .nav-badge { box-shadow: 0 0 0 2px var(--brand-bg); background: var(--accent-strong); }
-.sidebar-footer { position: relative; height: 48px; min-height: 48px; padding: 0 20px; gap: 8px; border: 0; color: var(--text-muted); font-size: 11px; }
-.sidebar-footer .status-dot { position: absolute; left: 20px; top: 21px; }
-.sidebar-footer .footer-label { position: absolute; left: 34px; top: 16px; }
-.status-dot { width: 6px; height: 6px; background: var(--accent-strong); }
-.sidebar-version { position: absolute; right: 16px; top: 16px; margin: 0; padding: 0; color: var(--text-muted); font-family: inherit; }
-.version-label { display: none; }
 /* 收起先淡出文字；展开等宽度留出空间后淡入，节点不卸载，反向点击可连续过渡。 */
-.app-sidebar :is(.brand-text, .sidebar-item-label, .sidebar-group-label, .footer-label) { opacity: 1; transform: translateX(0); }
-.app-shell.is-sidebar-animatable .app-sidebar :is(.brand-text, .sidebar-item-label, .sidebar-group-label, .footer-label) { transition: opacity 160ms ease 80ms, transform 160ms ease 80ms; }
+.app-sidebar :is(.brand-text, .sidebar-item-label, .sidebar-group-label) { opacity: 1; transform: translateX(0); }
+.app-shell.is-sidebar-animatable .app-sidebar :is(.brand-text, .sidebar-item-label, .sidebar-group-label) { transition: opacity 160ms ease 80ms, transform 160ms ease 80ms; }
 .sidebar-group-label { display: block; white-space: nowrap; }
-.app-shell.is-sidebar-collapsed .app-sidebar :is(.brand-text, .sidebar-item-label, .sidebar-group-label, .footer-label) { opacity: 0; transform: translateX(-4px); pointer-events: none; transition-delay: 0ms; transition-duration: 120ms; }
+.app-shell.is-sidebar-collapsed .app-sidebar :is(.brand-text, .sidebar-item-label, .sidebar-group-label) { opacity: 0; transform: translateX(-4px); pointer-events: none; transition-delay: 0ms; transition-duration: 120ms; }
 .app-menu .el-menu-item-group__title::after { content: ''; position: absolute; left: 8px; right: 8px; top: 32px; height: 1px; background: var(--line); opacity: 0; }
 .app-shell.is-sidebar-animatable .el-menu-item-group__title::after { transition: opacity 120ms ease; }
 .app-shell.is-sidebar-collapsed .el-menu-item-group__title::after { opacity: 1; transition-delay: 120ms; }
-.app-shell.is-sidebar-animatable .sidebar-footer :is(.status-dot, .sidebar-version) { transition: left 240ms cubic-bezier(.4, 0, .2, 1), right 240ms cubic-bezier(.4, 0, .2, 1), top 240ms cubic-bezier(.4, 0, .2, 1); }
-.app-shell.is-sidebar-collapsed .sidebar-footer .status-dot { left: 28px; top: 8px; }
-.app-shell.is-sidebar-collapsed .sidebar-version { right: 8px; top: 24px; }
 @media (prefers-reduced-motion: reduce) {
   .app-shell.is-sidebar-animatable, .app-shell.is-sidebar-animatable .app-sidebar *, .app-shell.is-sidebar-animatable .app-sidebar *::after { transition-duration: 0s !important; transition-delay: 0s !important; }
 }

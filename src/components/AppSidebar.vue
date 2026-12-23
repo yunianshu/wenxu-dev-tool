@@ -38,15 +38,6 @@
         </el-tooltip>
       </el-menu-item-group>
     </el-menu>
-
-    <!-- 收起后「本地数据」与「· 更新日志」都放不下：只留状态点与版本号，文案由 title 补 -->
-    <div class="sidebar-footer">
-      <span class="status-dot" />
-      <span class="footer-label" :aria-hidden="collapsed">本地数据</span>
-      <button class="sidebar-version" type="button" title="查看版本更新日志" @click="$emit('show-changelog')">
-        <span class="version-num">v{{ appVersion }}</span><span class="version-label"> · 更新日志</span>
-      </button>
-    </div>
   </aside>
 </template>
 
@@ -59,10 +50,8 @@ defineProps({
   /** 收起：侧栏只留图标（宽度由外层 .app-shell 的 is-sidebar-collapsed 决定） */
   collapsed: { type: Boolean, default: false },
 })
-defineEmits(['update:modelValue', 'show-changelog', 'toggle-collapse'])
+defineEmits(['update:modelValue', 'toggle-collapse'])
 
-/** 由 vite define 从 package.json 注入（见 vite.config.js） */
-const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''
 /** 内置 Harness 有新版本时在菜单项上挂角标（提示常驻，不受一次性通知已读影响） */
 const harnessUpdateAvailable = computed(() => state.harnessUpdate?.updateAvailable === true)
 /** 菜单项对应的后台任务（如确认后的请假提交）：进行中时菜单图标转圈，切到别的页面也看得到 */

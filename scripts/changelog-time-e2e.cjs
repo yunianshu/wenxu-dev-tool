@@ -114,10 +114,9 @@ async function main() {
   try {
     cdp = await Cdp.connect(await waitForPage(PORT, app.child))
     await cdp.send('Runtime.enable')
-    await waitFor(cdp, `!!document.querySelector('.sidebar-version')`, '侧栏更新日志入口渲染')
+    await waitFor(cdp, `!!document.querySelector('.app-statusbar button.statusbar-version')`, '状态栏更新日志入口渲染')
 
-    // 侧栏底部「vX.Y.Z · 更新日志」按钮打开对话框
-    await cdp.eval(`(() => { document.querySelector('.sidebar-version').click(); return true })()`)
+    await cdp.eval(`(() => { document.querySelector('.statusbar-version').click(); return true })()`)
     await waitFor(cdp, `!!document.querySelector('.changelog-body h2')`, '更新日志对话框内容渲染')
     await new Promise((r) => setTimeout(r, 400))
 

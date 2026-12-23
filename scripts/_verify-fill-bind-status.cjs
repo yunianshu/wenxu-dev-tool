@@ -101,8 +101,8 @@ async function main() {
   child.stderr.on('data', (d) => { stderr += d })
 
   await withPage(async (evaluate) => {
-    const version = await evaluate("document.querySelector('.sidebar-version .version-num')?.textContent || ''")
-    checks.push([`侧栏版本号 v${APP_VERSION}`, version === `v${APP_VERSION}`, version])
+    const version = await evaluate("document.querySelector('.statusbar-version')?.textContent || ''")
+    checks.push([`状态栏版本号 v${APP_VERSION}`, version === `v${APP_VERSION}`, version])
 
     await evaluate(`([...document.querySelectorAll('.app-menu .el-menu-item')].find(el => el.textContent.trim() === '一键填报') || null)?.click(); true`)
     await waitFor(evaluate, `!!document.querySelector('.fill-page')`)

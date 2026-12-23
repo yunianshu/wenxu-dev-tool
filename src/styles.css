@@ -678,21 +678,6 @@ body {
 }
 .app-menu .el-menu-item:hover .nav-badge { box-shadow: 0 0 0 2px var(--line-soft); }
 .app-menu .el-menu-item.is-active .nav-badge { box-shadow: 0 0 0 2px var(--accent-soft); }
-.sidebar-footer {
-  white-space: nowrap;
-  min-height: 48px;
-  padding: 0 18px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  border-top: 1px solid var(--line);
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #49a878; }
-.sidebar-version { margin-left: auto; font-family: var(--brand-mono); font-size: inherit; border: 0; padding: 4px 0; background: transparent; color: var(--el-color-primary); cursor: pointer; }
-.sidebar-version:hover { text-decoration: underline; }
-.sidebar-version:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 3px; border-radius: 3px; }
 
 /* ---------- 侧栏收起：只留图标（216px → 64px） ---------- */
 /* 这条必须排在上面的 .app-shell.is-immersive 之前：两者特异性相同，
