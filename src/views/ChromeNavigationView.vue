@@ -22,7 +22,7 @@
       </nav>
       <button class="create-column" :disabled="loading || saving" @click="edit('createColumn')"><el-icon><Plus /></el-icon>新建专栏</button>
       <button v-if="removed.length" class="removed" @click="showRemoved = true">已移除 ({{ removed.length }})</button>
-      <div v-if="sites" class="periods" title="含今天，按主机名合并，显示访问最多的 20 个站点">
+      <div v-if="sites" class="periods" title="含今天，按主机名和非默认端口区分，显示访问最多的 20 个站点">
         <button v-for="n in [3,7,15,30]" :key="n" :aria-pressed="days === n" @click="days = n">{{ n }}天</button>
       </div>
       <div v-else-if="column" class="column-actions">
@@ -497,7 +497,7 @@ function card(b, mode, index, bottom) {
   const name = b.name || b.hostname || b.url
   const count = (site ? b.visits : yesterday ? b.yesterdayVisits : b.todayVisits) || 0
   return {
-    id: site ? b.hostname : b.id, name, url: b.url, folder: b.folder, ...siteMeta(b.url, name), bottom,
+    id: b.id, name, url: b.url, folder: b.folder, ...siteMeta(b.url, name), bottom,
     tag: site ? '第 ' + (index + 1) + ' 名' : b.folder?.replace(/^(书签栏|移动设备书签)\//, '') || '手动添加',
     period: site ? '近 ' + days.value + ' 天' : yesterday ? '昨日' : '今日',
     count, summary: site ? '日均 ' + (count / days.value).toFixed(1) + ' 次' : '总计 ' + (b.totalVisits || 0),

@@ -12,7 +12,7 @@ export function navigationGroups(mode, rows, layout = {}, query = '') {
   if (mode === 'group') rows = rows.slice().sort((a, b) => b.totalVisits - a.totalVisits)
   const groups = new Map()
   rows.forEach((b, index) => {
-    const key = mode === 'sites' ? b.hostname : b.id
+    const key = b.id
     if (hidden.has(key)) return
     if (q && ![b.name, b.hostname, b.url, b.folder].join(' ').toLowerCase().includes(q)) return
     const title = mode === 'group' ? b.folder : ''

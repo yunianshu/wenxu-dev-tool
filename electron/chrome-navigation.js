@@ -139,14 +139,14 @@ function rankVisits(db, bookmarks, now, removedSites = []) {
       else if (time >= yesterday) count.yesterdayVisits++;
     }
     if (time < starts.at(-1) || !/^https?:\/\//i.test(url) || !URL.canParse(url)) continue;
-    const { hostname, origin, port } = new URL(url);
-    // 先排除本栏移除的主机，再取前 20 名。完整网址的书签统计仍照常累计。
-    if (hidden.has(hostname)) continue;
+    const { host, hostname, origin, port } = new URL(url);
+    // 同一主机的不同端口可能运行不同服务，统计、书签和卡片操作共用 host。
+    if (hidden.has(host)) continue;
     if (port === '29527' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname)) continue;
-    let site = sites.get(hostname);
+    let site = sites.get(host);
     if (!site) {
-      site = { hostname, url: origin + '/', latest: time, visits: periods.map(() => 0) };
-      sites.set(hostname, site);
+      site = { id: host, hostname, url: origin + '/', latest: time, visits: periods.map(() => 0) };
+      sites.set(host, site);
     }
     if (time > site.latest) {
       site.latest = time;
@@ -164,8 +164,8 @@ function rankVisits(db, bookmarks, now, removedSites = []) {
   for (const bm of bookmarks) {
     const name = bm.name?.trim();
     if (!name || !/^https?:\/\//i.test(bm.url) || !URL.canParse(bm.url)) continue;
-    const { hostname, origin } = new URL(bm.url);
-    const site = sites.get(hostname);
+    const { host, hostname, origin } = new URL(bm.url);
+    const site = sites.get(host);
     if (!site || name === hostname || /^https?:\/\//i.test(name)) continue;
     const home = bm.url === origin + '/';
     const visits = counts.get(bm.url).totalVisits;
@@ -177,11 +177,11 @@ function rankVisits(db, bookmarks, now, removedSites = []) {
   const topSites = {};
   periods.forEach((days, i) => {
     topSites[days] = [...sites.values()].filter(site => site.visits[i])
-      .sort((a, b) => b.visits[i] - a.visits[i] || b.latest - a.latest || a.hostname.localeCompare(b.hostname))
+      .sort((a, b) => b.visits[i] - a.visits[i] || b.latest - a.latest || a.id.localeCompare(b.id))
       .slice(0, 20)
       .map(site => ({
         name: site.bookmark?.name || site.title || site.hostname.split('.').find(part => part !== 'www'),
-        hostname: site.hostname, url: site.url, visits: site.visits[i],
+        id: site.id, hostname: site.hostname, url: site.url, visits: site.visits[i],
       }));
   });
   const ranked = bookmarks.map(bm => ({ ...bm, ...counts.get(bm.url) }))
@@ -258,9 +258,10 @@ function updateLayout(state, { view, id, action }, profile) {
     layout.removed = layout.removed.filter(key => key !== id)
     return
   }
-  // 站点按主机名跨时段生效，书签按 ID 区分同址的不同标签。
+  // 站点按主机和非默认端口跨时段生效，书签按 ID 区分同址的不同标签。
   const valid = view === 'sites'
-    ? typeof id === 'string' && URL.canParse('https://' + id) && new URL('https://' + id).hostname === id
+    ? typeof id === 'string' && ['https://', 'http://'].some(prefix =>
+      URL.canParse(prefix + id) && new URL(prefix + id).host === id)
     : column ? column.items.some(item => item.id === id)
       : !state.deleted.includes(id) && loadAllBookmarks(profile).some(b => b.id === id)
   if (!valid || layout.removed.includes(id)) throw new Error('此项已变化，请刷新后重试')
