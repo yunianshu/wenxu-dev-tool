@@ -22,10 +22,12 @@
     <el-alert v-else-if="currentPlatform && !currentPlatform.installed" :title="'未检测到 ' + currentPlatform.name + ' 的配置目录：' + currentPlatform.dir" type="warning" :closable="false" show-icon />
     <el-alert v-else-if="selected?.type === 'plugins' && currentPlatform && !currentPlatform.pluginsSupported" :title="currentPlatform.pluginNote || '该平台暂不支持插件'" type="info" :closable="false" show-icon />
     <div class="ext-table-wrap" v-loading="loading">
-      <el-table :data="pagedRows" height="100%" :row-key="row => row.id || row.name" @sort-change="changeSort">
+      <el-table :data="pagedRows" height="100%" :row-key="row => row.id || row.name" :tooltip-options="tooltipOptions" @sort-change="changeSort">
         <template #empty><div class="ext-empty"><el-icon><Grid /></el-icon><strong>{{ search || statusFilter !== 'all' ? '没有匹配的扩展' : '暂无' + (selected?.type === 'plugins' ? '插件' : '技能') }}</strong><span>{{ search || statusFilter !== 'all' ? '调整搜索关键词或筛选条件' : '在对应平台安装后，点击刷新重新读取' }}</span></div></template>
         <el-table-column :label="selected?.type === 'plugins' ? '插件名称' : '技能名称'" prop="name" sortable="custom" min-width="200" show-overflow-tooltip />
-        <el-table-column label="用途" min-width="320" show-overflow-tooltip><template #default="{row}">{{ row.description || (row.version ? '版本 ' + row.version : '—') }}</template></el-table-column>
+        <el-table-column label="用途" prop="description" min-width="320" show-overflow-tooltip :tooltip-formatter="descriptionTooltip">
+          <template #default="{ row }">{{ row.description || (row.version ? '版本 ' + row.version : '—') }}</template>
+        </el-table-column>
         <el-table-column label="来源" width="140" show-overflow-tooltip><template #default="{row}">{{ row.marketplace || (row.linkTarget ? '符号链接' : '本地' + (selected?.type === 'plugins' ? '插件' : '技能')) }}</template></el-table-column>
         <el-table-column label="状态" width="120"><template #default="{row}"><span :class="{ 'ext-row-error': row.linkBroken || (selected?.type === 'skills' && !row.hasSkillMd) }">{{ rowStatus(row) }}</span></template></el-table-column>
         <el-table-column label="操作" width="112" fixed="right"><template #default="{row}"><el-dropdown trigger="click" @command="command => runCommand(command, row)"><el-button text size="small" :aria-label="'操作 ' + row.name"><el-icon><MoreFilled /></el-icon></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-if="selected?.type === 'skills'" command="inspect" :disabled="!row.hasSkillMd">查看 SKILL.md</el-dropdown-item><el-dropdown-item command="open">打开目录</el-dropdown-item><el-dropdown-item command="toggle" :disabled="row.busy || !canToggle(row)">{{ row.enabled ? '停用' : '启用' }}</el-dropdown-item></el-dropdown-menu></template></el-dropdown></template></el-table-column>
@@ -37,8 +39,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Connection, MagicStick } from '@element-plus/icons-vue'
 import { useTopbarReady } from '../composables/useTopbarReady'
 
 const loading = ref(false)
@@ -50,6 +53,25 @@ const docTitle = ref('')
 const docContent = ref('')
 
 const currentPlatform = computed(() => platforms.value.find((p) => p.id === selected.value?.platformId) || null)
+const tooltipOptions = {
+  popperClass: 'ext-overflow-tip', effect: 'light', placement: 'bottom-start',
+  fallbackPlacements: ['top-start', 'bottom', 'top'], offset: 6,
+  showAfter: 220, hideAfter: 160, enterable: true,
+}
+
+// 表格仅在单元格被截断时创建提示。描述来自本机扩展，始终按纯文本展示。
+function descriptionTooltip({ row }) {
+  if (!row.description) return
+  const plugin = selected.value?.type === 'plugins'
+  return h('div', { class: 'ext-tip-card' }, [
+    h('div', { class: 'ext-tip-heading' }, [
+      h('span', { class: 'ext-tip-icon', 'aria-hidden': 'true' }, [h(plugin ? Connection : MagicStick)]),
+      h('strong', row.name),
+      h('span', { class: 'ext-tip-kind' }, plugin ? '插件' : '技能'),
+    ]),
+    h('div', { class: 'ext-tip-body' }, String(row.description)),
+  ])
+}
 const rows = computed(() => {
   if (!selected.value || !currentPlatform.value) return []
   return selected.value.type === 'skills' ? currentPlatform.value.skills : currentPlatform.value.plugins
@@ -188,4 +210,29 @@ onMounted(loadExtensions)
 .ext-empty strong { font-size: 14px; font-weight: 500; }
 .ext-empty span { font-size: 12px; }
 .skill-doc { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.8 var(--el-font-family); color: var(--ink-soft); }
+</style>
+
+<style>
+.el-popper.ext-overflow-tip.is-light {
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 15px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  box-shadow: var(--shadow-float), 0 2px 5px #0000000a;
+  font: 13px/1.65 var(--el-font-family);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  user-select: text;
+}
+.ext-overflow-tip.is-light .el-popper__arrow::before { background: var(--surface); border-color: var(--line-strong); }
+.ext-tip-card { width: min(380px, calc(100vw - 68px)); }
+.ext-tip-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+.ext-tip-icon { display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0; background: var(--accent-soft); color: var(--accent-strong); border-radius: 6px; }
+.ext-tip-icon svg { width: 15px; height: 15px; }
+.ext-tip-heading strong { color: var(--brand-text); font-size: 14px; font-weight: 600; line-height: 1.45; }
+.ext-tip-kind { font-size: 12px; color: var(--text-muted); margin-left: auto; flex-shrink: 0; }
+.ext-tip-body { max-height: min(240px, 32vh); overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; line-height: 1.75; }
 </style>
