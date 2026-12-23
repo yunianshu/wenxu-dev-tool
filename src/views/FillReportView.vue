@@ -516,8 +516,9 @@ const manualPlatform = computed(() => {
 })
 const {
   manualPlan, manualTasks, hpChoices, loading: manualLoading, loadError: manualError,
-  loadTasks, addTask, removeTask, setPercent, setHours, editTask, markSubmitted,
+  loadTasks, invalidateTasks, addTask, removeTask, setPercent, setHours, editTask, markSubmitted,
 } = useManualAllocation(manualPlatform, fillDate, accountScope)
+watch([hanprintConfigured, zentaoConfigured], invalidateTasks, { flush: 'sync' })
 const activeDraft = computed(() => manualMode.value ? manualPlan.value : plan.value)
 const planAccountChanged = computed(() => plan.value?.accountScope != null && plan.value.accountScope !== accountScope.value)
 const canBindTask = computed(() => !planAccountChanged.value && (hanprintOnly.value
@@ -804,6 +805,7 @@ async function doResubmit(log) {
   if (workspaceBusy.value || platform.value !== mode) return
   resubmitting.value = log.at
   state.fillReport.submitting = true
+  invalidateTasks()
   try {
     let r = await window.gitReport.fillResubmit(log.at, options)
     if (!r.ok && r.code === 'leftovers' && Array.isArray(r.leftovers) && r.leftovers.length) {
@@ -1204,6 +1206,7 @@ async function submitFill(preview) {
   } finally {
     state.fillReport.submitting = false
     if (!preview) {
+      invalidateTasks()
       refreshRecordsIfActive(targets)
       loadLogs()
     }

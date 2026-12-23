@@ -53,7 +53,12 @@ export function useManualAllocation(platform, date, accountScope) {
   const catalog = shallowRef(null)
   const loading = ref(false)
   const loadError = ref('')
+  const requests = new Map()
   let requestId = 0
+
+  function invalidateTasks() {
+    requests.clear()
+  }
 
   async function loadTasks(refresh = false) {
     const request = ++requestId
@@ -65,13 +70,24 @@ export function useManualAllocation(platform, date, accountScope) {
     loadError.value = ''
     loading.value = false
     if (!mode || !day) return
-    loading.value = true
+    const previous = requests.get(mode)
+    let entry = previous
     try {
-      const result = await window.gitReport.fillPlan({
-        ...(mode === 'combined' ? {} : { platform: mode }), manual: true, date: day, refresh,
-      })
-      if (!current()) return
+      if (refresh || previous?.day !== day || previous.account !== account || Date.now() >= previous.expiresAt) {
+        const promise = window.gitReport.fillPlan({
+          ...(mode === 'combined' ? {} : { platform: mode }), manual: true, date: day, refresh,
+        })
+        entry = { day, account, promise, result: null, expiresAt: Infinity }
+        requests.set(mode, entry)
+      }
+      loading.value = !entry.result
+      const result = entry.result || await entry.promise
       if (!result.ok) throw new Error(result.error || '任务加载失败')
+      if (!entry.result) {
+        entry.result = result
+        entry.expiresAt = Date.now() + 60000
+      }
+      if (!current()) return
       const hanprintOnly = mode === 'hanprint'
       const tasks = new Map((hanprintOnly ? result.hpTaskOptions : result.ztTaskOptions).map(task => [task.taskKey, task]))
       const hpTasks = hanprintOnly ? tasks : new Map((result.hpTaskOptions || []).map(task => [task.taskKey, task]))
@@ -102,6 +118,7 @@ export function useManualAllocation(platform, date, accountScope) {
         historyIncomplete: result.hpHistoryIncomplete || result.ztTaskOptions?.some(task => task.historyError),
       }
     } catch (error) {
+      if (requests.get(mode) === entry) requests.delete(mode)
       if (current()) loadError.value = error.message || String(error)
     } finally {
       if (request === requestId) loading.value = false
@@ -243,5 +260,5 @@ export function useManualAllocation(platform, date, accountScope) {
     }
   }
 
-  return { manualPlan, manualTasks, hpChoices, loading, loadError, loadTasks, addTask, setPercent, removeTask, setHours, editTask, markSubmitted }
+  return { manualPlan, manualTasks, hpChoices, loading, loadError, loadTasks, invalidateTasks, addTask, setPercent, removeTask, setHours, editTask, markSubmitted }
 }

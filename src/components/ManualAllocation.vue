@@ -35,7 +35,7 @@
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <div class="task-options" :aria-label="'可选' + source + '任务'">
-          <button v-for="task in listed" :key="task.taskKey" type="button" class="task-option"
+          <button v-for="task in visibleTasks" :key="task.taskKey" type="button" class="task-option"
             :class="{ chosen: selected.has(task.taskKey) }" :disabled="cannotAdd(task.taskKey)"
             :title="taskTitle(task)" :aria-label="taskTitle(task)" @click="chooseTask(task.taskKey)">
             <span class="task-label">
@@ -45,6 +45,9 @@
             <el-icon><Check v-if="selected.has(task.taskKey)" /><Plus v-else /></el-icon>
           </button>
           <p v-if="!listed.length" class="muted">没有匹配的任务</p>
+          <el-button v-if="visibleTasks.length < listed.length" text class="more-tasks" @click="visibleLimit += TASK_PAGE_SIZE">
+            显示更多任务（剩余 {{ listed.length - visibleTasks.length }} 项）
+          </el-button>
         </div>
       </section>
 
@@ -152,7 +155,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { MAX_TASKS, PERCENT_STEP } from '../../electron/manual-allocation.mjs'
 
 const props = defineProps({
@@ -186,6 +189,10 @@ const listed = computed(() => {
   if (!keyword || remaining.value.length <= 8) return remaining.value
   return remaining.value.filter(task => [task.taskName, task.taskId, task.typeName, task.projectName].join(' ').toLowerCase().includes(keyword))
 })
+const TASK_PAGE_SIZE = 40
+const visibleLimit = ref(TASK_PAGE_SIZE)
+const visibleTasks = computed(() => listed.value.slice(0, visibleLimit.value))
+watch(query, () => { visibleLimit.value = TASK_PAGE_SIZE })
 const status = computed(() => {
   if (total.value > 100) return '超出 ' + (total.value - 100) + '%'
   if (total.value < 100) return '待分配 ' + (100 - total.value) + '%'
@@ -271,6 +278,7 @@ button:disabled:not(.chosen) { color: var(--text-disabled); }
 .allocation-head { justify-content: space-between; min-height: 49px; border-bottom: 1px solid var(--line-soft); }
 .task-picker .el-input { margin: 8px 0 4px; }
 .task-options { max-height: var(--list-height); overflow: auto; margin: 0 -7px 6px; padding: 0 2px; }
+.more-tasks { width: 100%; }
 .task-picker .el-input + .task-options { max-height: calc(var(--list-height) - 36px); }
 .task-option { width: 100%; padding: 10px 5px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; }
 .task-option:last-child { border-bottom: 0; }

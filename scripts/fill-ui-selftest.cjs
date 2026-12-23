@@ -320,6 +320,18 @@ async function main() {
     await settle()
     assert.deepEqual(manualRequests.at(-1), { manual: true, date: DAY, refresh: false })
     assert.deepEqual(shares(), [], '双报不继承单报草稿')
+    setup.selectPlatform('hanprint')
+    await settle()
+    const beforeSwitching = manualRequests.length
+    for (const target of ['combined', 'hanprint', 'combined']) {
+      setup.selectPlatform(target)
+      await vue.nextTick()
+      assert.ok(setup.manualPlan.value, '切回已加载的页签时直接显示任务')
+    }
+    assert.equal(manualRequests.length, beforeSwitching, '切回页签不重复查任务')
+    await setup.loadTasks(true)
+    assert.equal(manualRequests.length, beforeSwitching + 1, '刷新任务仍重新查询')
+    assert.equal(manualRequests.at(-1).refresh, true)
     setup.addTask('15')
     setup.addTask('21')
     assert.equal(setup.manualPlan.value.rows[0].hpTask.taskName, '开发')

@@ -581,12 +581,27 @@ async function collectHanprint(date, cfg, force = false) {
   return data
 }
 
-// 同一账号、日期重复切换页签时复用最近记录。当日数据每次重新读取，历史只参与排序。
+// 汉印单报和双报共用近期历史。当天记录只合并同时进行的查询。
 let recentHanprint = null
+let pendingHanprint = null
 
 /** 手动填报只依赖汉印任务和工时记录，不读取本地项目、绑定或 Git 提交。 */
 async function manualHanprintPlan(date, cfg, force) {
   const hpScope = submissionScope(cfg).hanprint
+  if (!force && pendingHanprint?.scope === hpScope && pendingHanprint.date === date) {
+    return pendingHanprint.result
+  }
+  const result = collectManualHanprintPlan(date, cfg, force, hpScope)
+  const entry = { scope: hpScope, date, result }
+  pendingHanprint = entry
+  try {
+    return await result
+  } finally {
+    if (pendingHanprint === entry) pendingHanprint = null
+  }
+}
+
+async function collectManualHanprintPlan(date, cfg, force, hpScope) {
   if (force || recentHanprint?.scope !== hpScope || recentHanprint.date !== date || Date.now() - recentHanprint.at > 60000) {
     recentHanprint = {
       scope: hpScope, date, at: Date.now(),
@@ -1554,6 +1569,10 @@ async function submit(payload) {
     return await submitLogged(payload)
   } finally {
     if (!payload?.dryRun && payload?.platform !== 'hanprint') recentZentao = null
+    if (!payload?.dryRun && payload?.platform !== 'zentao') {
+      pendingHanprint = null
+      recentHanprint = null
+    }
     submissionRunning = false
   }
 }
