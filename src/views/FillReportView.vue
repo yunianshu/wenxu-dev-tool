@@ -102,7 +102,7 @@
             </div>
           </div>
           <div v-if="dayProjects.length" ref="projectList" class="plan-list">
-            <div v-for="p in dayProjects" :key="p.projectId" class="prow" :class="{ unbound: !projectTask(p), 'prow-off': !p.selected, 'is-expanded': expandedProjects.has(p.projectId) }">
+            <div v-for="p in dayProjects" :key="p.projectId" class="prow" :class="{ unbound: !projectTask(p), 'prow-off': !p.selected, 'is-expanded': expandedProjects.has(p.projectId), 'is-located': locatedProjectId === p.projectId }">
               <div class="pline">
                 <el-checkbox class="pcheck" :model-value="p.selected" :aria-label="`填报 ${p.projectName}`" :disabled="!samePlanDate || state.fillReport.running || state.fillReport.submitting" @change="(v) => toggleProject(p.projectId, v)" />
                 <button class="project-detail-toggle" :aria-expanded="expandedProjects.has(p.projectId)" :aria-label="`${expandedProjects.has(p.projectId) ? '收起' : '展开'} ${p.projectName} 的提交明细`" @click="toggleProjectDetail(p.projectId)">
@@ -658,10 +658,25 @@ function toggleProjectDetail(projectId) {
   next.has(projectId) ? next.delete(projectId) : next.add(projectId)
   expandedProjects.value = next
 }
+const locatedProjectId = ref('')
+let locateTimer = null
 function locateUnbound() {
-  const button = projectList.value?.querySelector('.prow.unbound:not(.prow-off) .bind-button')
-  button?.scrollIntoView({ block: 'nearest' })
+  const target = dayProjects.value.find((p) => p.selected && !projectTask(p))
+  if (!target) return
+  if (locateTimer) clearTimeout(locateTimer)
+  locatedProjectId.value = ''
+  const row = projectList.value?.querySelector('.prow.unbound:not(.prow-off)')
+  const button = row?.querySelector('.bind-button')
+  row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   button?.focus({ preventScroll: true })
+  // 下一帧重设高亮类，保证连续点击时也能重新触发闪烁反馈
+  requestAnimationFrame(() => {
+    locatedProjectId.value = target.projectId
+    locateTimer = setTimeout(() => {
+      locatedProjectId.value = ''
+      locateTimer = null
+    }, 1800)
+  })
 }
 const totalHours = computed(() =>
   plan.value ? (Math.round(plan.value.planned.reduce((s, p) => s + p.hours, 0) * 100) / 100).toFixed(2) : '0.00',
@@ -1420,8 +1435,11 @@ async function copyReport() {
 .project-option { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .project-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-option-meta { color: var(--text-muted); font-size: 11px; }
-.prow { border-bottom: 1px solid var(--line-soft); }
+.prow { border-bottom: 1px solid var(--line-soft); border-radius: 6px; transition: background-color 0.25s ease, box-shadow 0.25s ease; }
 .prow:last-child { border-bottom: 0; }
+.prow.is-located { background-color: var(--el-color-warning-light-9); box-shadow: inset 3px 0 0 var(--el-color-warning); }
+.prow.is-located .bind-button { border-color: var(--el-color-warning); color: var(--el-color-warning-dark-2, var(--el-color-warning)); }
+.prow .bind-button:focus-visible { outline: 2px solid var(--el-color-warning); outline-offset: 2px; }
 .pline { display: flex; align-items: center; gap: 10px; min-height: 62px; }
 .prow-off .pname, .prow-off .phours { color: var(--text-muted); }
 .pcheck { margin: 0; flex-shrink: 0; }
