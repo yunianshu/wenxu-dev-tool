@@ -179,6 +179,15 @@ async function main() {
       const card = await api.fillFirstCard('2026-12-03')
       assert.equal(card.channel, 'fill:firstCard')
       assert.equal(card.payload, '2026-12-03')
+      const retry = await api.fillResubmit('2026-12-03 12:00:00', { platform: 'hanprint', cleanupLeftovers: true })
+      assert.equal(retry.channel, 'fill:resubmit')
+      assert.equal(retry.payload.at, '2026-12-03 12:00:00')
+      assert.equal(retry.payload.options.platform, 'hanprint')
+      assert.equal(retry.payload.options.cleanupLeftovers, true)
+      const unbind = await api.fillUnbind('p1', 'hanprint')
+      assert.equal(unbind.channel, 'fill:unbind')
+      assert.equal(unbind.payload.projectId, 'p1')
+      assert.equal(unbind.payload.platform, 'hanprint')
     }
     for (const api of [electron, tauri]) {
       assert.equal(typeof api.leaveConnect, 'function')

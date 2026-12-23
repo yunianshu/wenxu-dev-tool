@@ -261,7 +261,7 @@ contextBridge.exposeInMainWorld('gitReport', {
   fillPlan: (payload) => ipcRenderer.invoke('fill:plan', toPlain(payload)),
   fillSubmit: (payload) => ipcRenderer.invoke('fill:submit', toPlain(payload)),
   fillLog: (limit) => ipcRenderer.invoke('fill:log', limit),
-  fillResubmit: (at, options) => ipcRenderer.invoke('fill:resubmit', at, toPlain(options)),
+  fillResubmit: (at, options) => ipcRenderer.invoke('fill:resubmit', { at, options: toPlain(options) }),
   fillLogDelete: (at) => ipcRenderer.invoke('fill:log:delete', at),
   fillRecords: (payload) => ipcRenderer.invoke('fill:records', toPlain(payload)),
   fillZtTasks: () => ipcRenderer.invoke('fill:ztTasks'),
@@ -270,7 +270,7 @@ contextBridge.exposeInMainWorld('gitReport', {
   fillBindings: (platform) => ipcRenderer.invoke('fill:bindings', platform),
   fillBind: (projectId, taskId, taskName, platform, taskKey) =>
     ipcRenderer.invoke('fill:bind', { projectId, taskId, taskName, platform, taskKey }),
-  fillUnbind: (projectId, platform) => ipcRenderer.invoke('fill:unbind', projectId, platform),
+  fillUnbind: (projectId, platform) => ipcRenderer.invoke('fill:unbind', { projectId, platform }),
   // ─── DeepSeek Harness（内置 dsh web 服务） ───
   harnessStatus: () => ipcRenderer.invoke('harness:status'),
   harnessStart: (opts) => ipcRenderer.invoke('harness:start', toPlain(opts)),

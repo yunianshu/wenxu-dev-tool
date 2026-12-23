@@ -432,7 +432,13 @@ function allocateHpItems(list, unmatched, total, date) {
   const allocationError = hpAllocationError(kept.length)
   if (allocationError) return { items: [], unmatched, zeroSkipped, allocationError }
   const percentages = allocateHpPercentages(kept.map(({ consumed }) => consumed), total)
-  const items = kept.map(({ group, task }, index) => ({
+  const items = kept.map(({ group, task }, index) => hpWorkItem(group, task, date, percentages[index]))
+  return { items, unmatched, zeroSkipped }
+}
+
+/** 手动和自动分配共用平台字段，只有占比来源不同。 */
+function hpWorkItem(group, task, date, percent) {
+  return {
     Id: 0,
     ProjectType: group.type,
     ProjectTypeName: group.typeName,
@@ -447,7 +453,7 @@ function allocateHpItems(list, unmatched, total, date) {
     BigProjectName: task.BigName || '',
     ProductId: task.ProductKey || '',
     ProductName: task.ProductName || '',
-    Percent: percentages[index],
+    Percent: percent,
     PlanStartTime: task.StartTime || null,
     PlanEndTime: task.EndTime || null,
     ActualStartTime: task.StartTime2 || null,
@@ -463,28 +469,32 @@ function allocateHpItems(list, unmatched, total, date) {
     DivisionName: task.DivisionName || '',
     WorkDate: date,
     AddType: 0,
-  }))
-  return { items, unmatched, zeroSkipped }
+  }
+}
+
+function hanprintTaskCatalog(groups) {
+  const options = new Map()
+  for (const group of groups) {
+    for (const task of group.tasks || []) {
+      if (task.Key == null || task.Key === '') continue
+      const taskId = String(task.Key)
+      const taskKey = hpTaskKey(group.type, group.projectId, taskId)
+      const option = { taskKey, taskId, taskName: task.Name || taskId, projectName: group.projectName, typeName: group.typeName }
+      options.set(taskKey, { group, task, option })
+    }
+  }
+  return options
 }
 
 /** 优先采用汉印绑定；旧禅道绑定只在唯一命中汉印的软件项目任务时作默认值。 */
 function hanprintPlanBindings(projects, groups) {
   const stored = listBindings('hanprint')
   const legacy = listBindings()
-  const options = new Map()
+  const options = hanprintTaskCatalog(groups)
   const legacyKeys = new Map()
-  for (const group of groups) {
-    for (const task of group.tasks || []) {
-      if (task.Key == null || task.Key === '') continue
-      const taskId = String(task.Key)
-      const taskKey = hpTaskKey(group.type, group.projectId, taskId)
-      const option = { taskKey, taskId, taskName: task.Name, projectName: group.projectName, typeName: group.typeName }
-      options.set(taskKey, { group, task, option })
-      if (Number(group.type) === 3) {
-        const previous = legacyKeys.get(taskId)
-        legacyKeys.set(taskId, previous === undefined || previous === taskKey ? taskKey : null)
-      }
-    }
+  for (const { group, option } of options.values()) {
+    if (Number(group.type) !== 3) continue
+    legacyKeys.set(option.taskId, legacyKeys.has(option.taskId) ? null : option.taskKey)
   }
   const bindings = {}
   for (const project of projects) {
@@ -539,6 +549,90 @@ function projectsSignature(projects) {
   return projects.map((p) => [String(p.id), p.name, p.repos.map(repoKey).sort()])
 }
 
+async function collectHanprint(date, cfg, force = false) {
+  const data = { hpGroups: [], hpExisting: [], hpReady: false, hpError: '' }
+  if (!cfg.hanprint?.baseUrl || !cfg.hanprint.account || !store.getHanprintPwd()) {
+    data.hpError = '汉印未配置，请到「设置 → 一键填报」配置汉印账号'
+    return data
+  }
+  try {
+    data.hpGroups = await hanprint.getGroups(force)
+    data.hpReady = true
+    const client = await hanprint.ensureClient()
+    const saved = await client.getByDate(date)
+    data.hpExisting = saved.filter((row) => row && Number(row.ProjectType) !== -2).map((row) => ({
+      id: row.Id,
+      taskId: String(row.TaskId),
+      taskKey: hpEntryKey(row),
+      taskName: String(row.TaskName || ''),
+      projectType: row.ProjectType ?? null,
+      projectId: row.ProjectId == null || row.ProjectId === '' ? null : String(row.ProjectId),
+      percent: Number(row.Percent || 0),
+    }))
+  } catch (error) {
+    data.hpError = error.message || String(error)
+  }
+  return data
+}
+
+// 同一账号、日期重复切换页签时复用最近记录。当日数据每次重新读取，历史只参与排序。
+let recentHanprint = null
+
+/** 手动填报只依赖汉印任务和工时记录，不读取本地项目、绑定或 Git 提交。 */
+async function manualHanprintPlan(date, cfg, force) {
+  const hpScope = submissionScope(cfg).hanprint
+  if (force || recentHanprint?.scope !== hpScope || recentHanprint.date !== date || Date.now() - recentHanprint.at > 60000) {
+    recentHanprint = {
+      scope: hpScope, date, at: Date.now(),
+      records: readHanprintRecords(cfg, addDaysLocal(date, -1), RECORD_DAYS - 1),
+    }
+  }
+  const [{ hpGroups, hpExisting, hpError }, history] = await Promise.all([
+    collectHanprint(date, cfg, force), recentHanprint.records,
+  ])
+  if (hpError) throw new Error(hpError)
+  if (hpScope !== submissionScope().hanprint) throw new Error('汉印账号已切换，请刷新任务')
+  const catalog = hanprintTaskCatalog(hpGroups)
+  // 旧记录有时缺少项目编号。仅当同类任务编号能唯一确定项目时才带入。
+  const recordKey = hpRecordKeyFor([...catalog.values()].map(({ group, task }) => ({
+    ProjectType: group.type, ProjectId: group.projectId, TaskId: task.Key,
+  })))
+  const recent = new Map()
+  const keyOf = row => recordKey({ ProjectType: row.projectType, ProjectId: row.projectId, TaskId: row.taskId })
+  for (const row of hpExisting) {
+    row.taskKey = keyOf(row)
+    if (row.percent > 0) recent.set(row.taskKey, date)
+  }
+  for (const row of history.records) {
+    if (!(row.percent > 0)) continue
+    const key = keyOf(row)
+    if (!recent.has(key)) recent.set(key, row.date)
+  }
+  const hpTaskOptions = [...catalog.values()].map(({ option }) => ({
+    ...option, recentDate: recent.get(option.taskKey) || '',
+  })).sort((a, b) => b.recentDate.localeCompare(a.recentDate))
+  return { platform: 'hanprint', manual: true, date, hpScope, hpTaskOptions, hpExisting, hpHistoryIncomplete: !!history.error }
+}
+
+/** 使用当前账号的任务字典构造正式条目，保留用户选定的每一项百分比。 */
+async function manualHanprintItems(payload, scope) {
+  const { date, hp } = payload
+  if (payload.platform !== 'hanprint' || hp?.scope !== scope.hanprint) throw new Error('请刷新当前汉印账号的任务后再提交')
+  const rows = hp.allocations
+  if (!Array.isArray(rows) || !rows.length) throw new Error('请先选择汉印任务')
+  if (rows.some((row) => !row?.taskKey || !Number.isInteger(row.percent) || row.percent <= 0 || row.percent > 100 || row.percent % HP_PERCENT_STEP)) {
+    throw new Error(`每项汉印工时占比须为 ${HP_PERCENT_STEP}% 到 100% 之间的 ${HP_PERCENT_STEP}% 倍数`)
+  }
+  if (new Set(rows.map((row) => row.taskKey)).size !== rows.length) throw new Error('请勿重复选择同一项汉印任务')
+  if (rows.reduce((sum, row) => sum + row.percent, 0) !== 100) throw new Error('汉印工时占比合计必须为 100%')
+  const catalog = hanprintTaskCatalog(await hanprint.getGroups())
+  return rows.map(({ taskKey, percent }) => {
+    const entry = catalog.get(taskKey)
+    if (!entry) throw new Error('所选汉印任务已不可用，请刷新后重新选择')
+    return hpWorkItem(entry.group, entry.task, date, percent)
+  })
+}
+
 /**
  * 采集当天原始数据：本人提交 + 禅道我的任务 + 各绑定任务的当日已有工时 + 汉印任务字典/当日记录。
  * 容错口径与旧实现一致：禅道/汉印任一失败都不阻断计划，只回报错误文本。
@@ -579,33 +673,9 @@ async function collectRaw({ date, projects, cfg, identities, win, signature, pla
     ztError = '禅道未配置：请到「设置 → 一键填报」填写地址、账号与密码'
   }
 
-  let hpGroups = []
-  let hpExisting = []
-  let hpReady = false
-  let hpError = ''
-  const queryHanprint = platform !== 'zentao'
-  const hanprintConfigured = queryHanprint && cfg.hanprint?.baseUrl && cfg.hanprint.account && store.getHanprintPwd()
-  if (hanprintConfigured) {
-    try {
-      hpGroups = await hanprint.getGroups()
-      hpReady = true
-      hpExisting = (await hanprint.ensureClient().then((c) => c.getByDate(date)))
-        .filter((r) => r && r.ProjectType !== -2)
-        .map((r) => ({
-          id: r.Id,
-          taskId: String(r.TaskId),
-          taskKey: hpEntryKey(r),
-          taskName: String(r.TaskName || ''),
-          projectType: r.ProjectType ?? null,
-          projectId: r.ProjectId == null || r.ProjectId === '' ? null : String(r.ProjectId),
-          percent: Number(r.Percent || 0),
-        }))
-    } catch (e) {
-      hpError = (e && e.message) || String(e)
-    }
-  } else if (queryHanprint) {
-    hpError = '汉印未配置，请到「设置 → 一键填报」配置汉印账号'
-  }
+  const hp = platform === 'zentao'
+    ? { hpGroups: [], hpExisting: [], hpReady: false, hpError: '' }
+    : await collectHanprint(date, cfg)
 
   return {
     signature,
@@ -618,10 +688,7 @@ async function collectRaw({ date, projects, cfg, identities, win, signature, pla
     ztTaskOptions,
     ztError,
     ztEfforts,
-    hpGroups,
-    hpReady,
-    hpExisting,
-    hpError,
+    ...hp,
   }
 }
 
@@ -747,7 +814,12 @@ function buildPlanResult({ raw, projects, selectedInput }) {
  */
 async function plan(payload) {
   const { date, projects } = payload || {}
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('请选择填报日期')
+  if (!validFillDate(date)) throw new Error('请选择有效的填报日期')
+  const platform = fillPlatform(payload.platform)
+  if (payload.manual) {
+    if (platform !== 'hanprint') throw new Error('手动分配仅适用于汉印工时')
+    return manualHanprintPlan(date, store.load(), payload.refresh === true)
+  }
   if (!Array.isArray(projects) || !projects.length) throw new Error('没有可填报的项目（项目需配置本地目录并识别到 Git 仓库）')
   for (const p of projects) {
     if (!p.id) throw new Error('项目缺少 ID')
@@ -755,7 +827,6 @@ async function plan(payload) {
   }
 
   const cfg = store.load()
-  const platform = fillPlatform(payload.platform)
   const scope = submissionScope(cfg)
   const identities = cfg.identities || []
   const selectedInput = Array.isArray(payload.selectedIds) ? payload.selectedIds.map(String) : null
@@ -796,6 +867,12 @@ async function plan(payload) {
   return { ...buildPlanResult({ raw, projects, selectedInput }), reused }
 }
 
+function validFillDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  const parsed = new Date(`${date}T00:00:00Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
+}
+
 /**
  * 提交工时（已提交过则更新覆盖）。platform 省略时沿用双平台联报。
  * - 禅道：逐任务查询当日已有工时记录，本次行依次复用已有记录 ID（表单键=effortID →
@@ -811,7 +888,7 @@ async function submitCore(payload, platformScope) {
   const submitZentao = platform !== 'hanprint'
   const submitHanprint = platform !== 'zentao'
   const tasks = submitZentao ? payload?.tasks : []
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
+  if (!validFillDate(date)) {
     throw new Error('请选择有效的填报日期')
   }
   if (submitZentao && (!Array.isArray(tasks) || !tasks.length)) throw new Error('没有可提交的禅道工时数据')
@@ -915,7 +992,7 @@ async function submitCore(payload, platformScope) {
       progress.stage = 'hanprint-query'
       if (submissionScope().hanprint !== platformScope.hanprint) throw new Error('汉印账号已切换，请重新生成填报计划')
       hpClient = await hanprint.ensureClient()
-      const saved = (await hpClient.getByDate(date)).filter((r) => r && r.ProjectType !== -2)
+      const saved = (await hpClient.getByDate(date)).filter((r) => r && Number(r.ProjectType) !== -2)
       // 只有本工具写入成功且类型、项目、任务、占比吻合，才允许确认删除旧记录。
       const previouslyWritten = hpHistory.filter((entry) => !entry.hp.error).flatMap((entry) => entry.payload.hp?.items || [])
       const recordKey = hpRecordKeyFor([...hpItems, ...saved, ...previouslyWritten])
@@ -996,7 +1073,7 @@ async function submitCore(payload, platformScope) {
         }
         // 删除后回查：指定记录仍在则停止，不能再写入叠加
         if (hpLeftovers.length) {
-          const saved = (await hpClient.getByDate(date)).filter((r) => r && r.ProjectType !== -2)
+          const saved = (await hpClient.getByDate(date)).filter((r) => r && Number(r.ProjectType) !== -2)
           const remaining = saved.filter((row) => hpLeftovers.some((item) => item.recordIds.includes(row.Id)))
           if (remaining.length) throw new Error(`汉印的旧报工删除未生效（仍有 ${remaining.length} 条），本次未写入`)
         }
@@ -1306,11 +1383,13 @@ async function readHanprintRecords(cfg, end, span) {
         try {
           const rows = await client.getByDate(day)
           return (rows || [])
-            .filter((r) => r && r.ProjectType !== -2)
+            .filter((r) => r && Number(r.ProjectType) !== -2)
             .map((r) => ({
               date: String(r.WorkDate || day).slice(0, 10),
+              projectType: r.ProjectType,
+              projectId: r.ProjectId,
               projectName: String(r.ProjectName || ''),
-              taskId: String(r.TaskId || ''),
+              taskId: String(r.TaskId ?? ''),
               taskName: String(r.TaskName || ''),
               percent: Number(r.Percent || 0),
             }))
@@ -1363,9 +1442,14 @@ async function submit(payload) {
 async function submitLogged(payload) {
   const { date, dryRun } = payload || {}
   const platform = fillPlatform(payload?.platform)
+  const platformScope = submissionScope()
+  if (payload?.manual) {
+    if (!validFillDate(date)) throw new Error('请选择有效的填报日期')
+    const items = await manualHanprintItems(payload, platformScope)
+    payload = { platform, date, dryRun, hp: { items }, cleanupLeftovers: payload.cleanupLeftovers }
+  }
   const hp = platform === 'zentao' ? null : payload?.hp
   const tasksIn = platform !== 'hanprint' && Array.isArray(payload?.tasks) ? payload.tasks : []
-  const platformScope = submissionScope()
   const archive = {
     date, tasks: tasksIn, hp: hp && Array.isArray(hp.items) ? { items: hp.items } : null,
     ...(platform && { platform }),

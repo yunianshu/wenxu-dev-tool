@@ -50,6 +50,13 @@ async function main() {
   const cards = { [DAY]: { firstCard: '08:47', startTime: '09:00' } }
   const firstCardCalls = []
   const plans = []
+  const manualRequests = []
+  const manualSubmits = []
+  let manualTasks = [
+    { taskKey: 'a', taskName: '会议', projectName: '团队事务', taskId: '15', typeName: '日常', recentDate: PREV },
+    { taskKey: 'b', taskName: '开发', projectName: '研发支持', taskId: '15', typeName: '研发' },
+  ]
+  let projectCalls = 0
   const recordRequests = []
   const originalWindow = global.window
   const originalDocument = global.document
@@ -64,13 +71,28 @@ async function main() {
         recordRequests.push(payload)
         return { ok: true, zt: { records: [] }, hp: { records: [] } }
       },
-      projectsList: async () => [project],
+      projectsList: async () => { projectCalls++; return [project] },
       uiPrefsLoad: async () => ({}),
       uiPrefsSave: async () => ({ ok: true }),
       fillPlan: async (payload) => {
+        if (payload.manual) {
+          manualRequests.push(payload)
+          return {
+            ok: true, manual: true, date: payload.date, hpScope: state.config.hanprint.account,
+            hpTaskOptions: manualTasks, hpExisting: payload.date === PREV ? [{ taskKey: 'a', percent: 100 }] : [],
+          }
+        }
         plans.push(payload)
         const { lunchStart, lunchEnd } = state.config.zentao
         return { ok: true, date: payload.date, rangeStart: payload.startTime, rangeEnd: payload.endTime || '18:00', crossDay: false, workConfig: { lunchStart, lunchEnd }, planned: [], tasks: [], dayProjects: [], selectedIds: [], bindings: {}, hpItems: [] }
+      },
+      fillSubmit: async (payload) => {
+        manualSubmits.push(payload)
+        const json = payload.hp.allocations.map(({ taskKey, percent }) => {
+          const task = manualTasks.find(t => t.taskKey === taskKey)
+          return { TaskName: task.taskName, ProjectName: task.projectName, Percent: percent }
+        })
+        return { ok: true, results: [], hp: payload.dryRun ? { json } : { appended: json.length } }
       },
     },
   })
@@ -83,14 +105,170 @@ async function main() {
   const settle = async () => { for (let i = 0; i < 4; i++) { await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() } }
   state.config.zentao = { workStart: '08:30', lunchStart: '12:00', lunchEnd: '13:00' }
   Object.assign(state.config.hanprint, { baseUrl: 'https://example.invalid', account: '汉印测试', pwdConfigured: true })
-  state.config.identities = [{ name: '测试', email: 'test@example.invalid' }]
-  state.discoveredRepos = [{ path: project.localPath }]
+  state.config.identities = []
+  state.discoveredRepos = []
   Object.assign(state.fillReport, { date: DAY, startTime: '', startTimePickedFor: '', startTimeAuto: null })
   let app = mount()
   try {
     await settle()
     assert.equal(setup.platform.value, 'hanprint', '默认打开汉印工时')
     assert.deepEqual(recordRequests, [], '打开一键填报时不预取平台工时记录')
+    assert.equal(setup.manualMode.value, true)
+    assert.deepEqual(manualRequests, [{ platform: 'hanprint', manual: true, date: DAY, refresh: false }])
+    assert.deepEqual([projectCalls, firstCardCalls.length, plans.length], [0, 0, 0], '手动填报无需项目、打卡或 Git 提交')
+    assert.equal(setup.canSubmit.value, false)
+    setup.addTask('a')
+    setup.addTask('a')
+    assert.deepEqual(setup.manualPlan.value.rows.map(row => row.percent), ['100'], '任务不重复添加')
+    setup.setPercent('a', '35％')
+    setup.addTask('b')
+    assert.deepEqual(setup.manualPlan.value.rows.map(row => row.percent), ['35', '65'], '只给新行带入余量')
+    assert.equal(setup.canSubmit.value, true)
+    for (const value of ['', '0', '-5', '33', '35.0', '100', '105']) {
+      setup.setPercent('a', value)
+      assert.equal(setup.manualPlan.value.rows[0].percent, value, '输入原值保留供修改')
+      assert.equal(setup.canSubmit.value, false)
+      await setup.submitFill(true)
+    }
+    assert.equal(manualSubmits.length, 0)
+    const shares = () => setup.manualPlan.value.rows.map(row => row.amount)
+    setup.setPercent('b', 80)
+    assert.deepEqual(shares(), [20, 80], '调整任一任务后其余份额自动补齐')
+    const twoTasks = manualTasks
+    manualTasks = [...twoTasks, ...Array.from({ length: 19 }, (_, i) => ({ taskKey: 't' + i, taskName: '其他任务' + i }))]
+    await setup.loadTasks(true)
+    setup.setPercent('a', 60)
+    setup.addTask('t0')
+    assert.deepEqual(shares(), [40, 25, 35], '新增任务参与分配，原有任务等比例让出份额')
+    setup.setPercent('t0', 15)
+    assert.deepEqual(shares(), [50, 35, 15])
+    setup.setPercent('a', 90)
+    assert.deepEqual(shares(), [90, 5, 5], '其他任务各保留至少 5%')
+    setup.setPercent('a', 5)
+    setup.setPercent('a', 50)
+    assert.deepEqual(shares(), [50, 35, 15], '反复拖动同一项不积累舍入误差')
+    setup.setPercent('a', 60)
+    assert.deepEqual(shares(), [60, 30, 10], '余档分给小数部分最大的任务')
+    for (let i = 1; i <= 18; i++) {
+      setup.addTask('t' + i)
+      const count = Math.min(3 + i, 20)
+      assert.equal(shares().length, count)
+      assert.equal(setup.manualPlan.value.total, 100)
+      for (let value = 5; value <= 100 - (count - 1) * 5; value += 5) {
+        setup.setPercent('b', value)
+        assert.equal(shares()[1], value)
+        assert.equal(setup.manualPlan.value.total, 100)
+        assert.ok(shares().every(n => n > 0 && n % 5 === 0))
+      }
+    }
+    assert.deepEqual(shares(), Array(20).fill(5), '20 项时每项恰好 5%，不能再添加第 21 项')
+    for (let i = 17; i >= 0; i--) {
+      setup.removeTask('t' + i)
+      assert.equal(setup.manualPlan.value.total, 100)
+      assert.ok(setup.canSubmit.value)
+    }
+    manualTasks = twoTasks
+    await setup.loadTasks(true)
+    setup.setPercent('a', '35')
+    setup.fillDate.value = PREV
+    assert.equal(setup.canSubmit.value, false, '日期切换时不能提交上一个草稿')
+    await settle()
+    assert.equal(setup.manualPlan.value.rows[0].existingPercent, 100, '带入当日已有记录')
+    setup.fillDate.value = DAY
+    await settle()
+    state.config.hanprint.account = '另一账号'
+    await settle()
+    assert.equal(setup.manualPlan.value.rows.length, 0)
+    state.config.hanprint.account = '汉印测试'
+    await settle()
+    assert.deepEqual(setup.manualPlan.value.rows.map(row => row.percent), ['35', '65'], '按日期与账号恢复编辑')
+    const previousTasks = manualTasks
+    manualTasks = [previousTasks[0]]
+    await setup.loadTasks(true)
+    assert.ok(setup.manualPlan.value.rows[1].missing, '任务失效时保留编辑并要求处理')
+    assert.equal(setup.canSubmit.value, false)
+    manualTasks = previousTasks
+    await setup.loadTasks(true)
+    assert.equal(setup.canSubmit.value, true)
+    assert.match(setup.buildReportText(), /会议.*35%/)
+    await setup.submitFill(true)
+    assert.deepEqual(manualSubmits[0], {
+      platform: 'hanprint', date: DAY, dryRun: true, manual: true,
+      hp: { scope: '汉印测试', allocations: [{ taskKey: 'a', percent: 35 }, { taskKey: 'b', percent: 65 }] },
+    })
+    assert.match(setup.previewDialog.value.content, /开发.*65%/)
+    let proceed
+    confirm = () => new Promise(resolve => { proceed = resolve })
+    const pending = setup.submitFill(false)
+    setup.setPercent('a', 50)
+    setup.setPercent('b', 50)
+    proceed()
+    await pending
+    assert.equal(manualSubmits.length, 1, '确认前改动百分比则作废先前的提交')
+    confirm = async () => {}
+    await setup.submitFill(false)
+    assert.ok(setup.manualPlan.value.submittedAt)
+    await setup.submitFill(false)
+    assert.equal(manualSubmits.length, 2, '同一份成功草稿防重复提交')
+    setup.removeTask('a')
+    assert.ok(!setup.manualPlan.value.submittedAt)
+    assert.deepEqual(shares(), [100], '移除一项后剩余一项自动占满')
+    assert.equal(setup.manualPlan.value.rows[0].existingPercent, 50)
+    assert.deepEqual(firstCardCalls, [])
+    const retryAt = '2026-12-03 16:30:00.000'
+    window.gitReport.fillSubmit = async () => ({ ok: true, results: [], hp: { error: '模拟汉印写入失败' }, logAt: retryAt })
+    window.gitReport.fillResubmit = async (at, options) => {
+      assert.equal(at, retryAt)
+      assert.deepEqual(options, { platform: 'hanprint' })
+      return { ok: true, results: [], hp: { updated: 1 } }
+    }
+    await setup.submitFill(false)
+    assert.equal(setup.manualPlan.value.failedLogAt, retryAt)
+    assert.ok(!setup.manualPlan.value.submittedAt)
+    await setup.doResubmit({ at: retryAt, date: DAY, resubmittable: true, retryPlatforms: ['hanprint'] })
+    assert.ok(setup.manualPlan.value.submittedAt, '重试与当前手动草稿关联的失败记录后标记成功')
+    setup.addTask('a')
+    assert.deepEqual(shares(), [50, 50])
+
+    // 故意让旧日期晚返回，不能覆盖已恢复的手动草稿。
+    const normalPlan = window.gitReport.fillPlan
+    let releasePrevious
+    window.gitReport.fillPlan = payload => payload.date === PREV
+      ? new Promise(resolve => { releasePrevious = () => resolve(normalPlan(payload)) })
+      : normalPlan(payload)
+    setup.fillDate.value = PREV
+    await settle()
+    setup.fillDate.value = DAY
+    await settle()
+    releasePrevious()
+    await settle()
+    assert.deepEqual(shares(), [50, 50])
+    assert.equal(setup.manualPlan.value.date, DAY)
+    window.gitReport.fillPlan = normalPlan
+
+    // 默认方式用于每次进入，临时切换不能覆盖设置。
+    app.unmount()
+    state.config.defaultFillMode = 'combined'
+    app = mount(); await settle()
+    assert.equal(setup.platform.value, 'combined')
+    setup.selectPlatform('hanprint')
+    await settle()
+    assert.deepEqual(shares(), [50, 50], '切换方式后恢复各自草稿')
+    app.unmount(); app = mount(); await settle()
+    assert.equal(setup.platform.value, 'combined')
+    app.unmount()
+    state.config.defaultFillMode = 'zentao'
+    app = mount(); await settle()
+    assert.equal(setup.platform.value, 'zentao')
+    app.unmount()
+    state.config.defaultFillMode = 'hanprint-projects'
+    state.config.identities = [{ name: '测试', email: 'test@example.invalid' }]
+    state.discoveredRepos = [{ path: project.localPath }]
+    Object.assign(state.fillReport, { startTime: '', startTimePickedFor: '', startTimeAuto: null })
+    firstCardCalls.length = 0
+    app = mount(); await settle()
+    assert.equal(setup.platform.value, 'hanprint')
+    assert.equal(setup.manualMode.value, false)
     assert.deepEqual(firstCardCalls, [DAY], '进页面按填报日期读取北森首打卡')
     assert.equal(setup.startTime.value, '09:00', '首打卡 08:47 带出 09:00')
     assert.equal(setup.startTimeTitle.value, '北森首打卡 08:47', '悬停可见首打卡原值')
@@ -379,7 +557,7 @@ async function main() {
     assert.equal(state.fillReport.plans.zentao, previous, '迟到的其他日期计划不能替换保留的明细')
     assert.equal(setup.canSubmit.value, false)
     app.unmount()
-    console.log('一键填报界面自测通过，覆盖汉印与禅道独立提交、联报入口、计划隔离、工时记录、北森首打卡和时间校验。')
+    console.log('一键填报界面自测通过，覆盖手动分配与占比联动、默认填报方式、独立提交、联报入口、计划隔离、工时记录、北森首打卡和时间校验。')
   } finally { app.unmount(); global.window = originalWindow; global.document = originalDocument }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

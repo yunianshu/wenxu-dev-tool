@@ -1441,7 +1441,7 @@ await test('页面按平台提交计划日期与工作时段，只发送当前�
   let sent
   const fixture = submitFixture()
   const run = new Function(
-    'plan', 'canSubmit', 'state', 'window', 'toPlain', 'previewDialog', 'ElMessage',
+    'activeDraft', 'canSubmit', 'state', 'window', 'toPlain', 'previewDialog', 'ElMessage',
     'platform', 'showsZentao', 'showsHanprint', 'requestPlatform', `${fn}; return submitFill(true)`,
   )
   const workConfig = { lunchStart: '12:00', lunchEnd: '13:00' }
@@ -1457,6 +1457,17 @@ await test('页面按平台提交计划日期与工作时段，只发送当前�
     assert.strictEqual(Object.hasOwn(sent, 'hp'), platform !== 'zentao')
     assert.deepStrictEqual(sent.workWindow, { ...workConfig, startTime: '08:30', endTime: '10:30', crossDay: false })
   }
+})
+
+await test('默认填报方式可保存并重新加载，旧配置或无效偏好回落到汉印手动分配', () => {
+  const saved = store.load()
+  try {
+    assert.strictEqual(store.load().defaultFillMode, 'hanprint')
+    for (const mode of ['combined', 'zentao', 'hanprint-projects', 'hanprint', 'unknown']) {
+      assert.strictEqual(store.save({ ...saved, defaultFillMode: mode }), true)
+      assert.strictEqual(store.load().defaultFillMode, mode === 'unknown' ? 'hanprint' : mode)
+    }
+  } finally { store.save(saved) }
 })
 
 await test('保底超过可用时段时，预览和正式提交均在平台查询前停止', async () => {

@@ -70,6 +70,7 @@ const DEFAULTS = {
   },
   // 关闭窗口行为：ask=每次询问（默认按钮是最小化到托盘）/ minimize=直接最小化 / quit=直接退出
   closeAction: 'ask',
+  defaultFillMode: 'hanprint',
 }
 
 /** 从 AI 配置对象解密出明文 Key（keyEnc 优先，兼容旧版明文 apiKey） */
@@ -155,6 +156,9 @@ function load() {
     if (cfg.harness.channel !== 'alpha') cfg.harness.channel = DEFAULTS.harness.channel
     // 关闭行为偏好：历史配置缺失或脏值回落「每次询问」
     if (!['ask', 'minimize', 'quit'].includes(cfg.closeAction)) cfg.closeAction = DEFAULTS.closeAction
+    if (!['hanprint', 'hanprint-projects', 'zentao', 'combined'].includes(cfg.defaultFillMode)) {
+      cfg.defaultFillMode = DEFAULTS.defaultFillMode
+    }
     return cfg
   } catch {
     return {

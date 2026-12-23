@@ -978,8 +978,9 @@ function registerIpc() {
       return { ok: false, error: (err && err.message) || String(err) }
     }
   })
-  ipcMain.handle('fill:resubmit', async (_e, at, options) => {
+  ipcMain.handle('fill:resubmit', async (_e, input, legacyOptions) => {
     try {
+      const { at, options } = typeof input === 'string' ? { at: input, options: legacyOptions } : input
       return { ok: true, ...(await fillService.resubmit(at, options)) }
     } catch (err) {
       return { ok: false, error: (err && err.message) || String(err), code: err && err.code, leftovers: err && err.leftovers, logAt: err && err.logAt }
@@ -1034,8 +1035,9 @@ function registerIpc() {
       return { ok: false, error: (err && err.message) || String(err) }
     }
   })
-  ipcMain.handle('fill:unbind', (_e, projectId, platform) => {
+  ipcMain.handle('fill:unbind', (_e, input, legacyPlatform) => {
     try {
+      const { projectId, platform } = typeof input === 'object' ? input : { projectId: input, platform: legacyPlatform }
       return { ok: fillService.unbindProject(projectId, platform) }
     } catch (err) {
       return { ok: false, error: (err && err.message) || String(err) }

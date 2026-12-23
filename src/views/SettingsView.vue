@@ -230,6 +230,17 @@
       </div>
     </el-card>
 
+    <section v-show="activeSection === 'fill'" class="workspace-panel default-fill-mode">
+      <strong>默认填报方式</strong>
+      <el-select :model-value="state.config.defaultFillMode" :disabled="savingFillMode" aria-label="默认填报方式" @change="saveDefaultFillMode">
+        <el-option value="hanprint" label="汉印工时 · 手动分配" />
+        <el-option value="hanprint-projects" label="汉印工时 · 按项目分配" />
+        <el-option value="zentao" label="禅道工时" />
+        <el-option value="combined" label="双平台联报" />
+      </el-select>
+      <span class="ai-hint">每次打开「一键填报」时优先显示</span>
+    </section>
+
     <!-- 一键填报 · 汉印工时账号 -->
     <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
       <template #header>
@@ -459,6 +470,25 @@ const SETTING_SECTIONS = [
   { label: '应用信息', value: 'about' },
 ]
 const activeSection = ref(props.initialSection)
+const savingFillMode = ref(false)
+
+async function saveDefaultFillMode(value) {
+  if (savingFillMode.value || value === state.config.defaultFillMode) return
+  savingFillMode.value = true
+  try {
+    // 只修改已落盘配置中的默认方式，避免顺带保存正在编辑的账号表单。
+    const saved = await window.gitReport.configLoad()
+    if (!saved) throw new Error('无法读取已保存的配置')
+    const result = await window.gitReport.configSave({ ...saved, defaultFillMode: value })
+    if (!result?.ok) throw new Error(result?.error || '配置保存失败')
+    state.config.defaultFillMode = value
+    ElMessage.success('默认填报方式已保存')
+  } catch (error) {
+    ElMessage.error(`默认填报方式保存失败 · ${error.message || error}`)
+  } finally {
+    savingFillMode.value = false
+  }
+}
 
 const EXCLUDE_GROUPS = [
   { label: '依赖与构建缓存', items: ['node_modules', '.cache', 'fvm_cache', '.gradle', 'Pods'] },
@@ -936,3 +966,8 @@ async function doScan() {
   }
 }
 </script>
+
+<style scoped>
+.default-fill-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 20px var(--page-gutter); border: 0; font-size: 13px; }
+.default-fill-mode .el-select { width: 216px; }
+</style>
