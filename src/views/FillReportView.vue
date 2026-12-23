@@ -1413,7 +1413,7 @@ async function copyReport() {
 .project-option-meta { color: var(--text-muted); font-size: 11px; }
 .prow { border-bottom: 1px solid var(--line-soft); border-radius: 6px; transition: background-color 0.2s ease, box-shadow 0.2s ease; }
 .prow:last-child { border-bottom: 0; }
-.prow.is-needs-binding { padding-left: 8px; padding-right: 4px; background-color: var(--el-color-warning-light-9); box-shadow: inset 3px 0 0 var(--el-color-warning); }
+.prow.is-needs-binding { background-color: var(--el-color-warning-light-9); }
 .unbind-inline-hint { color: var(--el-color-warning-dark-2, var(--el-color-warning)); font-weight: 500; }
 .prow .bind-button:focus-visible { outline: 2px solid var(--el-color-warning); outline-offset: 2px; }
 .pline { display: flex; align-items: center; gap: 10px; min-height: 62px; }
