@@ -66,27 +66,30 @@ export function useManualAllocation(platform, date, accountScope) {
     const account = accountScope.value
     const mode = platform.value
     const current = () => request === requestId && day === date.value && account === accountScope.value && mode === platform.value
-    if (!refresh) catalog.value = null
     loadError.value = ''
     loading.value = false
-    if (!mode || !day) return
-    const previous = requests.get(mode)
-    let entry = previous
+    let entry = requests.get(mode)
+    if (entry && (refresh || entry.day !== day || entry.account !== account || Date.now() >= entry.expiresAt)) entry = null
+    // 切回同一账号和日期时直接复用已整理的任务和草稿，不再重建索引和已填记录。
+    if (!refresh) catalog.value = entry?.catalog || null
+    if (!mode || !day || entry?.catalog) return
+    loading.value = true
     try {
-      if (refresh || previous?.day !== day || previous.account !== account || Date.now() >= previous.expiresAt) {
+      if (!entry) {
+        // 让新页签和加载提示先绘制。连点时跳过尚未发出的中间页请求。
+        if (!refresh && window.requestAnimationFrame && !document.hidden) {
+          await new Promise(resolve => window.requestAnimationFrame(() => setTimeout(resolve, 0)))
+          if (!current()) return
+        }
         const promise = window.gitReport.fillPlan({
           ...(mode === 'combined' ? {} : { platform: mode }), manual: true, date: day, refresh,
         })
-        entry = { day, account, promise, result: null, expiresAt: Infinity }
+        entry = { day, account, promise, catalog: null, expiresAt: Infinity }
         requests.set(mode, entry)
       }
-      loading.value = !entry.result
-      const result = entry.result || await entry.promise
+      const result = await entry.promise
       if (!result.ok) throw new Error(result.error || '任务加载失败')
-      if (!entry.result) {
-        entry.result = result
-        entry.expiresAt = Date.now() + 60000
-      }
+      if (entry.expiresAt === Infinity) entry.expiresAt = Date.now() + 60000
       if (!current()) return
       const hanprintOnly = mode === 'hanprint'
       const tasks = new Map((hanprintOnly ? result.hpTaskOptions : result.ztTaskOptions).map(task => [task.taskKey, task]))
@@ -113,10 +116,12 @@ export function useManualAllocation(platform, date, accountScope) {
           state.fillReport.manualDrafts[draftKey] = initialZentaoDraft(tasks)
         }
       }
-      catalog.value = {
+      entry.catalog = {
         tasks, hpTasks, existing, unmatched, draftKey, mode, account, date: day, hpScope: result.hpScope, ztScope: result.ztScope,
+        taskList: [...tasks.values()], hpChoices: mode === 'combined' ? [...hpTasks.values()] : [],
         historyIncomplete: result.hpHistoryIncomplete || result.ztTaskOptions?.some(task => task.historyError),
       }
+      catalog.value = entry.catalog
     } catch (error) {
       if (requests.get(mode) === entry) requests.delete(mode)
       if (current()) loadError.value = error.message || String(error)
@@ -173,8 +178,8 @@ export function useManualAllocation(platform, date, accountScope) {
     }
   })
 
-  const manualTasks = computed(() => catalog.value ? [...catalog.value.tasks.values()] : [])
-  const hpChoices = computed(() => catalog.value?.mode === 'combined' ? [...catalog.value.hpTasks.values()] : [])
+  const manualTasks = computed(() => catalog.value?.taskList || [])
+  const hpChoices = computed(() => catalog.value?.hpChoices || [])
 
   function editRows(rows, adjustment, hours = manualPlan.value?.hours) {
     if (!manualPlan.value || state.fillReport.submitting || loading.value) return
@@ -256,7 +261,7 @@ export function useManualAllocation(platform, date, accountScope) {
         return { ...task, ...saved, recentDate: plan.date }
       })
       tasks.sort((a, b) => Number(selected.has(b.taskKey)) - Number(selected.has(a.taskKey)))
-      catalog.value = { ...catalog.value, tasks: new Map(tasks.map(task => [task.taskKey, task])), existing, unmatched: [] }
+      catalog.value = { ...catalog.value, tasks: new Map(tasks.map(task => [task.taskKey, task])), taskList: tasks, existing, unmatched: [] }
     }
   }
 

@@ -23,11 +23,11 @@
           <el-date-picker v-model="fillDate" type="date" value-format="YYYY-MM-DD" :clearable="false" :disabled="state.fillReport.submitting" :disabled-date="(d) => d.getTime() > Date.now()" :shortcuts="dateShortcuts" aria-label="填报日期" class="fill-date" />
           <template v-if="!manualMode">
             <span class="fill-field-label period-label">工作时段</span>
-            <el-select v-model="startTime" :clearable="false" :disabled="state.fillReport.submitting" filterable default-first-option placeholder="上班时间" aria-label="上班时间" :title="startTimeTitle" class="fill-start" popper-class="fill-time-popper" @change="pickStartTime">
+            <el-select v-model="startTime" :persistent="false" :clearable="false" :disabled="state.fillReport.submitting" filterable default-first-option placeholder="上班时间" aria-label="上班时间" :title="startTimeTitle" class="fill-start" popper-class="fill-time-popper" @change="pickStartTime">
               <el-option v-for="opt in startTimeOptions" :key="opt.value" :value="opt.value" :label="opt.value" :class="opt.tone ? `is-time-${opt.tone}` : ''" />
             </el-select>
             <span class="time-separator">至</span>
-            <el-time-select v-model="endTime" start="00:00" end="23:30" step="00:30" clearable :disabled="state.fillReport.submitting" class="fill-end" :placeholder="endPlaceholder" aria-label="下班时间，留空使用当前时间" />
+            <el-time-select v-model="endTime" :persistent="false" start="00:00" end="23:30" step="00:30" clearable :disabled="state.fillReport.submitting" class="fill-end" :placeholder="endPlaceholder" aria-label="下班时间，留空使用当前时间" />
           </template>
           <template v-else-if="showsZentao">
             <span class="fill-field-label period-label">总工时</span>
@@ -70,9 +70,12 @@
         </el-alert>
       </div>
 
-      <ManualAllocation v-if="manualPlatform" :key="manualPlan?.draftKey" :mode="platform" :tasks="manualTasks" :plan="manualPlan" :hp-choices="hpChoices"
-        :loading="manualLoading" :submitting="state.fillReport.submitting" @refresh="loadTasks(true)"
-        @add="addTask" @remove="removeTask" @percent="setPercent" @edit="editTask" />
+      <KeepAlive :max="3">
+        <ManualAllocation v-if="manualPlatform" :key="JSON.stringify([manualPlatform, fillDate, accountScope])"
+          :mode="platform" :tasks="manualTasks" :plan="manualPlan" :hp-choices="hpChoices"
+          :loading="manualLoading" :submitting="state.fillReport.submitting" @refresh="loadTasks(true)"
+          @add="addTask" @remove="removeTask" @percent="setPercent" @edit="editTask" />
+      </KeepAlive>
 
       <div v-if="!manualMode && state.fillReport.running" class="fill-phase" role="status"><el-icon class="is-loading"><Loading /></el-icon><span>正在获取提交并计算工时…</span></div>
       <div v-if="!manualMode && !plan && !state.fillReport.running" class="fill-empty">
@@ -1370,7 +1373,7 @@ async function copyReport() {
 .fill-platform-tabs :deep(.el-tabs__item) { height: 42px; padding: 0 18px; }
 .fill-platform-tabs :deep(.el-tabs__item:first-of-type) { font-weight: 650; }
 .fill-platform-tabs :deep(.el-tabs__item.is-active) { color: var(--accent-strong); }
-.fill-platform-tabs :deep(.el-tabs__active-bar) { background-color: var(--accent-strong); }
+.fill-platform-tabs :deep(.el-tabs__active-bar) { background-color: var(--accent-strong); transition: none; }
 .fill-platform-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background-color: var(--line); }
 .fill-toolbar { display: flex; align-items: center; gap: 12px 20px; min-height: 66px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .manual-hint { margin-left: auto; color: var(--text-muted); font-size: 12px; }

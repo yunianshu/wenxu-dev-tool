@@ -323,15 +323,35 @@ async function main() {
     setup.selectPlatform('hanprint')
     await settle()
     const beforeSwitching = manualRequests.length
+    const cachedTasks = setup.manualTasks.value
     for (const target of ['combined', 'hanprint', 'combined']) {
       setup.selectPlatform(target)
       await vue.nextTick()
       assert.ok(setup.manualPlan.value, '切回已加载的页签时直接显示任务')
+      if (target === 'hanprint') assert.strictEqual(setup.manualTasks.value, cachedTasks, '切回汉印复用整理好的列表')
     }
     assert.equal(manualRequests.length, beforeSwitching, '切回页签不重复查任务')
     await setup.loadTasks(true)
     assert.equal(manualRequests.length, beforeSwitching + 1, '刷新任务仍重新查询')
     assert.equal(manualRequests.at(-1).refresh, true)
+
+    // 模拟在浏览器下一次绘制前连续切换，过路页不应启动任务查询。
+    const frames = []
+    window.requestAnimationFrame = callback => frames.push(callback)
+    setup.invalidateTasks()
+    for (const target of ['zentao', 'hanprint', 'combined']) {
+      setup.selectPlatform(target)
+      await vue.nextTick()
+      assert.equal(setup.platform.value, target)
+      assert.ok(setup.manualLoading.value && !setup.canSubmit.value && !setup.manualPlan.value)
+      assert.equal(manualRequests.length, beforeSwitching + 1, '先切换页签，再查询任务')
+    }
+    for (const draw of frames) draw()
+    delete window.requestAnimationFrame
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await settle()
+    assert.deepEqual(manualRequests.slice(beforeSwitching + 1), [{ manual: true, date: DAY, refresh: false }])
+    assert.ok(setup.manualPlan.value && !setup.manualLoading.value)
     setup.addTask('15')
     setup.addTask('21')
     assert.equal(setup.manualPlan.value.rows[0].hpTask.taskName, '开发')
