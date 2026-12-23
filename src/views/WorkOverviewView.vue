@@ -1,7 +1,7 @@
 <template>
   <div class="page work-overview">
     <div class="shelf-interior">
-      <el-alert v-if="error || knowledge.data.error" :title="[error, knowledge.data.error].filter(Boolean).join('；')" type="warning" :closable="false">
+      <el-alert v-if="error" :title="error" type="warning" :closable="false">
         <el-button text @click="retry">重试</el-button>
       </el-alert>
       <p v-if="state.projects.loading && !projects.length" role="status">正在加载项目…</p>
@@ -22,10 +22,6 @@
                 <strong><el-icon><Monitor /></el-icon>打开终端</strong>
                 <small>{{ loading ? '读取中…' : terminalError ? '会话状态暂不可用' : `${liveSessions} 个运行会话` }}</small>
               </button>
-              <button type="button" class="project-action" @click="reviewOpen = true">
-                <strong><el-icon><Notebook /></el-icon>写复盘</strong>
-                <small>{{ knowledge.data.error ? '记录暂不可用' : !knowledge.data.loaded ? '读取中…' : `${recordCount} 条知识记录` }}</small>
-              </button>
             </div>
             <p v-if="!currentProject.localPath" class="path-hint">
               关联本地目录后即可打开终端。<el-button text @click="$emit('edit-project', currentProject)">关联目录</el-button>
@@ -41,45 +37,30 @@
       </section>
     </div>
 
-    <BookshelfReview v-if="currentProject && reviewOpen" :key="currentProject.id" :project="currentProject"
-      :history="history" :loading="loading" :history-error="historyError"
-      @closed="reviewOpen = false" @records="go('knowledge')" />
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { state } from '../store'
 import { useProjects } from '../composables/useProjects'
 import { useWorkOverview } from '../composables/useWorkOverview'
-import { useKnowledge } from '../composables/useKnowledge'
-import { knowledgeMatches } from '../utils/knowledge'
 import { projectStatusLabel } from '../utils/project-context'
 import ProjectBookshelf from '../components/ProjectBookshelf.vue'
 import BookshelfReleases from '../components/BookshelfReleases.vue'
-import BookshelfReview from '../components/BookshelfReview.vue'
 
 const emit = defineEmits(['navigate', 'edit-project'])
 const { currentProject } = useProjects()
 const { sessions, history, loading, error, historyError, terminalError, refresh } = useWorkOverview(currentProject)
-const knowledge = useKnowledge()
 const projects = computed(() => [...state.projects.items].sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)))
 const liveSessions = computed(() => sessions.value.filter(row => row.projectId === currentProject.value?.id && !row.exited).length)
-const recordCount = computed(() => knowledge.data.records.filter(row => knowledgeMatches(row, { projectId: state.projects.currentId })).length)
 
-onMounted(() => {
-  knowledge.load()
-})
 function retry() {
   if (error.value) refresh()
-  if (knowledge.data.error) knowledge.load(true)
 }
 function go(target, targetId) {
   emit('navigate', { target, projectId: currentProject.value.id, targetId })
 }
-
-const reviewOpen = ref(false)
-watch(() => currentProject.value?.id, () => { reviewOpen.value = false }, { flush: 'sync' })
 </script>
 
 <style scoped>

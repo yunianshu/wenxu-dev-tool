@@ -82,7 +82,6 @@
         <ProjectWorkStatus :project="selected" :sessions="sessions" :history="history" :loading="workLoading" :error="workError" />
         <div class="project-quick-actions">
           <el-button @click="emit('navigate', { target: 'deploy', projectId: selected.id })">查看发布与日志</el-button>
-          <el-button @click="emit('navigate', { target: 'knowledge', projectId: selected.id })">项目记录与复盘</el-button>
         </div>
         <dl class="project-facts">
           <div><dt>本地目录</dt><dd :title="selected.localPath">{{ selected.localPath || '未关联目录' }}</dd><el-icon><FolderOpened /></el-icon></div>
@@ -124,7 +123,6 @@
         </div>
 
           </el-tab-pane>
-          <el-tab-pane label="知识记录" name="knowledge"><ProjectKnowledge v-if="detailTab === 'knowledge'" :project="selected" @navigate="$emit('navigate', $event)" /></el-tab-pane>
           <el-tab-pane :label="`Git 活动源 (${matchedRepos.length})`" name="sources">
             <div class="project-sources-heading"><span>关联本地目录发现的仓库</span><span>扫描范围在「设置 → Git 活动」管理</span></div>
             <el-table :data="matchedRepos" empty-text="未发现关联仓库，可到设置中检查扫描根目录" class="project-source-table">
@@ -147,7 +145,6 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import EmptyState from '../components/EmptyState.vue'
-import ProjectKnowledge from '../components/knowledge/ProjectKnowledge.vue'
 import ProjectWorkStatus from '../components/ProjectWorkStatus.vue'
 import { useWorkOverview } from '../composables/useWorkOverview'
 import { state } from '../store'

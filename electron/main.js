@@ -9,8 +9,6 @@ const store = require('./store')
 const reportHistory = require('./report-history')
 const aiService = require('./ai-service')
 const projectService = require('./project-service')
-const knowledgeService = require('./knowledge-service')
-const extensionsService = require('./extensions-service')
 const terminalService = require('./terminal-service')
 const ptyService = require('./pty-service')
 const terminalLayout = require('./terminal-layout')
@@ -31,8 +29,6 @@ const { ChromeSSOWatcher } = require('./italent-history')
 const compatHost = require('../backend/electron-compat.cjs').host
 const zentaoService = require('./zentao-service')
 const hanprintService = require('./hanprint-service')
-const harnessService = require('./harness-service')
-const harnessUpdate = require('./harness-update')
 
 // 统一数据目录为 ASCII 固定值，与产品显示名（productName，可中文）解耦：
 // dev / 打包 GUI / 无头 CLI 三模式共用同一份配置，改名或换产品名不丢数据
@@ -172,9 +168,6 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      // DeepSeek Harness 内嵌页：webview 是独立的 guest WebContents，
-      // 不受父页 CSP / X-Frame-Options 限制，且能带上 SameSite=Strict 的登录 cookie
-      webviewTag: true,
     },
   })
 
@@ -196,19 +189,9 @@ function createWindow() {
     askOnClose()
   })
 
-  // 沉浸全屏（Harness 内嵌页铺满整屏）：窗口全屏状态是唯一真源，渲染层据此隐藏应用外壳
+  // 沉浸全屏：窗口全屏状态是唯一真源，渲染层据此隐藏应用外壳
   mainWindow.on('enter-full-screen', () => broadcast('win:fullscreen', true))
   mainWindow.on('leave-full-screen', () => broadcast('win:fullscreen', false))
-  // webview 是独立 webContents，焦点在 guest 内时按键不会冒泡到宿主页：全屏下按 Esc
-  // 退出必须由主进程在 guest 侧监听，否则用户在 dsh 界面里按 Esc 会被困在全屏。
-  mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
-    guest.on('before-input-event', (_e, input) => {
-      const isEscape = input && (input.key === 'Escape' || input.code === 'Escape')
-      if (isEscape && input.type === 'keyDown' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) {
-        mainWindow.setFullScreen(false)
-      }
-    })
-  })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) {
@@ -218,7 +201,7 @@ function createWindow() {
   }
 
   // 兜底：渲染层首帧上报缺失（页面异常/无渲染层场景）时，窗口加载完成后自行启动后台任务，
-  // 不能因为少了一个上报就让预热与内置 Harness 永不启动
+  // 不能因为少了一个上报就让预热永不启动
   mainWindow.webContents.once('did-finish-load', () => {
     const timer = setTimeout(() => startBackgroundTasks('兜底计时'), BACKGROUND_FALLBACK_MS)
     if (timer.unref) timer.unref()
@@ -277,62 +260,23 @@ async function warmupPipeline() {
 const BACKGROUND_FALLBACK_MS = Number(process.env.BACKGROUND_FALLBACK_MS) > 0
   ? Number(process.env.BACKGROUND_FALLBACK_MS)
   : 8000
-/** 后台任务（仓库预热 + 内置 Harness）是否已启动；两项自身均幂等 */
+/** 后台任务（仓库预热）是否已启动；自身幂等 */
 let backgroundStarted = false
 
 /**
- * 启动后台任务（仓库预热 + 内置 Harness）。
+ * 启动后台任务（仓库预热）。
  *
  * 触发时机是「渲染层首帧已绘制」（渲染层经 app:uiReady 上报），而不是 app ready：
  * 预热要为每个仓库建 git 子进程，而 Windows 上建进程是同步阻塞调用线程的，放在首帧前
  * 会与首屏渲染抢主进程和磁盘（实测首屏 FCP 因此多花约 90~150ms，且打开后头 4 秒
  * 首页 IPC 往返被拖到 100~452ms）。did-finish-load 后仍未收到上报时由计时器兜底，
- * 保证渲染层异常或无渲染层的场景下预热与 Harness 不会缺席。
+ * 保证渲染层异常或无渲染层的场景下预热不会缺席。
  */
 function startBackgroundTasks(source) {
   if (backgroundStarted) return
   backgroundStarted = true
   if (process.env.SMOKE_EXIT_MS) console.log(`[startup] 后台任务启动（${source}）`)
   warmupPipeline()
-  startHarnessIfEnabled()
-  startHarnessUpdateWatch()
-}
-
-/** 内置 DeepSeek Harness 自启动（autoStart=false 时不启动；冒烟模式默认跳过） */
-function startHarnessIfEnabled() {
-  // 冒烟模式默认跳过（服务启动会占用 90s 级时序），需要时用 SMOKE_HARNESS=1 显式开启
-  if (process.env.SMOKE_EXIT_MS && process.env.SMOKE_HARNESS !== '1') return
-  const cfg = store.load()
-  if (cfg.harness && cfg.harness.autoStart === false) return
-  harnessService.start({ port: cfg.harness && cfg.harness.port, retryOnFail: true })
-    .then((snapshot) => {
-      if (snapshot.status === 'running') console.log('[harness] 已启动', snapshot.displayUrl)
-      else console.log('[harness] 启动未就绪：', snapshot.error || snapshot.status)
-    })
-    .catch((err) => console.log('[harness] 启动失败：', (err && err.message) || String(err)))
-}
-
-/** 首次检查更新的延迟：错开启动高峰（Harness 自启与仓库预热都在抢主进程与网络） */
-const UPDATE_FIRST_DELAY_MS = Number(process.env.HARNESS_UPDATE_DELAY_MS) >= 0
-  ? Number(process.env.HARNESS_UPDATE_DELAY_MS)
-  : 15000
-/** 复查周期（harness-update 内部按 6 小时节流，未到期时 check 立即返回） */
-const UPDATE_POLL_MS = 30 * 60 * 1000
-let updateWatch = null
-
-/**
- * 监视 DeepSeek Harness 新版本：启动后延迟首查，之后每 30 分钟复查（实际按 6 小时节流）。
- * 发现新版本经 harness:update 广播，界面据此提示，用户可直接在应用内热更新。
- */
-function startHarnessUpdateWatch() {
-  // 冒烟模式跳过（会引入真实网络请求与时长抖动），需要时用 SMOKE_HARNESS_UPDATE=1 显式开启
-  if (process.env.SMOKE_EXIT_MS && process.env.SMOKE_HARNESS_UPDATE !== '1') return
-  if (updateWatch) return
-  const first = setTimeout(() => { harnessUpdate.check().catch(() => {}) }, UPDATE_FIRST_DELAY_MS)
-  if (first.unref) first.unref()
-  const timer = setInterval(() => { harnessUpdate.check().catch(() => {}) }, UPDATE_POLL_MS)
-  if (timer.unref) timer.unref()
-  updateWatch = { first, timer }
 }
 
 /**
@@ -574,45 +518,12 @@ function registerIpc() {
   ipcMain.handle('projects:save', (_e, project) => project?.id && deployService.isBusy(project.id) ? { ok: false, error: '该项目的部署任务进行中，请完成后修改项目' } : projectService.save(project))
   ipcMain.handle('projects:remove', (_e, projectId) => deployService.isBusy(projectId) ? { ok: false, error: '该项目的部署任务进行中，请完成后删除项目' } : projectService.remove(projectId))
 
-  // 知识记录与项目配置独立保存；删除项目不会删除记录。
-  ipcMain.handle('knowledge:list', () => knowledgeService.list())
-  ipcMain.handle('knowledge:save', (_e, record) => knowledgeService.save(record))
-  ipcMain.handle('knowledge:trash', (_e, { id, revision } = {}) => knowledgeService.trash(id, revision))
-  ipcMain.handle('knowledge:restore', (_e, { id, revision } = {}) => knowledgeService.restore(id, revision))
-  ipcMain.handle('knowledge:delete', (_e, { id, revision, contentHash } = {}) => knowledgeService.remove(id, revision, contentHash))
-  ipcMain.handle('knowledge:import', (_e, payload) => knowledgeService.importMarkdown(payload))
-  ipcMain.handle('knowledge:export', (_e, id) => knowledgeService.exportMarkdown(id))
-
   // 快捷导航仅在打开页面时读取本机 Chrome 数据。
   const navigation = require('./chrome-navigation')
   const navigationFile = path.join(app.getPath('userData'), 'chrome-navigation.json')
   ipcMain.handle('navigation:load', () => navigation.loadNavigation(navigationFile))
   ipcMain.handle('navigation:update', (_event, change) => navigation.updateNavigation(navigationFile, change))
   ipcMain.handle('navigation:open', (_event, url) => navigation.openSite(navigationFile, url, shell))
-
-  // 扩展管理：统一管理 Claude Code / Codex / Kimi CLI / Zcode 的技能与插件
-  ipcMain.handle('extensions:list', () => extensionsService.listAll())
-  ipcMain.handle('extensions:toggleSkill', (_e, { platform, name, enable }) => {
-    try {
-      return { ok: true, ...extensionsService.toggleSkill(platform, name, enable) }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
-  ipcMain.handle('extensions:togglePlugin', (_e, { platform, id, enable }) => {
-    try {
-      return { ok: true, ...extensionsService.togglePlugin(platform, id, enable) }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
-  ipcMain.handle('extensions:readSkill', (_e, { platform, name }) => {
-    try {
-      return { ok: true, ...extensionsService.readSkillDoc(platform, name) }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
 
   // 在项目目录打开系统终端（Windows 为 PowerShell）
   ipcMain.handle('terminal:open', (_e, dir) => {
@@ -1043,56 +954,6 @@ function registerIpc() {
       return { ok: false, error: (err && err.message) || String(err) }
     }
   })
-
-  // ─── DeepSeek Harness（内置 dsh web 服务） ───
-  // 状态变化（启动/就绪/崩溃/关闭）经 broadcast 推送，界面无需轮询
-  harnessService.setEmitter((snapshot) => broadcast('harness:status', snapshot))
-  ipcMain.handle('harness:status', () => harnessService.status())
-  ipcMain.handle('harness:start', async (_e, opts) => {
-    try {
-      return { ok: true, ...(await harnessService.start(opts || {})) }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
-  ipcMain.handle('harness:stop', () => ({ ok: true, ...harnessService.stop() }))
-  ipcMain.handle('harness:restart', async (_e, opts) => {
-    try {
-      return { ok: true, ...(await harnessService.restart(opts || {})) }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
-  // 系统浏览器打开：必须用带 token 的地址完成一次握手换取登录 cookie
-  ipcMain.handle('harness:openExternal', async () => {
-    const snapshot = harnessService.status()
-    if (!snapshot.url) return { ok: false, error: 'Harness 服务未运行' }
-    try {
-      await shell.openExternal(snapshot.url)
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
-
-  // ─── DeepSeek Harness 内置运行时更新（检查新版本 + 应用内热更新） ───
-  // 检查/安装进度经 harness:update 广播：安装可达分钟级，界面需要实时状态
-  harnessUpdate.setEmitter((payload) => broadcast('harness:update', payload))
-  ipcMain.handle('harness:updateStatus', () => harnessUpdate.status())
-  ipcMain.handle('harness:updateCheck', async (_e, opts) => {
-    try {
-      return { ...(await harnessUpdate.check({ ...(opts || {}), force: true })) }
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
-  ipcMain.handle('harness:updateInstall', async (_e, opts) => {
-    try {
-      return await harnessUpdate.install(opts || {})
-    } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) }
-    }
-  })
 }
 
 app.whenReady().then(() => {
@@ -1206,8 +1067,8 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-// 关闭软件即关闭内置 Harness 服务、git 工作进程与终端会话（stop 均为同步的进程终止，可安全用于退出钩子）
+// 关闭软件即关闭 git 工作进程与终端会话（stop 均为同步的进程终止，可安全用于退出钩子）
 // before-quit 同时置 isQuitting：此后各窗口的 close 事件直接放行，不再弹询问框
-app.on('before-quit', () => { isQuitting = true; harnessService.stop(); gitService.stop(); ptyService.stop() })
-app.on('will-quit', () => { harnessService.stop(); gitService.stop(); ptyService.stop() })
-process.on('exit', () => { harnessService.stop(); gitService.stop(); ptyService.stop() })
+app.on('before-quit', () => { isQuitting = true; gitService.stop(); ptyService.stop() })
+app.on('will-quit', () => { gitService.stop(); ptyService.stop() })
+process.on('exit', () => { gitService.stop(); ptyService.stop() })

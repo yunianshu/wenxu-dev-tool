@@ -26,18 +26,15 @@
         hide-project-switcher
         @select-project="selectProject"
       />
-      <main class="content-area" :class="{ 'content-area--flush': view === 'harness' || view === 'terminal', 'content-area--terminal': view === 'terminal' }">
+      <main class="content-area" :class="{ 'content-area--flush': view === 'terminal', 'content-area--terminal': view === 'terminal' }">
         <transition name="view-fade" mode="out-in">
           <WorkOverviewView v-if="view === 'dashboard'" key="dashboard" @navigate="navigate" @edit-project="openProjectEditor" />
-          <AIWorkbenchView v-else-if="view === 'knowledge'" key="knowledge" @navigate="navigate" />
           <ProjectsView v-else-if="view === 'projects'" key="projects" @navigate="navigate" @create-project="openProjectEditor()" @edit-project="openProjectEditor" />
           <TerminalWorkbenchView v-else-if="view === 'terminal'" key="terminal" />
-          <HarnessView v-else-if="view === 'harness'" key="harness" />
           <FillReportView v-else-if="view === 'fillreport'" key="fillreport" @navigate="navigate" />
           <LeaveView v-else-if="view === 'leave'" ref="leaveView" key="leave" />
           <DeployView v-else-if="view === 'deploy'" key="deploy" @navigate="navigate" />
           <ChromeNavigationView v-else-if="view === 'navigation'" key="navigation" />
-          <ExtensionsView v-else-if="view === 'extensions'" key="extensions" />
           <SettingsView v-else key="settings" :initial-section="settingsSection" />
         </transition>
       </main>
@@ -46,7 +43,7 @@
       <div v-if="backendDown" class="backend-down">
         <div class="backend-down-card">
           <h3 class="backend-down-title">后台服务未运行</h3>
-          <p class="backend-down-text">知识库、项目、填报、部署与终端都依赖本机后台进程，当前操作无法执行。</p>
+          <p class="backend-down-text">项目、填报、部署与终端都依赖本机后台进程，当前操作无法执行。</p>
           <p class="backend-down-text">请关闭应用后重新打开；若反复出现，检查杀毒软件是否拦截了应用目录下的 node.exe。</p>
           <div class="backend-down-actions">
             <el-button type="primary" :loading="backendRetrying" @click="retryBackend">重试连接</el-button>
@@ -74,23 +71,19 @@
 
 <script setup>
 import { ref, h, nextTick, onMounted, watch } from 'vue'
-import { ElMessage, ElMessageBox, ElNotification, ElCheckbox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElCheckbox } from 'element-plus'
 import AppSidebar from './components/AppSidebar.vue'
 import ChangelogDialog from './components/ChangelogDialog.vue'
 import AppTopbar from './components/AppTopbar.vue'
 import AppTitlebar from './components/AppTitlebar.vue'
 import ProjectEditor from './components/ProjectEditor.vue'
-import AIWorkbenchView from './views/AIWorkbenchView.vue'
 import WorkOverviewView from './views/WorkOverviewView.vue'
-import { useKnowledge } from './composables/useKnowledge'
 import ProjectsView from './views/ProjectsView.vue'
 import TerminalWorkbenchView from './views/TerminalWorkbenchView.vue'
-import HarnessView from './views/HarnessView.vue'
 import FillReportView from './views/FillReportView.vue'
 import LeaveView from './views/LeaveView.vue'
 import DeployView from './views/DeployView.vue'
 import ChromeNavigationView from './views/ChromeNavigationView.vue'
-import ExtensionsView from './views/ExtensionsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import { state, deployEventRun, finishDeployRun } from './store'
 import { useProjects } from './composables/useProjects'
@@ -205,14 +198,6 @@ function navigate(target) {
       if (!project.localPath) return
       state.terminal.pendingFocusProjectId = project.id
     }
-    if (target.target === 'knowledge') {
-      const knowledge = useKnowledge()
-      knowledge.workspace.projectId = project.id
-      knowledge.workspace.view = 'all'
-      knowledge.workspace.selectedId = ''
-      knowledge.workspace.query = ''
-      knowledge.workspace.type = ''
-    }
     target = target.target
   }
   if (target === 'settings') settingsSection.value = 'ai'
@@ -234,9 +219,9 @@ function openProjectEditor(project = null) {
   editorVisible.value = true
 }
 
-/** 全屏只属于 Harness 视图：任何原因切走后立即恢复应用外壳（侧栏被隐藏时用户无法自行切走） */
-watch(view, (next) => {
-  if (next !== 'harness' && state.ui.fullscreen) window.gitReport.winSetFullScreen(false).catch(() => {})
+/** 切走全屏页面时恢复应用外壳 */
+watch(view, () => {
+  if (state.ui.fullscreen) window.gitReport.winSetFullScreen(false).catch(() => {})
 })
 
 async function saveEditorProject(project) {
@@ -264,7 +249,7 @@ function showCloseAsk() {
     // message 用渲染函数：ElCheckbox 的勾选状态（remember ref）变化时弹窗内容同步重渲染
     () => h('div', { class: 'close-ask' }, [
       h('p', { class: 'close-ask-text' },
-        '最小化后程序会继续在后台运行（包括内置 Harness 服务），可随时从系统托盘图标重新打开窗口或彻底退出。'),
+        '最小化后程序会继续在后台运行，可随时从系统托盘图标重新打开窗口或彻底退出。'),
       h(ElCheckbox, {
         modelValue: remember.value,
         'onUpdate:modelValue': (v) => { remember.value = v },
@@ -347,25 +332,6 @@ onMounted(async () => {
 
   // 侧栏偏好不阻塞启动（与项目加载无关），独立恢复
   restoreSidebarPref()
-
-  // 内置 Harness 更新：状态与安装进度由主进程广播（安装可达分钟级）；
-  // 首次发现某个新版本时（notify）提示一次，点提示直接进 Harness 页更新
-  window.gitReport.onHarnessUpdate?.((payload) => {
-    if (!payload || typeof payload !== 'object') return
-    Object.assign(state.harnessUpdate, payload)
-    if (payload.notify && payload.latest) {
-      ElNotification({
-        title: `DeepSeek Harness 有新版本 ${payload.latest}`,
-        message: `当前 ${payload.current}，点此进入 Harness 页更新`,
-        type: 'info',
-        duration: 10000,
-        onClick: () => { view.value = 'harness' },
-      })
-    }
-  })
-  window.gitReport.harnessUpdateStatus?.()
-    .then((status) => { if (status && typeof status === 'object') Object.assign(state.harnessUpdate, status) })
-    .catch(() => { /* 主进程尚未就绪 */ })
 
   await loadProjects()
   try {

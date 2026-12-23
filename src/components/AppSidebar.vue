@@ -31,7 +31,6 @@
             <!-- 有后台任务时图标换成转圈：收起侧栏后只剩图标，任务状态仍然看得见 -->
             <el-icon class="nav-ico" :class="{ 'is-loading': taskRunning(item) }">
               <component :is="taskRunning(item) ? 'Loading' : item.icon" />
-              <span v-if="item.id === 'harness' && harnessUpdateAvailable" class="nav-badge" title="有新版本" />
             </el-icon>
             <span class="sidebar-item-label" :aria-hidden="collapsed">{{ item.label }}</span>
           </el-menu-item>
@@ -52,8 +51,6 @@ defineProps({
 })
 defineEmits(['update:modelValue', 'toggle-collapse'])
 
-/** 内置 Harness 有新版本时在菜单项上挂角标（提示常驻，不受一次性通知已读影响） */
-const harnessUpdateAvailable = computed(() => state.harnessUpdate?.updateAvailable === true)
 /** 菜单项对应的后台任务（如确认后的请假提交）：进行中时菜单图标转圈，切到别的页面也看得到 */
 const backgroundTasks = { leave: computed(() => state.leave.running || state.leave.submitting) }
 const taskRunning = item => backgroundTasks[item.id]?.value === true
@@ -62,17 +59,14 @@ const groups = [
     { id: 'dashboard', label: '工作台', icon: 'House' },
     { id: 'projects', label: '项目', icon: 'FolderOpened' },
     { id: 'navigation', label: '快捷导航', icon: 'Compass' },
-    { id: 'knowledge', label: '知识库', icon: 'Collection' },
   ] },
   { id: 'capabilities', label: '项目能力', items: [
-    { id: 'harness', label: 'DeepSeek Harness', icon: 'Cpu' },
     { id: 'terminal', label: '终端工作台', icon: 'Monitor' },
     { id: 'fillreport', label: '一键填报', icon: 'Timer' },
     { id: 'leave', label: '一键请假', icon: 'Calendar' },
     { id: 'deploy', label: '部署', icon: 'Promotion' },
   ] },
   { id: 'system', label: '系统', items: [
-    { id: 'extensions', label: '扩展管理', icon: 'MagicStick' },
     { id: 'settings', label: '设置', icon: 'Setting' },
   ] },
 ]

@@ -33,10 +33,6 @@
       "../backend/": "backend/",
       "../electron/": "electron/",
       "../build/tauri-runtime/node_modules/": "node_modules/",
-      "../build/harness-runtime.tar.gz": "harness-runtime.tar.gz",
-      "../build/harness-runtime.json": "harness-runtime.json",
-      "../build/harness-updater.tar.gz": "harness-updater.tar.gz",
-      "../build/harness-updater.json": "harness-updater.json",
       "../build/icon.png": "tray-icon.png",
       "../package.json": "package.json"
     },

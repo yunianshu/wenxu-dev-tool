@@ -149,27 +149,10 @@ contextBridge.exposeInMainWorld('gitReport', {
   projectsList: () => ipcRenderer.invoke('projects:list'),
   projectsSave: (project) => ipcRenderer.invoke('projects:save', toPlain(project)),
   projectsRemove: (projectId) => ipcRenderer.invoke('projects:remove', projectId),
-  // 本地知识库（Markdown 文件）
-  knowledgeList: () => ipcRenderer.invoke('knowledge:list'),
-  knowledgeSave: (record) => ipcRenderer.invoke('knowledge:save', toPlain(record)),
-  knowledgeTrash: (id, revision) => ipcRenderer.invoke('knowledge:trash', { id, revision }),
-  knowledgeRestore: (id, revision) => ipcRenderer.invoke('knowledge:restore', { id, revision }),
-  knowledgeDelete: (id, revision, contentHash) => ipcRenderer.invoke('knowledge:delete', { id, revision, contentHash }),
-  knowledgeImport: (payload) => ipcRenderer.invoke('knowledge:import', toPlain(payload)),
-  knowledgeExport: (id) => ipcRenderer.invoke('knowledge:export', id),
   // 快捷导航（Chrome 本地数据）
   navigationLoad: () => ipcRenderer.invoke('navigation:load'),
   navigationUpdate: change => ipcRenderer.invoke('navigation:update', change),
   navigationOpen: url => ipcRenderer.invoke('navigation:open', url),
-
-  // 扩展管理（四平台技能与插件）
-  extensionsList: () => ipcRenderer.invoke('extensions:list'),
-  extensionsToggleSkill: (platform, name, enable) =>
-    ipcRenderer.invoke('extensions:toggleSkill', { platform, name, enable }),
-  extensionsTogglePlugin: (platform, id, enable) =>
-    ipcRenderer.invoke('extensions:togglePlugin', { platform, id, enable }),
-  extensionsReadSkill: (platform, name) =>
-    ipcRenderer.invoke('extensions:readSkill', { platform, name }),
   // 终端（在项目目录打开 PowerShell / 系统终端）
   openTerminal: (dir) => ipcRenderer.invoke('terminal:open', dir),
   // ─── 终端工作台（内嵌终端：一窗格 = 一个会话，同一项目可开多个） ───
@@ -271,16 +254,4 @@ contextBridge.exposeInMainWorld('gitReport', {
   fillBind: (projectId, taskId, taskName, platform, taskKey) =>
     ipcRenderer.invoke('fill:bind', { projectId, taskId, taskName, platform, taskKey }),
   fillUnbind: (projectId, platform) => ipcRenderer.invoke('fill:unbind', { projectId, platform }),
-  // ─── DeepSeek Harness（内置 dsh web 服务） ───
-  harnessStatus: () => ipcRenderer.invoke('harness:status'),
-  harnessStart: (opts) => ipcRenderer.invoke('harness:start', toPlain(opts)),
-  harnessStop: () => ipcRenderer.invoke('harness:stop'),
-  harnessRestart: (opts) => ipcRenderer.invoke('harness:restart', toPlain(opts)),
-  harnessOpenExternal: () => ipcRenderer.invoke('harness:openExternal'),
-  onHarnessStatus: (cb) => subscribe('harness:status', cb),
-  // 内置运行时更新：检查新版本 / 应用内热更新（进度经 harness:update 广播）
-  harnessUpdateStatus: () => ipcRenderer.invoke('harness:updateStatus'),
-  harnessUpdateCheck: (opts) => ipcRenderer.invoke('harness:updateCheck', toPlain(opts)),
-  harnessUpdateInstall: (opts) => ipcRenderer.invoke('harness:updateInstall', toPlain(opts)),
-  onHarnessUpdate: (cb) => subscribe('harness:update', cb),
 })

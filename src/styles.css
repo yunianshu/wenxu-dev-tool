@@ -660,24 +660,9 @@ body {
   background: var(--accent-soft);
   font-weight: 650;
 }
-/* 菜单图标角标：内置 Harness 有新版本时，菜单图标右上角的小圆点提示。
- * 实心圆+箭头一类的「徽章」视觉过重且易误读为按钮；小圆点是通知惯例，
- * 配一圈与所在行底色一致的隔离环，压住图标线条保证清晰。 */
 .app-menu .el-menu-item .nav-ico { position: relative; }
 /* 后台任务进行中：菜单图标换成转圈，用强调色让它在一排图标里一眼能认出来 */
 .app-menu .el-menu-item .nav-ico.is-loading { color: var(--brand-accent); }
-.nav-badge {
-  position: absolute;
-  top: -3px;
-  right: -4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--brand-accent);
-  box-shadow: 0 0 0 2px var(--surface-subtle);
-}
-.app-menu .el-menu-item:hover .nav-badge { box-shadow: 0 0 0 2px var(--line-soft); }
-.app-menu .el-menu-item.is-active .nav-badge { box-shadow: 0 0 0 2px var(--accent-soft); }
 
 /* ---------- 侧栏收起：只留图标（216px → 64px） ---------- */
 /* 这条必须排在上面的 .app-shell.is-immersive 之前：两者特异性相同，
@@ -750,7 +735,7 @@ body {
 .topbar-label { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .project-select { width: 230px; }
 .project-select .el-select__wrapper { box-shadow: none !important; background: var(--surface-subtle); }
-/* 工具页标题栏：由页面 Teleport 进顶栏（终端工作台 / DeepSeek Harness）。
+/* 工具页标题栏：由页面 Teleport 进顶栏（如终端工作台）。
    插槽只是布局容器、不是控件，所以**保持可拖拽**：它 flex: 1 占满顶栏中段，
    一旦整条设成 no-drag，顶栏中间这一大片空白就再也拖不动窗口；
    里面的按钮/下拉由上面 .app-topbar 那条控件规则退出拖拽区。 */
@@ -788,9 +773,9 @@ body {
   padding-right: 4px;
 }
 .content-area { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 24px 32px 32px; }
-/* 内嵌 Harness 视图自带留白与滚动，内容区不再叠加 padding/scroll */
+/* 内嵌终端视图自带留白与滚动，内容区不再叠加 padding/scroll */
 .content-area--flush { padding: 0; overflow: hidden; }
-/* 沉浸全屏（Harness 视图）：侧栏/顶栏已隐藏，内容区独占整窗 */
+/* 沉浸全屏：侧栏/顶栏已隐藏，内容区独占整窗 */
 .app-shell.is-immersive { grid-template-columns: minmax(0, 1fr); }
 .page { width: 100%; max-width: 1480px; min-height: 100%; margin: 0 auto; }
 .page-header {

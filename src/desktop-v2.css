@@ -177,7 +177,7 @@ button, input, select, textarea { font-family: inherit; }
 .topbar-page { width: 100%; gap: 16px; }
 .topbar-page-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0; }
 .topbar-context { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.topbar-page > .page-actions, .topbar-page > .header-actions, .topbar-page > .harness-actions { margin-left: auto; }
+.topbar-page > .page-actions, .topbar-page > .header-actions { margin-left: auto; }
 .topbar-title-group { gap: 12px; }
 .topbar-project-select { width: 184px; }
 .content-area { padding: 0; background: var(--surface); }

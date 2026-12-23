@@ -43,14 +43,8 @@ export const state = reactive({
       clientId: '1',
       account: '',
     },
-    /** 内置 DeepSeek Harness 本地服务（端口 / 是否随应用自动启动 / 进入时是否全屏） */
-    harness: {
-      port: 3080,
-      autoStart: true,
-      fullscreen: false,
-    },
   },
-  /** 应用外壳状态：沉浸全屏由主进程窗口全屏驱动（Harness 视图铺满整屏时隐藏侧栏/顶栏） */
+  /** 应用外壳状态：沉浸全屏由主进程窗口全屏驱动 */
   ui: {
     fullscreen: false,
     /** 界面主题：浅色与黑色，与终端自身的 ANSI 调色板独立。 */
@@ -76,26 +70,6 @@ export const state = reactive({
     /** rawCommits 实际对应的收集范围（until 为排他上界）。报告页与 AI 页共用
      *  rawCommits，展示、复制与导出必须以此范围为准，避免数据与标题错标 */
     collectedRange: null, // { since, until, repoPaths: string[] }
-  },
-  /** 内置 Harness 运行时更新：dsh 新版本提示与应用内热更新进度 */
-  harnessUpdate: {
-    checking: false,
-    channel: 'stable',     // 更新渠道：stable=正式版 / alpha=最新预发布
-    current: '',            // 当前运行时的 dsh 版本
-    latest: '',             // 当前渠道在源上的目标版本
-    updateAvailable: false,
-    switchAvailable: false, // 渠道目标低于当前版本（如 alpha 版切回正式版）：可降级切换
-    canUpdate: false,       // 当前形态是否允许热更新（开发态/自定义运行时目录不允许）
-    reason: '',             // 不允许时的原因
-    error: '',
-    busy: false,
-    // 进度字段与主进程 idleInstall() 对齐：字节级下载量实测自 npm 缓存，
-    // totalPackages/totalBytes 来自更新前的依赖分析（0=未知，分析失败时降级显示）
-    install: {
-      status: 'idle', version: '', fetched: 0, packages: 0,
-      totalPackages: 0, totalBytes: 0, downloadedBytes: 0, bytesPerSecond: 0,
-      elapsedMs: 0, error: '',
-    },
   },
   /** 终端工作台（内嵌多窗格终端）：pane 进程在主进程常驻，窗格列表也必须跨视图保留——
    *  切页只卸载终端视图，窗格身份（哪个窗格对应哪条会话）要活得和会话一样久。

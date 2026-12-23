@@ -18,7 +18,7 @@
     "start": "npm run dev:tauri",
     "build:renderer": "vite build",
     "dev:tauri:renderer": "node scripts/generate-tauri-bridge.cjs && vite --host 127.0.0.1",
-    "build:tauri:renderer": "node scripts/prepare-tauri-runtime.cjs && node scripts/prepare-harness-runtime.cjs && node scripts/generate-tauri-bridge.cjs && vite build",
+    "build:tauri:renderer": "node scripts/prepare-tauri-runtime.cjs && node scripts/generate-tauri-bridge.cjs && vite build",
     "dev:tauri": "tauri dev",
     "build:tauri": "tauri build",
     "test": "node scripts/run-selftests.cjs",
@@ -69,27 +69,10 @@
     "npmRebuild": false,
     "extraResources": [
       {
-        "from": "build/harness-runtime.tar.gz",
-        "to": "harness-runtime.tar.gz"
-      },
-      {
-        "from": "build/harness-runtime.json",
-        "to": "harness-runtime.json"
-      },
-      {
-        "from": "build/harness-updater.tar.gz",
-        "to": "harness-updater.tar.gz"
-      },
-      {
-        "from": "build/harness-updater.json",
-        "to": "harness-updater.json"
-      },
-      {
         "from": "build/icon.png",
         "to": "tray-icon.png"
       }
     ],
-    "beforePack": "scripts/prepare-harness-runtime.cjs",
     "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "release/${version}"
