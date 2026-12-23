@@ -8,9 +8,8 @@
 
     <div class="fill-scroll">
       <el-tabs :model-value="platform" :before-leave="() => !workspaceBusy" class="fill-platform-tabs" aria-label="填报方式" @update:model-value="selectPlatform">
-        <el-tab-pane label="汉印工时填报" name="hanprint" />
-        <el-tab-pane label="禅道工时" name="zentao" />
-        <el-tab-pane label="双平台联报" name="combined" />
+        <el-tab-pane v-for="name in platformOrder" :key="name" :name="name"
+          :label="name === 'hanprint' ? '汉印工时填报' : PLATFORM_TITLES[name]" />
       </el-tabs>
 
       <section class="fill-toolbar" :class="{ 'is-manual': manualMode }">
@@ -285,12 +284,14 @@ const { loadProjects } = useProjects()
 const topbarReady = useTopbarReady()
 
 const PLATFORM_TITLES = { hanprint: '汉印工时', zentao: '禅道工时', combined: '双平台联报' }
+const platformOrder = ref([])
 const platform = ref('hanprint')
 const methods = ref({ hanprint: 'manual', zentao: 'manual', combined: 'manual' })
-// 页签只在本次访问内切换。重新进入或启动配置晚到时，按用户设定的默认方式打开。
+// 仅在读取或修改默认方式时置顶对应平台，临时切换不改变页签顺序。
 watch(() => state.config.defaultFillMode, (mode) => {
   const [target, method] = String(mode).split('-')
   platform.value = Object.hasOwn(PLATFORM_TITLES, target) ? target : 'hanprint'
+  platformOrder.value = [platform.value, ...Object.keys(PLATFORM_TITLES).filter(name => name !== platform.value)]
   // 旧版的禅道和双报配置代表按项目分配，升级后保留原有习惯。
   methods.value[platform.value] = platform.value === 'hanprint'
     ? (mode === 'hanprint-projects' ? 'projects' : 'manual')

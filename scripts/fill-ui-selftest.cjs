@@ -112,6 +112,7 @@ async function main() {
   try {
     await settle()
     assert.equal(setup.platform.value, 'hanprint', '默认打开汉印工时')
+    assert.deepEqual(setup.platformOrder.value, ['hanprint', 'zentao', 'combined'])
     assert.deepEqual(recordRequests, [], '打开一键填报时不预取平台工时记录')
     assert.equal(setup.manualMode.value, true)
     assert.deepEqual(manualRequests, [{ platform: 'hanprint', manual: true, date: DAY, refresh: false }])
@@ -394,6 +395,7 @@ async function main() {
       state.config.defaultFillMode = mode
       app = mount(); await settle()
       assert.equal(setup.platform.value, mode.split('-')[0])
+      assert.equal(setup.platformOrder.value[0], setup.platform.value, '默认手动填报方式排在首位')
       assert.equal(setup.manualMode.value, true)
     }
     window.gitReport.fillPlan = normalPlan
@@ -404,9 +406,11 @@ async function main() {
     state.config.defaultFillMode = 'combined'
     app = mount(); await settle()
     assert.equal(setup.platform.value, 'combined')
+    assert.deepEqual(setup.platformOrder.value, ['combined', 'hanprint', 'zentao'])
     assert.equal(setup.manualMode.value, false, '旧联报偏好保留按项目分配')
     setup.selectPlatform('hanprint')
     await settle()
+    assert.deepEqual(setup.platformOrder.value, ['combined', 'hanprint', 'zentao'], '临时切换不调整页签顺序')
     assert.deepEqual(shares(), [50, 50], '切换方式后恢复各自草稿')
     app.unmount(); app = mount(); await settle()
     assert.equal(setup.platform.value, 'combined')
@@ -414,6 +418,7 @@ async function main() {
     state.config.defaultFillMode = 'zentao'
     app = mount(); await settle()
     assert.equal(setup.platform.value, 'zentao')
+    assert.deepEqual(setup.platformOrder.value, ['zentao', 'hanprint', 'combined'])
     assert.equal(setup.manualMode.value, false, '旧禅道偏好保留按项目分配')
     app.unmount()
     state.config.defaultFillMode = 'hanprint-projects'
@@ -423,6 +428,7 @@ async function main() {
     firstCardCalls.length = 0
     app = mount(); await settle()
     assert.equal(setup.platform.value, 'hanprint')
+    assert.deepEqual(setup.platformOrder.value, ['hanprint', 'zentao', 'combined'])
     assert.equal(setup.manualMode.value, false)
     assert.deepEqual(firstCardCalls, [DAY], '进页面按填报日期读取北森首打卡')
     assert.equal(setup.startTime.value, '09:00', '首打卡 08:47 带出 09:00')
