@@ -3,14 +3,14 @@
     <Teleport v-if="topbarReady" to="#app-topbar-slot">
       <div class="topbar-page">
         <h1 class="topbar-page-title">一键填报</h1>
+        <el-tabs :model-value="platform" :before-leave="() => !workspaceBusy" class="fill-platform-tabs" aria-label="填报方式" @update:model-value="selectPlatform">
+          <el-tab-pane v-for="name in platformOrder" :key="name" :name="name"
+            :label="name === 'hanprint' ? '汉印工时填报' : PLATFORM_TITLES[name]" />
+        </el-tabs>
       </div>
     </Teleport>
 
     <div class="fill-scroll">
-      <el-tabs :model-value="platform" :before-leave="() => !workspaceBusy" class="fill-platform-tabs" aria-label="填报方式" @update:model-value="selectPlatform">
-        <el-tab-pane v-for="name in platformOrder" :key="name" :name="name"
-          :label="name === 'hanprint' ? '汉印工时填报' : PLATFORM_TITLES[name]" />
-      </el-tabs>
 
       <section class="fill-toolbar" :class="{ 'is-manual': manualMode }">
         <el-radio-group v-model="methods[platform]" class="method-picker" :aria-label="platformTitle + '分配方式'" :disabled="workspaceBusy">
@@ -1368,21 +1368,22 @@ async function copyReport() {
 .sum-name .task-dot { margin-right: 8px; }
 .fill-page .topbar-page, .topbar-page { display: flex; align-items: center; gap: 16px; width: 100%; }
 .page-primary .el-icon, .fill-actions .el-button .el-icon, .bind-button .el-icon { margin-right: 8px; }
-.fill-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
-.fill-platform-tabs { margin: 12px 0 16px; }
+.fill-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding-top: 14px; }
+.fill-platform-tabs { margin: 0 0 0 auto; flex-shrink: 0; -webkit-app-region: no-drag; }
 .fill-platform-tabs :deep(.el-tabs__header) { margin: 0; }
-.fill-platform-tabs :deep(.el-tabs__item) { height: 42px; padding: 0 18px; }
+.fill-platform-tabs :deep(.el-tabs__content) { display: none; }
+.fill-platform-tabs :deep(.el-tabs__item) { height: 63px; line-height: 63px; padding: 0 16px; }
 .fill-platform-tabs :deep(.el-tabs__item:first-of-type) { font-weight: 650; }
 .fill-platform-tabs :deep(.el-tabs__item.is-active) { color: var(--accent-strong); }
 .fill-platform-tabs :deep(.el-tabs__active-bar) { background-color: var(--accent-strong); transition: none; }
-.fill-platform-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background-color: var(--line); }
+.fill-platform-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 .fill-toolbar { display: flex; align-items: center; gap: 12px 20px; min-height: 66px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .manual-hint { margin-left: auto; color: var(--text-muted); font-size: 12px; }
 .manual-hours { width: 100px; }
 .manual-hours.invalid :deep(.el-input__wrapper) { box-shadow: inset 0 0 0 1px var(--danger); }
 @media (max-height: 815px) {
+  .fill-scroll { padding-top: 8px; }
   .fill-toolbar.is-manual { min-height: 48px; padding: 7px 12px; margin-bottom: 7px; }
-  .fill-platform-tabs { margin: 4px 0 8px; }
 }
 .method-picker :deep(.el-radio-button.is-active .el-radio-button__inner) { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent-strong); box-shadow: -1px 0 0 0 var(--accent-strong); }
 .fill-group, .fill-toolbar-end { display: flex; align-items: center; gap: 10px; min-width: 0; }
