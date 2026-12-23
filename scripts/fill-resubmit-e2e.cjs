@@ -254,7 +254,7 @@ const helpers = `
   const confirmBtn = () => boxBtn('提交')
   const toasts = () => [...document.querySelectorAll('.el-message')].map((x) => norm(x.textContent))
   const waitToasts = async (ms) => { const seen = new Set(); const t0 = Date.now(); while (Date.now() - t0 < ms) { toasts().forEach((t) => seen.add(t)); await sleep(150) } return [...seen] }
-  const logLineEls = () => [...document.querySelectorAll('.fill-log-table .el-table__body-wrapper .el-table__row')]
+  const logLineEls = () => [...document.querySelectorAll('.submit-log tbody tr')]
   const logLines = () => logLineEls().map((x) => norm(x.textContent))
   const failedLine = (el) => !!el.querySelector('.log-status.is-error')
   const closeActions = async () => {

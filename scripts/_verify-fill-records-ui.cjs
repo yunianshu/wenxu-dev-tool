@@ -116,13 +116,20 @@ async function main() {
       probe.remove()
       const panes = [...document.querySelectorAll('.fill-history .el-tab-pane')]
       const pane = panes.find((p) => getComputedStyle(p).display !== 'none')
-      const rows = [...(pane?.querySelectorAll('.el-table__body tr') || [])]
+      const rows = [...(pane?.querySelectorAll('.submit-log tbody tr') || [])]
       const find = (text) => {
         const row = rows.find((r) => r.querySelector('.log-status')?.textContent.trim() === text)
         return row ? { color: getComputedStyle(row.querySelector('.log-status')).color, text: row.querySelector('.log-status').textContent.trim() } : null
       }
-      return { expectSuccess, expectDanger, ok: find('成功'), failed: find('失败'), rowCount: rows.length }
+      const actions = pane?.querySelectorAll('button[aria-label="提交记录操作"]').length
+      const menus = pane?.querySelectorAll('.el-dropdown').length
+      return { expectSuccess, expectDanger, ok: find('成功'), failed: find('失败'), rowCount: rows.length, actions, menus }
     })()`)
+    checks.push([
+      '每条提交记录均可操作，菜单按需创建',
+      colors.rowCount > 0 && colors.actions === colors.rowCount && colors.menus === 0,
+      `${colors.rowCount} 条记录，${colors.actions} 个操作按钮，${colors.menus} 个常驻菜单`,
+    ])
     checks.push(['提交记录里有成功行', !!colors.ok, JSON.stringify(colors.ok)])
     checks.push(['成功状态文字为主题成功色（绿色）', !!colors.ok && colors.ok.color === colors.expectSuccess, `${colors.ok?.color} vs ${colors.expectSuccess}`])
     checks.push(['失败状态文字仍为危险色', !colors.failed || colors.failed.color === colors.expectDanger, `${colors.failed?.color || '无失败行'} vs ${colors.expectDanger}`])

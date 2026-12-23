@@ -163,20 +163,47 @@
           <el-tab-pane label="提交记录" name="logs">
             <div class="history-head"><span class="history-meta">本机最近 {{ visibleLogs.length }} 条</span></div>
             <el-alert v-if="logsError" type="error" :closable="false" :title="logsError"><el-button text @click="loadLogs">重试</el-button></el-alert>
-            <el-table :key="platform" v-loading="logsLoading" :data="visibleLogs" class="fill-log-table" row-key="at" max-height="280">
-              <el-table-column label="提交时间" min-width="154"><template #default="{ row }">{{ (row.at || '').slice(0, 19) }}</template></el-table-column>
-              <el-table-column v-if="showsHanprint" label="汉印" width="96"><template #default="{ row }">{{ row.hp?.sent ? `${row.hp.sent} 条` : '—' }}</template></el-table-column>
-              <el-table-column v-if="showsZentao" label="禅道" width="96"><template #default="{ row }">{{ row.tasks?.length || 0 }}/{{ row.ztTotal || 0 }}</template></el-table-column>
-              <el-table-column label="状态" width="90"><template #default="{ row }"><span class="log-status" :class="logStatus(row).className">{{ logStatus(row).text }}</span></template></el-table-column>
-              <el-table-column label="备注" min-width="110" show-overflow-tooltip><template #default="{ row }">{{ logStatus(row).error || '—' }}</template></el-table-column>
-              <el-table-column label="操作" width="64" align="center"><template #default="{ row }">
-                <el-dropdown trigger="click" :disabled="state.fillReport.submitting || state.fillReport.running || !!resubmitting || !!deleting" @command="(command) => command === 'retry' ? doResubmit(row) : doDeleteLog(row)">
-                  <el-button text aria-label="提交记录操作" :loading="resubmitting === row.at || deleting === row.at"><el-icon><MoreFilled /></el-icon></el-button>
-                  <template #dropdown><el-dropdown-menu><el-dropdown-item v-if="canRetryLog(row)" command="retry">重新提交</el-dropdown-item><el-dropdown-item command="delete" :divided="canRetryLog(row)">删除本地记录</el-dropdown-item></el-dropdown-menu></template>
-                </el-dropdown>
-              </template></el-table-column>
-              <template #empty><div class="history-empty">暂无提交记录，完成填报后会保存在这里。</div></template>
-            </el-table>
+            <div ref="logScroll" v-loading="logsLoading" class="submit-log-scroll">
+              <table class="submit-log" aria-label="提交记录">
+                <thead>
+                  <tr>
+                    <th>提交时间</th>
+                    <th v-if="showsHanprint" class="log-count">汉印</th>
+                    <th v-if="showsZentao" class="log-count">禅道</th>
+                    <th class="log-count">状态</th>
+                    <th>备注</th>
+                    <th class="log-action">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="({ row, status }, index) in visibleLogs" :key="row.at">
+                    <td>{{ (row.at || '').slice(0, 19) }}</td>
+                    <td v-if="showsHanprint">{{ row.hp?.sent ? `${row.hp.sent} 条` : '—' }}</td>
+                    <td v-if="showsZentao">{{ row.tasks?.length || 0 }}/{{ row.ztTotal || 0 }}</td>
+                    <td><span class="log-status" :class="status.className">{{ status.text }}</span></td>
+                    <td :title="status.error">{{ status.error || '—' }}</td>
+                    <td class="log-action">
+                      <button :id="'fill-log-action-' + index" type="button" aria-label="提交记录操作" aria-haspopup="menu"
+                        :disabled="logActionsDisabled" @click="openLogMenu(row, $event)" @keydown.down.prevent="openLogMenu(row, $event)">
+                        <el-icon v-if="resubmitting === row.at || deleting === row.at" class="is-loading"><Loading /></el-icon>
+                        <MoreFilled v-else />
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-if="!visibleLogs.length" class="history-empty">暂无提交记录，完成填报后会保存在这里。</div>
+            </div>
+            <el-dropdown v-if="logMenu" ref="logDropdown" :key="logMenu.row.at" :id="logMenu.trigger.id" class="submit-log-menu"
+              virtual-triggering :virtual-ref="logMenu.trigger" trigger="click" :disabled="logActionsDisabled"
+              @visible-change="visible => { if (!visible) logMenu = null }" @command="runLogAction">
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="canRetryLog(logMenu.row)" command="retry">重新提交</el-dropdown-item>
+                  <el-dropdown-item command="delete" :divided="canRetryLog(logMenu.row)">删除本地记录</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </el-tab-pane>
 
           <el-tab-pane v-if="showsZentao" label="禅道工时记录" name="zentao" lazy>
@@ -239,7 +266,7 @@
   </div>
 </template>
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { state } from '../store'
 import { useTopbarReady } from '../composables/useTopbarReady'
@@ -305,16 +332,40 @@ function moveBindTaskFocus(event) {
 }
 const previewDialog = ref({ visible: false, content: '' })
 /** 提交记录（fill-log 留痕）与按记录重新提交 / 删除记录 */
-const submitLogs = ref([])
+const submitLogs = shallowRef([])
 const logsLoading = ref(false)
 const logsError = ref('')
 const resubmitting = ref('')
 const deleting = ref('')
+const logActionsDisabled = computed(() => workspaceBusy.value || !!resubmitting.value || !!deleting.value)
 const visibleLogs = computed(() => submitLogs.value.filter((log) =>
   platform.value === 'combined' ? !log.platform : log.platforms?.includes(platform.value),
-))
+).map(row => ({ row, status: logStatus(row) })))
 
 const historyTab = ref('logs')
+const logScroll = ref(null)
+const logDropdown = ref(null)
+const logMenu = shallowRef(null)
+
+// 整张表只在点击时创建一个菜单，切换页签时释放旧行的引用。
+watch([platform, historyTab, submitLogs], () => { logMenu.value = null })
+watch(platform, () => { if (logScroll.value) logScroll.value.scrollTop = 0 })
+
+async function openLogMenu(row, event) {
+  const trigger = event.currentTarget
+  if (logActionsDisabled.value || logMenu.value?.trigger === trigger) return
+  logMenu.value = { row, trigger }
+  await nextTick()
+  if (logMenu.value?.trigger === trigger) logDropdown.value?.handleOpen()
+}
+
+function runLogAction(command) {
+  const row = logMenu.value?.row
+  if (!row || logActionsDisabled.value) return
+  if (command === 'retry') doResubmit(row)
+  if (command === 'delete') doDeleteLog(row)
+}
+
 const ztRecords = ref([])
 const hpRecords = ref([])
 const recordsDays = ref(7)
@@ -1416,6 +1467,19 @@ async function copyReport() {
 .history-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--line); }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .history-head .el-button { height: 28px; padding: 4px 8px; }
+.submit-log-scroll { max-height: 280px; overflow: auto; }
+.submit-log { width: 100%; table-layout: fixed; border-spacing: 0; font-size: 12px; color: var(--ink-soft); }
+.submit-log th, .submit-log td { height: 40px; padding: 0 16px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); }
+.submit-log th { position: sticky; top: 0; z-index: 1; height: 36px; font-weight: 500; color: var(--text-muted); background: var(--surface-subtle); }
+.submit-log tbody tr:hover { background: var(--surface-subtle); }
+.submit-log .log-count { width: 96px; }
+.submit-log .log-action { width: 64px; text-align: center; }
+.log-action button { display: inline-grid; place-items: center; vertical-align: middle; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.log-action button:hover:not(:disabled), .log-action button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-strong); }
+.log-action button:disabled { cursor: not-allowed; opacity: .6; }
+.log-action svg { width: 14px; height: 14px; }
+.submit-log-menu { position: absolute; }
+.submit-log-scroll .history-empty { text-align: center; }
 .fill-log-table { font-size: 12px; }
 .fill-log-table :deep(.el-table__cell) { height: 40px; padding: 4px 0; }
 .fill-log-table :deep(.el-table__header .el-table__cell) { height: 36px; }
