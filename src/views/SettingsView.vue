@@ -80,7 +80,7 @@
               <el-icon><FolderOpened /></el-icon>
               <p v-if="!state.config.roots.length">还没添加扫描根目录，添加后会自动发现本机 Git 仓库</p>
               <p v-else>暂无活动源，请点击右上角「重新扫描」或检查排除目录</p>
-              <el-button v-if="!state.config.roots.length" type="primary" plain size="small" @click="browseRoot">
+              <el-button v-if="!state.config.roots.length" type="primary" plain size="small" :loading="pickingDir" @click="browseRoot">
                 <el-icon style="margin-right: 4px"><Folder /></el-icon>选择代码目录
               </el-button>
             </div>
@@ -133,7 +133,7 @@
             clearable
             @keyup.enter="addRoot"
           />
-          <el-button @click="browseRoot"><el-icon><Folder /></el-icon>浏览</el-button>
+          <el-button :loading="pickingDir" :disabled="pickingDir" @click="browseRoot"><el-icon><Folder /></el-icon>浏览</el-button>
           <el-button type="primary" plain @click="addRoot">添加</el-button>
         </div>
         <div v-if="state.config.roots.length" class="root-list">
@@ -573,6 +573,7 @@ const EXCLUDE_GROUPS = [
 ]
 
 const newRoot = ref('')
+const pickingDir = ref(false)
 const scanning = ref(false)
 const progressText = ref('')
 const convertingRepoKeys = ref([])
@@ -949,8 +950,14 @@ function ensureInfoWorkers() {
 }
 
 async function browseRoot() {
-  const dir = await window.gitReport.pickDirectory()
-  addRootPath(dir)
+  if (pickingDir.value) return
+  pickingDir.value = true
+  try {
+    const dir = await window.gitReport.pickDirectory()
+    if (dir) addRootPath(dir)
+  } finally {
+    pickingDir.value = false
+  }
 }
 function addRoot() {
   const v = newRoot.value.trim()

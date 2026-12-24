@@ -79,7 +79,7 @@
               clearable
               @keyup.enter="addRoot"
             />
-            <el-button @click="browseRoot">
+            <el-button :loading="pickingDir" :disabled="pickingDir" @click="browseRoot">
               <el-icon style="margin-right: 4px"><Folder /></el-icon>浏览
             </el-button>
             <el-button type="primary" plain @click="addRoot">添加</el-button>
@@ -340,6 +340,7 @@ const AI_PRESETS = {
 const step = ref(0)
 const saving = ref(false)
 const newRoot = ref('')
+const pickingDir = ref(false)
 const newIdName = ref('')
 const newIdEmail = ref('')
 const readingIdentity = ref(false)
@@ -459,8 +460,14 @@ async function saveCurrentConfig(showToast) {
 
 // Step 1: Git 目录 & 身份
 async function browseRoot() {
-  const dir = await window.gitReport.pickDirectory?.()
-  if (dir) await addRootPath(dir)
+  if (pickingDir.value) return
+  pickingDir.value = true
+  try {
+    const dir = await window.gitReport.pickDirectory?.()
+    if (dir) await addRootPath(dir)
+  } finally {
+    pickingDir.value = false
+  }
 }
 
 async function addRoot() {

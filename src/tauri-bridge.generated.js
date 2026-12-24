@@ -18,6 +18,8 @@ const ipcRenderer = {
   invoke: async (channel, args) => {
     if (channel === 'clipboard:write') { await writeText(String(args || '')); return true }
     if (channel === 'clipboard:read') return readText()
+    if (channel === 'dialog:pickDirectory') return (await open({ directory: true, multiple: false })) || null
+    if (channel === 'dialog:pickFile') return (await open({ directory: false, multiple: false })) || null
     return invoke('backend_call', { channel, args: args === undefined ? null : args })
   },
   on(channel, listener) {
