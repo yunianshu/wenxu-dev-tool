@@ -28,14 +28,14 @@
       />
       <main class="content-area" :class="{ 'content-area--flush': view === 'terminal', 'content-area--terminal': view === 'terminal' }">
         <transition name="view-fade" mode="out-in">
-          <WorkOverviewView v-if="view === 'dashboard'" key="dashboard" @navigate="navigate" @edit-project="openProjectEditor" />
+          <WorkOverviewView v-if="view === 'dashboard'" key="dashboard" @navigate="navigate" @edit-project="openProjectEditor" @open-wizard="setupWizardVisible = true" />
           <ProjectsView v-else-if="view === 'projects'" key="projects" @navigate="navigate" @create-project="openProjectEditor()" @edit-project="openProjectEditor" />
           <TerminalWorkbenchView v-else-if="view === 'terminal'" key="terminal" />
           <FillReportView v-else-if="view === 'fillreport'" key="fillreport" @navigate="navigate" />
           <LeaveView v-else-if="view === 'leave'" ref="leaveView" key="leave" />
           <DeployView v-else-if="view === 'deploy'" key="deploy" @navigate="navigate" />
           <ChromeNavigationView v-else-if="view === 'navigation'" key="navigation" />
-          <SettingsView v-else key="settings" :initial-section="settingsSection" @navigate="navigate" />
+          <SettingsView v-else key="settings" :initial-section="settingsSection" @navigate="navigate" @open-wizard="setupWizardVisible = true" />
         </transition>
       </main>
       <!-- 后台不可用：所有数据操作都无法执行，必须给出可读原因与重试/退出入口，
@@ -65,6 +65,7 @@
     </footer>
 
     <ChangelogDialog v-model="changelogVisible" />
+    <SetupWizardDialog v-model="setupWizardVisible" @navigate="navigate" />
     <ProjectEditor v-model:visible="editorVisible" :project="editingProject" :saving="editorSaving" @saved="saveEditorProject" />
   </div>
 </template>
@@ -74,6 +75,7 @@ import { ref, h, nextTick, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElCheckbox } from 'element-plus'
 import AppSidebar from './components/AppSidebar.vue'
 import ChangelogDialog from './components/ChangelogDialog.vue'
+import SetupWizardDialog from './components/SetupWizardDialog.vue'
 import AppTopbar from './components/AppTopbar.vue'
 import AppTitlebar from './components/AppTitlebar.vue'
 import ProjectEditor from './components/ProjectEditor.vue'
@@ -91,6 +93,7 @@ import { toPlain } from './utils/ipc'
 import { saveUiPrefs, getTerminalFontRevision, restoreTerminalFontPrefs, getThemeRevision, restoreThemePrefs } from './utils/ui-prefs'
 import { shortPath } from './utils/path'
 import { ITALENT_URL, ITALENT_LABEL } from './italent-url'
+import { buildSetupStatus } from './utils/setup-status'
 
 const view = ref('dashboard')
 const leaveView = ref(null)
@@ -100,6 +103,7 @@ function selectSidebarView(target) {
 }
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''
 const changelogVisible = ref(false)
+const setupWizardVisible = ref(false)
 const settingsSection = ref('guide')
 const editorVisible = ref(false)
 const editorSaving = ref(false)
@@ -363,6 +367,12 @@ onMounted(async () => {
       if (migrated) await window.gitReport.configSave(toPlain(cfg))
       state.config = { ...state.config, ...cfg }
     }
+    try {
+      const dismissed = window.localStorage?.getItem('personnel-plm-setup-wizard-dismissed') === '1'
+      if (!dismissed && !buildSetupStatus(state).allRequiredDone) {
+        setupWizardVisible.value = true
+      }
+    } catch { /* localStorage 不可用时不自动弹出 */ }
 
     // ─── Git 扫描全局接线：预热与手动扫描的事件都实时反映到工作台 ───
     const pathKey = (p) => String(p || '').replace(/\\/g, '/').toLowerCase()

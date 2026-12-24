@@ -20,6 +20,13 @@
 
     <!-- 快速开始：新用户配置总览与常见问题 -->
     <div v-show="activeSection === 'guide'" class="settings-guide">
+      <div class="guide-wizard-banner">
+        <div>
+          <strong>首次使用？可以用分步弹窗一步步完成配置</strong>
+          <span>直接填写目录、身份、填报账号与 AI 服务，不用逐个翻找设置页签。</span>
+        </div>
+        <el-button type="primary" @click="emit('open-wizard')">启动向导弹窗</el-button>
+      </div>
       <SetupChecklist
         title="配置设置引导"
         subtitle="把工具发给同事或新电脑使用时，按下方清单逐项确认即可上手；标注「可选」的功能不用时可以跳过。"
@@ -485,7 +492,7 @@ async function changeTheme(value) {
   }
 }
 
-const emit = defineEmits(['navigate'])
+const emit = defineEmits(['navigate', 'open-wizard'])
 const props = defineProps({
   initialSection: {
     type: String,
@@ -1065,6 +1072,18 @@ async function doScan() {
 .default-fill-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 20px var(--page-gutter); border: 0; font-size: 13px; }
 .default-fill-mode .el-select { width: 216px; }
 .settings-guide { display: flex; flex-direction: column; gap: 16px; max-width: 920px; }
+.guide-wizard-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 30%, var(--line));
+  background: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 8%, transparent);
+}
+.guide-wizard-banner strong { display: block; font-size: 13.5px; color: var(--brand-text); }
+.guide-wizard-banner span { display: block; margin-top: 3px; font-size: 12.5px; color: var(--text-muted); }
 .guide-strip {
   padding: 10px 14px;
   border-radius: 8px;

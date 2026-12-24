@@ -33,7 +33,10 @@
       </template>
       <section v-else class="empty-shelf">
         <h2>先建立项目，再按需接入能力</h2>
-        <p>在侧栏「项目」中点击「新建项目」，填写名称即可加入书架；也可以先按下方清单完成基础配置。</p>
+        <p>
+          在侧栏「项目」中点击「新建项目」，填写名称即可加入书架；也可以打开分步引导弹窗一次性完成基础配置。
+          <el-button type="primary" plain size="small" style="margin-left: 8px" @click="$emit('open-wizard')">打开配置向导</el-button>
+        </p>
         <SetupChecklist
           compact
           title="新用户配置引导"
@@ -56,7 +59,7 @@ import ProjectBookshelf from '../components/ProjectBookshelf.vue'
 import BookshelfReleases from '../components/BookshelfReleases.vue'
 import SetupChecklist from '../components/SetupChecklist.vue'
 
-const emit = defineEmits(['navigate', 'edit-project'])
+const emit = defineEmits(['navigate', 'edit-project', 'open-wizard'])
 const { currentProject } = useProjects()
 const { sessions, history, loading, error, historyError, terminalError, refresh } = useWorkOverview(currentProject)
 const projects = computed(() => [...state.projects.items].sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)))
