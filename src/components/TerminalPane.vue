@@ -311,7 +311,7 @@ watch(() => [props.fontSize, props.fontFamily], ([size, family]) => {
 
 async function ensureSession() {
   const pane = props.pane
-  if (pane.sessionId || !pane.cwd || disposed) return
+  if (pane.sessionId || disposed) return
   const token = ++sessionToken
   error.value = ''
   try {

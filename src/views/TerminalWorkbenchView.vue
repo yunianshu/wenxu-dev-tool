@@ -11,17 +11,25 @@
         </div>
         <div class="terminal-toolbar">
           <el-dropdown trigger="click" popper-class="terminal-menu-popper" :disabled="!canAddPane" @command="addPane">
-            <el-button class="terminal-add-button" type="primary" :disabled="!canAddPane" :title="panes.length >= MAX_PANES ? `最多同时开 ${MAX_PANES} 个窗格` : ''">
+            <el-button class="terminal-add-button" type="primary" :disabled="!canAddPane">
               <el-icon><Plus /></el-icon>新建终端
               <el-icon class="el-icon--right"><ArrowDown /></el-icon>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-for="p in addableProjects" :key="p.id" :command="p.id">
+                <el-dropdown-item :command="DEFAULT_PROJECT_ID">
+                  默认目录（通用终端）
+                  <span v-if="openPaneCount[DEFAULT_PROJECT_ID]" class="pane-count">已开 {{ openPaneCount[DEFAULT_PROJECT_ID] }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item
+                  v-for="(p, idx) in addableProjects"
+                  :key="p.id"
+                  :command="p.id"
+                  :divided="idx === 0"
+                >
                   {{ p.name }}
                   <span v-if="openPaneCount[p.id]" class="pane-count">已开 {{ openPaneCount[p.id] }}</span>
                 </el-dropdown-item>
-                <el-dropdown-item v-if="!addableProjects.length" disabled>没有可添加的项目（需先关联本地目录）</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -58,13 +66,9 @@
       </div>
     </Teleport>
 
-    <p v-if="!state.projects.items.length" class="terminal-hint">
-      还没有项目：先到「项目」页创建项目并关联本地目录，再回到这里分屏开终端。
-    </p>
-
-    <div v-else-if="!panes.length" class="terminal-empty">
-      <p>从右上角「新建终端」选择项目，最多四个同屏。</p>
-      <p class="terminal-empty-sub">同一个项目可以开多个窗格（例如一个跑 dev server、一个敲 git），上次的布局会自动记住。</p>
+    <div v-if="!panes.length" class="terminal-empty">
+      <p>从右上角「新建终端」打开通用终端，或选择已关联本地目录的项目。</p>
+      <p class="terminal-empty-sub">同一个项目或默认目录都可以开多个窗格（例如一个跑 dev server、一个敲 git），上次的布局会自动记住。</p>
     </div>
 
     <!-- 平铺网格：列/行之间可拖拽调整比例（比例随布局一起落盘） -->
@@ -145,8 +149,9 @@ const GRID_OPTIONS = [
   { value: '2x2', label: '四宫格', cells: [[0, 0, 7, 7], [9, 0, 7, 7], [0, 9, 7, 7], [9, 9, 7, 7]] },
   { value: '3x1', label: '三宫格', cells: [[0, 0, 4, 16], [6, 0, 4, 16], [12, 0, 4, 16]] },
 ]
-/** 最多同屏窗格数（与文档一致）；超过这个数就不再允许添加 */
-const MAX_PANES = 4
+/** 无项目时的通用终端标识：传空 cwd 给后台，默认落到用户主目录 */
+const DEFAULT_PROJECT_ID = '__default__'
+const DEFAULT_PROJECT = Object.freeze({ id: DEFAULT_PROJECT_ID, name: '终端', localPath: '' })
 
 /** 窗格运行期字段的初值（不落盘）：会话 id / shell 展示名 / 退出状态 / 会话实时目录。
  *  切页回来时要靠它把窗格恢复成「尚未认领会话」的状态，才会重新 attach 自己的会话；
@@ -304,8 +309,8 @@ const openPaneCount = computed(() => {
  *  而恢复若被跳过（panes 非空），紧接着的防抖落盘会把磁盘布局永久覆盖成这一个窗格 */
 const restoreDone = ref(false)
 
-/** 还能不能再加：只受窗格总数限制（同一项目重复开不算重复） */
-const canAddPane = computed(() => restoreDone.value && panes.value.length < MAX_PANES && addableProjects.value.length > 0)
+/** 还能不能再加：布局恢复完成后即可随时新增（支持无项目通用终端，不限制 4 窗格） */
+const canAddPane = computed(() => restoreDone.value)
 
 /** 窗格标识：随窗格落盘，切页/重启后据它认回自己的 pty 会话 */
 function newPaneId() {
@@ -324,14 +329,19 @@ function makePane(project, saved = {}) {
   }
 }
 
+function resolvePaneTarget(projectId) {
+  if (!projectId || projectId === DEFAULT_PROJECT_ID) return DEFAULT_PROJECT
+  return state.projects.items.find((p) => p.id === projectId) || null
+}
+
 function addPane(projectId) {
-  const project = state.projects.items.find((p) => p.id === projectId)
-  if (!project?.localPath) {
-    ElMessage.warning('该项目未关联本地目录，无法打开终端')
+  const project = resolvePaneTarget(projectId)
+  if (!project) {
+    ElMessage.warning('未找到对应项目，无法打开终端')
     return
   }
-  if (panes.value.length >= MAX_PANES) {
-    ElMessage.warning(`最多同时开 ${MAX_PANES} 个窗格`)
+  if (project.id !== DEFAULT_PROJECT_ID && !project.localPath) {
+    ElMessage.warning('该项目未关联本地目录，无法打开终端')
     return
   }
   panes.value.push(makePane(project))
@@ -480,8 +490,11 @@ async function restoreLayout() {
     let missing = 0
     const seen = new Set()
     for (const item of saved.panes) {
-      const project = state.projects.items.find((p) => p.id === item.projectId)
-      if (!project?.localPath) { missing += 1; continue }
+      const isDefault = item.projectId === DEFAULT_PROJECT_ID
+      const project = isDefault
+        ? DEFAULT_PROJECT
+        : state.projects.items.find((p) => p.id === item.projectId)
+      if (!project || (!isDefault && !project.localPath)) { missing += 1; continue }
       const pane = makePane(project, item)
       // 同一项目可以有多个窗格，但 paneId 必须唯一：布局被改坏出现重复 id 时，
       // 两个窗格会认回同一个 pty（输出互串），给后来者补一个新 id
@@ -492,7 +505,7 @@ async function restoreLayout() {
       restored.push(pane)
     }
     if (saved.gridMode === 'auto' || GRID_PRESETS[saved.gridMode]) gridMode.value = saved.gridMode
-    panes.value = restored.slice(0, MAX_PANES)
+    panes.value = restored
     // 比例必须在窗格之后设置：此时轨道数才确定，长度匹配的值会被原样保留；
     // 反过来先设比例，会被中间态的轨道数等分覆盖，用户拖好的比例就丢了
     if (isShareList(saved.columnWidths)) columnWidths.value = saved.columnWidths
@@ -547,10 +560,12 @@ function pruneMissingProjects() {
   // 项目列表正在加载/尚未就绪时不能剪：此时 items 为空，会把窗格全部误删
   if (state.projects.loading) return
   const ids = new Set(state.projects.items.map((p) => p.id))
-  const kept = panes.value.filter((p) => ids.has(p.projectId))
+  const kept = panes.value.filter((p) => p.projectId === DEFAULT_PROJECT_ID || ids.has(p.projectId))
   if (kept.length === panes.value.length) return
   for (const pane of panes.value) {
-    if (!ids.has(pane.projectId) && pane.sessionId) window.gitReport.terminalClose(pane.sessionId).catch(() => {})
+    if (pane.projectId !== DEFAULT_PROJECT_ID && !ids.has(pane.projectId) && pane.sessionId) {
+      window.gitReport.terminalClose(pane.sessionId).catch(() => {})
+    }
   }
   panes.value = kept
 }
