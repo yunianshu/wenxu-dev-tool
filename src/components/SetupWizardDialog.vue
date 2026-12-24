@@ -95,7 +95,80 @@
               {{ r }}
             </el-tag>
           </div>
-          <div v-else class="wizard-empty-tip">尚未添加目录，点「浏览」选择存放代码的文件夹</div>
+          <div v-else class="wizard-empty-tip">尚未添加目录，点「浏览」选择或使用下方自动查找</div>
+          <div class="wizard-discover-bar">
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="discovering && discoverMode === 'quick'"
+              :disabled="discovering && discoverMode !== 'quick'"
+              @click="startDiscover('quick')"
+            >
+              <el-icon style="margin-right: 4px"><Search /></el-icon>自动查找本机 Git 项目
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              :loading="discovering && discoverMode === 'full'"
+              :disabled="discovering && discoverMode !== 'full'"
+              @click="startDiscover('full')"
+            >
+              深度全盘扫描
+            </el-button>
+            <el-button v-if="discovering" size="small" text type="danger" @click="stopDiscover">
+              停止搜索
+            </el-button>
+            <span v-if="discovering" class="wizard-discover-status" :title="discoverCurrent">
+              已检查 {{ discoverScanned }} 个目录 · 发现 {{ discoverRepos.length }} 个仓库
+            </span>
+            <span v-else-if="discoverDone" class="wizard-discover-status">
+              {{ discoverCancelled ? '已停止搜索' : '搜索完成' }} · 共发现 {{ discoverRepos.length }} 个仓库
+            </span>
+          </div>
+
+          <div v-if="discoverRepos.length" class="wizard-discover-panel">
+            <div class="wizard-discover-head">
+              <span class="wizard-discover-summary">
+                已选中 {{ selectedDiscoverRepos.length }} / {{ discoverRepos.length }} 个 Git 项目（归并出 {{ selectedDiscoverRoots.length }} 个根目录）
+              </span>
+              <div class="wizard-discover-actions">
+                <el-button size="small" link @click="selectAllDiscover">全选</el-button>
+                <el-button size="small" link @click="clearDiscoverSelection">清空</el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :disabled="!selectedDiscoverRoots.length"
+                  @click="addSelectedDiscoverRoots"
+                >
+                  添加选中根目录
+                </el-button>
+              </div>
+            </div>
+            <div class="wizard-discover-list">
+              <label
+                v-for="item in discoverRepoItems"
+                :key="item.key"
+                class="wizard-discover-item"
+              >
+                <el-checkbox
+                  :model-value="item.checked"
+                  :disabled="item.rootAdded"
+                  @change="(val) => toggleDiscoverRepo(item.key, val)"
+                />
+                <div class="wizard-discover-meta">
+                  <div class="wizard-discover-name-row">
+                    <strong>{{ item.name }}</strong>
+                    <span v-if="item.rootAdded" class="wizard-discover-tag">根目录已添加</span>
+                  </div>
+                  <span class="wizard-discover-path" :title="item.repo">{{ item.repo }}</span>
+                </div>
+              </label>
+            </div>
+          </div>
+          <div v-else-if="discoverDone && !discovering && !discoverCancelled" class="wizard-empty-tip">
+            {{ discoverMode === 'quick' ? '快速扫描未发现 Git 项目，可尝试「深度全盘扫描」或手动选择目录。' : '未在常见非系统目录中发现 Git 项目，请手动点「浏览」添加。' }}
+          </div>
         </div>
 
         <div class="wizard-block">
@@ -306,7 +379,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { state } from '../store'
 import { toPlain } from '../utils/ipc'
@@ -341,6 +414,19 @@ const step = ref(0)
 const saving = ref(false)
 const newRoot = ref('')
 const pickingDir = ref(false)
+const discovering = ref(false)
+const discoverMode = ref('quick')
+const discoverScanned = ref(0)
+const discoverCurrent = ref('')
+const discoverDone = ref(false)
+const discoverCancelled = ref(false)
+const discoverRepos = ref([])
+const discoverCheckedKeys = ref(new Set())
+const discoverSuggestedRoots = ref([])
+let activeDiscoverId = ''
+let offDiscoverProgress = null
+let offDiscoverRepoFound = null
+
 const newIdName = ref('')
 const newIdEmail = ref('')
 const readingIdentity = ref(false)
@@ -363,8 +449,76 @@ const aiTestResult = ref(null)
 const status = computed(() => buildSetupStatus(state))
 const stepMeta = computed(() => STEPS[step.value] || STEPS[0])
 
+function parentDirOf(p) {
+  const s = String(p || '').replace(/[\\/]+$/, '')
+  const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'))
+  if (idx <= 0) return s
+  // 保留盘符根路径如 D:\
+  if (idx === 2 && /^[a-zA-Z]:/.test(s)) return s.slice(0, 3)
+  return s.slice(0, idx)
+}
+
+function repoBaseName(p) {
+  const s = String(p || '').replace(/[\\/]+$/, '')
+  const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'))
+  return idx >= 0 ? s.slice(idx + 1) : s
+}
+
+const existingRootKeySet = computed(() => new Set((state.config.roots || []).map((r) => pathKey(r))))
+
+const discoverRepoItems = computed(() => discoverRepos.value.map((repo) => {
+  const key = pathKey(repo)
+  const parent = parentDirOf(repo)
+  const rootAdded = existingRootKeySet.value.has(pathKey(parent))
+  return {
+    key,
+    repo,
+    parent,
+    name: repoBaseName(repo),
+    rootAdded,
+    checked: !rootAdded && discoverCheckedKeys.value.has(key),
+  }
+}))
+
+const selectedDiscoverRepos = computed(() => discoverRepoItems.value.filter((item) => item.checked))
+
+const selectedDiscoverRoots = computed(() => {
+  const seen = new Set()
+  const roots = []
+  for (const item of selectedDiscoverRepos.value) {
+    const k = pathKey(item.parent)
+    if (!item.parent || seen.has(k) || existingRootKeySet.value.has(k)) continue
+    seen.add(k)
+    roots.push(item.parent)
+  }
+  return roots
+})
+
+function cleanupDiscoverListeners() {
+  if (offDiscoverProgress) { offDiscoverProgress(); offDiscoverProgress = null }
+  if (offDiscoverRepoFound) { offDiscoverRepoFound(); offDiscoverRepoFound = null }
+}
+
+function stopDiscover() {
+  if (!discovering.value && !activeDiscoverId) return
+  const scanId = activeDiscoverId
+  activeDiscoverId = ''
+  discovering.value = false
+  discoverCancelled.value = true
+  discoverDone.value = true
+  cleanupDiscoverListeners()
+  window.gitReport.cancelDiscoverRepos?.(scanId)?.catch?.(() => {})
+}
+
+onBeforeUnmount(() => {
+  stopDiscover()
+})
+
 watch(() => props.modelValue, (open) => {
-  if (!open) return
+  if (!open) {
+    stopDiscover()
+    return
+  }
   step.value = 0
   hpTestResult.value = null
   ztTestResult.value = null
@@ -492,6 +646,113 @@ async function addRootPath(dir) {
 function removeRoot(index) {
   state.config.roots.splice(index, 1)
   saveCurrentConfig(false)
+}
+
+function toggleDiscoverRepo(key, checked) {
+  const next = new Set(discoverCheckedKeys.value)
+  if (checked) next.add(key)
+  else next.delete(key)
+  discoverCheckedKeys.value = next
+}
+
+function selectAllDiscover() {
+  const next = new Set()
+  for (const item of discoverRepoItems.value) {
+    if (!item.rootAdded) next.add(item.key)
+  }
+  discoverCheckedKeys.value = next
+}
+
+function clearDiscoverSelection() {
+  discoverCheckedKeys.value = new Set()
+}
+
+async function addSelectedDiscoverRoots() {
+  const toAdd = selectedDiscoverRoots.value
+  if (!toAdd.length) return
+  if (!state.config.roots) state.config.roots = []
+  let added = 0
+  for (const dir of toAdd) {
+    const k = pathKey(dir)
+    if (state.config.roots.some((r) => pathKey(r) === k)) continue
+    state.config.roots.push(dir)
+    added += 1
+  }
+  if (!added) return
+  await saveCurrentConfig(false)
+  window.gitReport.scanRepos?.(toPlain(state.config.roots), toPlain(state.config.excludes || []), true)?.catch?.(() => {})
+  ElMessage.success(`已添加 ${added} 个代码根目录`)
+}
+
+async function startDiscover(mode = 'quick') {
+  if (discovering.value) return
+  if (!window.gitReport.discoverRepos) {
+    ElMessage.warning('当前环境暂不支持自动查找 Git 项目')
+    return
+  }
+  cleanupDiscoverListeners()
+  const scanId = `discover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  activeDiscoverId = scanId
+  discovering.value = true
+  discoverMode.value = mode
+  discoverScanned.value = 0
+  discoverCurrent.value = ''
+  discoverDone.value = false
+  discoverCancelled.value = false
+  discoverRepos.value = []
+  discoverCheckedKeys.value = new Set()
+  discoverSuggestedRoots.value = []
+
+  const seenKeys = new Set()
+  const appendRepo = (repoPath) => {
+    if (!repoPath) return
+    const key = pathKey(repoPath)
+    if (seenKeys.has(key)) return
+    seenKeys.add(key)
+    discoverRepos.value.push(repoPath)
+    const parentAdded = existingRootKeySet.value.has(pathKey(parentDirOf(repoPath)))
+    if (!parentAdded) {
+      const next = new Set(discoverCheckedKeys.value)
+      next.add(key)
+      discoverCheckedKeys.value = next
+    }
+  }
+
+  offDiscoverProgress = window.gitReport.onDiscoverProgress?.((progress) => {
+    if (!progress || progress.scanId !== scanId) return
+    discoverScanned.value = progress.scanned || 0
+    discoverCurrent.value = progress.current || ''
+  }) || null
+
+  offDiscoverRepoFound = window.gitReport.onDiscoverRepoFound?.((payload) => {
+    if (!payload || payload.scanId !== scanId) return
+    appendRepo(payload.repo)
+  }) || null
+
+  try {
+    const result = await window.gitReport.discoverRepos({
+      mode,
+      excludes: toPlain(state.config.excludes || []),
+      scanId,
+    })
+    if (activeDiscoverId !== scanId) return
+    discoverScanned.value = result?.scanned ?? discoverScanned.value
+    discoverCancelled.value = !!result?.cancelled
+    discoverSuggestedRoots.value = Array.isArray(result?.suggestedRoots) ? result.suggestedRoots : []
+    for (const repoPath of result?.repos || []) appendRepo(repoPath)
+    discoverDone.value = true
+  } catch (e) {
+    if (activeDiscoverId === scanId) {
+      ElMessage.error(`自动查找失败：${e?.message || e}`)
+      discoverDone.value = true
+    }
+  } finally {
+    if (activeDiscoverId === scanId) {
+      activeDiscoverId = ''
+      discovering.value = false
+      cleanupDiscoverListeners()
+    }
+  }
 }
 
 async function importLocalIdentity() {
@@ -738,6 +999,71 @@ async function testAi() {
   background: var(--el-fill-color-lighter);
   color: var(--text-muted);
   font-size: 12.5px;
+}
+
+.wizard-discover-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.wizard-discover-status {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+.wizard-discover-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+.wizard-discover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: var(--el-fill-color-lighter);
+  border-bottom: 1px solid var(--line);
+}
+.wizard-discover-summary { font-size: 12px; color: var(--text-muted); }
+.wizard-discover-actions { display: flex; align-items: center; gap: 6px; }
+.wizard-discover-list {
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.wizard-discover-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.wizard-discover-item:hover { background: var(--el-fill-color-lighter); }
+.wizard-discover-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.wizard-discover-name-row { display: flex; align-items: center; gap: 6px; }
+.wizard-discover-meta strong { font-size: 12.5px; color: var(--brand-text); }
+.wizard-discover-tag {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--el-fill-color);
+  color: var(--text-muted);
+}
+.wizard-discover-path {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wizard-form { display: flex; flex-direction: column; gap: 12px; }

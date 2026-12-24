@@ -107,6 +107,55 @@ async function main() {
     passed += 1
     console.log('  ✓ checkout、引用改写和历史缓存到期不会复用旧结果')
 
+    // ─── 本机 Git 仓库发现：精确排除系统/缓存目录、不误伤业务仓库、聚合推荐根目录、支持取消 ───
+    const discoverRoot = path.join(tempRoot, 'discover-root')
+    const groupA = path.join(discoverRoot, 'group-a')
+    const groupB = path.join(discoverRoot, 'group-b')
+    const repoA1 = path.join(groupA, 'alpha')
+    const repoA2 = path.join(groupA, 'my-windows-app')
+    const repoB1 = path.join(groupB, 'beta')
+    const skippedAppData = path.join(discoverRoot, 'AppData', 'Local', 'should-skip')
+    const skippedVsCode = path.join(discoverRoot, '.vscode', 'extensions', 'should-skip')
+    for (const d of [repoA1, repoA2, repoB1, skippedAppData, skippedVsCode]) {
+      fs.mkdirSync(path.join(d, '.git'), { recursive: true })
+    }
+    const streamed = []
+    const discovered = await gitService.discoverGitRepos({
+      mode: 'quick',
+      scanId: 'test-discover-1',
+      targets: [{ dir: discoverRoot, maxDepth: 5 }],
+      onRepo: (item) => streamed.push(item.repo),
+    })
+    const expectedRepos = [repoA1, repoA2, repoB1].sort()
+    assert.strictEqual(discovered.cancelled, false)
+    assert.deepStrictEqual([...discovered.repos].sort(), expectedRepos, '应发现全部业务仓库并跳过 AppData/.vscode')
+    assert.deepStrictEqual([...streamed].sort(), expectedRepos, '应流式推送全部发现的仓库')
+    assert.deepStrictEqual(discovered.suggestedRoots, [groupA, groupB], '推荐根目录应按仓库数降序聚合')
+    passed += 1
+    console.log('  ✓ 本机 Git 发现跳过系统/缓存目录、保留业务仓库并聚合推荐根目录')
+
+    // 取消测试：制造超过让步批次(150)的目录，在回调里触发取消
+    const cancelRoot = path.join(tempRoot, 'cancel-root')
+    for (let i = 0; i < 200; i += 1) {
+      fs.mkdirSync(path.join(cancelRoot, `d-${String(i).padStart(3, '0')}`), { recursive: true })
+    }
+    const cancelScanId = 'test-discover-cancel'
+    let triggered = false
+    const cancelledRes = await gitService.discoverGitRepos({
+      mode: 'full',
+      scanId: cancelScanId,
+      targets: [{ dir: cancelRoot, maxDepth: 3 }],
+      onProgress: () => {
+        if (!triggered) {
+          triggered = true
+          gitService.cancelDiscoverRepos(cancelScanId)
+        }
+      },
+    })
+    assert.strictEqual(cancelledRes.cancelled, true, '触发取消后应立即结束发现并返回 cancelled=true')
+    passed += 1
+    console.log('  ✓ 本机 Git 发现支持按 scanId 取消')
+
     console.log(`\n结果：${passed} 通过，0 失败`)
   } finally {
     // 仅清理由本测试创建且位于系统临时目录下的隔离数据。

@@ -42,6 +42,19 @@ const HANDLERS = {
       onRepo: (repo) => emit('scanRepoFound', tag, repo),
     })
   },
+  /** 本机 Git 仓库发现（首次引导/设置页辅助选目录，支持流式进度与取消） */
+  async discover({ mode, excludes, scanId, tag }) {
+    return gitService.discoverGitRepos({
+      mode,
+      excludes,
+      scanId,
+      onProgress: (progress) => emit('discoverProgress', tag, progress),
+      onRepo: (item) => emit('discoverRepoFound', tag, item),
+    })
+  },
+  async cancelDiscover({ scanId }) {
+    return gitService.cancelDiscoverRepos(scanId)
+  },
   /** 提交收集（并发池 + 增量缓存同样留在本进程，报告页生成报告可直接命中预热结果） */
   async collect({ repos, opts, tag }) {
     return gitService.collectCommits(repos, opts, (progress) => emit('collectProgress', tag, progress))

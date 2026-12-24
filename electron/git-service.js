@@ -494,4 +494,261 @@ async function getIdentity() {
   }
 }
 
-module.exports = { scanRepos, scanReposCached, invalidateScanCache, getRepoInfo, collectCommits, recentCommits, getIdentity, todayLocal, tomorrowLocal, execGit }
+/** 发现本机 Git 仓库时按目录名精确排除的系统/包管理/缓存目录（避免误伤如 my-windows-app 等业务仓库） */
+const DISCOVER_EXACT_EXCLUDES = new Set([
+  'windows', 'windows.old', 'program files', 'program files (x86)', 'programdata',
+  'system volume information', '$recycle.bin', 'recovery', 'perflogs', 'msocache',
+  'config.msi', 'appdata', 'library', '.trash', '.cargo', '.rustup', '.npm',
+  '.pnpm-store', '.yarn', '.nuget', '.m2', '.gradle', '.idea', '.vscode',
+  '.vscode-insiders', '.cursor', '.cache', '.local', '.docker', '.kube',
+  '.pyenv', '.nvm', '.conda', 'anaconda3', 'miniconda3', 'venv', '.venv',
+  '__pycache__', 'node_modules', 'pods', 'flutter_sdk', 'fluttersdk', 'fvm_cache',
+  'android-sdk', 'androidsdk', 'go', 'proc', 'sys', 'dev', 'run', 'tmp', 'var',
+  'usr', 'bin', 'sbin', 'lib', 'lib64', 'etc', 'boot', 'snap',
+])
+
+/** 常见代码根目录名（小写），快速发现模式优先扫描这些目录 */
+const COMMON_DEV_DIR_NAMES = new Set([
+  'projects', 'project', 'code', 'codes', 'workspace', 'workspaces', 'work',
+  'dev', 'developer', 'repos', 'repo', 'git', 'github', 'gitlab', 'source',
+  'src', 'aiproject', 'aiprojects', 'ideaprojects', 'pycharmprojects',
+  'webstormprojects', 'androidstudioprojects', 'golandprojects',
+  'riderprojects', 'studioprojects', 'coding', 'myprojects', 'mycode',
+])
+
+/** 判断路径是否为磁盘根目录（如 C:\ 或 /） */
+function isDriveRoot(dir) {
+  if (!dir) return false
+  const resolved = path.resolve(dir)
+  return path.dirname(resolved) === resolved
+}
+
+/** 枚举 Windows 现有盘符根目录 */
+function listWindowsDrives() {
+  const drives = []
+  for (let code = 67; code <= 90; code += 1) {
+    const drive = `${String.fromCharCode(code)}:\\`
+    try {
+      if (fs.existsSync(drive)) drives.push(drive)
+    } catch { /* 无权限或未就绪盘符跳过 */ }
+  }
+  return drives
+}
+
+/** 按给定模式计算本机 Git 仓库发现目标：[{ dir, maxDepth }] */
+function getDiscoveryTargets(mode = 'quick') {
+  const normalizedMode = mode === 'full' ? 'full' : 'quick'
+  const home = os.homedir()
+  const targets = []
+  const seen = new Set()
+  const pushTarget = (dir, maxDepth) => {
+    if (!dir) return
+    const key = normalizePath(path.resolve(dir))
+    if (seen.has(key)) return
+    try {
+      if (!fs.existsSync(dir)) return
+      const stat = fs.statSync(dir)
+      if (!stat.isDirectory()) return
+    } catch { return }
+    seen.add(key)
+    targets.push({ dir, maxDepth })
+  }
+
+  if (normalizedMode === 'full') {
+    if (process.platform === 'win32') {
+      for (const drive of listWindowsDrives()) pushTarget(drive, 10)
+    } else {
+      pushTarget(home, 10)
+      pushTarget('/opt', 6)
+    }
+    return targets
+  }
+
+  // 快速模式：优先扫用户目录下的常见开发目录（macOS 避免直接扫 Desktop/Documents 触发系统授权弹窗）
+  try {
+    const entries = fs.readdirSync(home, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      const lower = entry.name.toLowerCase()
+      if (COMMON_DEV_DIR_NAMES.has(lower)) {
+        pushTarget(path.join(home, entry.name), 5)
+      }
+    }
+  } catch { /* noop */ }
+  pushTarget(path.join(home, 'source', 'repos'), 4)
+  if (process.platform === 'win32') {
+    // Windows 额外检查 Documents 下的常见代码子目录（如 GitHub Desktop 默认目录）
+    for (const sub of ['GitHub', 'Projects', 'Code', 'Workspace']) {
+      pushTarget(path.join(home, 'Documents', sub), 4)
+    }
+    const systemDrive = String(process.env.SystemDrive || 'C:').toLowerCase()
+    for (const drive of listWindowsDrives()) {
+      const isSys = drive.slice(0, 2).toLowerCase() === systemDrive
+      let entries = []
+      try {
+        entries = fs.readdirSync(drive, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+        const lower = entry.name.toLowerCase()
+        if (DISCOVER_EXACT_EXCLUDES.has(lower)) continue
+        if (isSys && lower === 'users') continue
+        const full = path.join(drive, entry.name)
+        if (COMMON_DEV_DIR_NAMES.has(lower)) {
+          pushTarget(full, 5)
+        } else if (!isSys) {
+          // 非系统盘顶层目录给较浅深度，兼顾 D:\Company\app 这类非标准命名
+          pushTarget(full, 3)
+        }
+      }
+    }
+  }
+  return targets
+}
+
+/** 从发现的仓库列表聚合推荐「代码根目录」（按包含仓库数降序） */
+function suggestRootsFromRepos(repos) {
+  const counts = new Map()
+  const display = new Map()
+  for (const repo of repos || []) {
+    if (!repo) continue
+    const parent = path.dirname(repo)
+    if (!parent || parent === repo) continue
+    const key = normalizePath(parent)
+    counts.set(key, (counts.get(key) || 0) + 1)
+    if (!display.has(key)) display.set(key, parent)
+  }
+  return [...counts.entries()]
+    .sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1]
+      return a[0].localeCompare(b[0])
+    })
+    .map(([key]) => display.get(key))
+    .filter((dir) => !isDriveRoot(dir) || counts.size === 1)
+}
+
+/** 进行中的发现任务取消标记：scanId → true */
+const cancelledDiscoveries = new Set()
+
+function cancelDiscoverRepos(scanId) {
+  if (scanId) cancelledDiscoveries.add(scanId)
+  else cancelledDiscoveries.add('*')
+  return true
+}
+
+/**
+ * 发现本机 Git 仓库（支持快速模式 / 全盘模式、流式进度与取消）。
+ * 不写入配置，也不污染 scanCache（仅用于首次引导与设置页辅助选目录/导入）。
+ */
+async function discoverGitRepos(opts = {}) {
+  const mode = opts.mode === 'full' ? 'full' : 'quick'
+  const scanId = opts.scanId || ''
+  const onProgress = opts.onProgress
+  const onRepo = opts.onRepo
+  const excludes = opts.excludes || []
+  const targets = Array.isArray(opts.targets) && opts.targets.length
+    ? opts.targets.map((t) => (typeof t === 'string' ? { dir: t, maxDepth: mode === 'full' ? 10 : 5 } : t))
+    : getDiscoveryTargets(mode)
+
+  if (scanId) cancelledDiscoveries.delete(scanId)
+  cancelledDiscoveries.delete('*')
+
+  const isCancelled = () => (scanId && cancelledDiscoveries.has(scanId)) || cancelledDiscoveries.has('*')
+  const contains = [...DEFAULT_CONTAINS_EXCLUDES, ...excludes]
+  const visited = new Set()
+  const repos = []
+  let scanned = 0
+  let lastProgressAt = 0
+  let processed = 0
+  let cancelled = false
+
+  const stack = []
+  for (let i = targets.length - 1; i >= 0; i -= 1) {
+    const t = targets[i]
+    if (t && t.dir && fs.existsSync(t.dir)) {
+      stack.push({ dir: t.dir, depth: 0, maxDepth: Number.isFinite(t.maxDepth) ? t.maxDepth : 5, repoBase: -1 })
+    }
+  }
+
+  const REPO_SUB_DEPTH = 3
+  while (stack.length > 0) {
+    if (isCancelled()) {
+      cancelled = true
+      break
+    }
+    if (++processed % 150 === 0) {
+      await new Promise((resolve) => setImmediate(resolve))
+      if (isCancelled()) {
+        cancelled = true
+        break
+      }
+    }
+    const { dir, depth, maxDepth, repoBase } = stack.pop()
+    if (depth > maxDepth) continue
+    if (repoBase >= 0 && depth - repoBase > REPO_SUB_DEPTH) continue
+    const norm = normalizePath(dir)
+    if (visited.has(norm)) continue
+    visited.add(norm)
+
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+
+    scanned += 1
+    if (onProgress) {
+      const now = Date.now()
+      if (now - lastProgressAt >= 50) {
+        lastProgressAt = now
+        try { onProgress({ scanId, mode, scanned, found: repos.length, current: dir }) } catch { /* noop */ }
+      }
+    }
+
+    let isRepo = false
+    const childNames = []
+    for (const entry of entries) {
+      if (entry.name === '.git') {
+        isRepo = true
+        continue
+      }
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      const lower = entry.name.toLowerCase()
+      if (DISCOVER_EXACT_EXCLUDES.has(lower)) continue
+      if (contains.some((p) => p && entry.name.includes(p))) continue
+      childNames.push(entry.name)
+    }
+    if (isRepo) {
+      repos.push(dir)
+      if (onRepo) {
+        try { onRepo({ scanId, mode, repo: dir }) } catch { /* noop */ }
+      }
+    }
+    const childBase = isRepo ? depth : repoBase
+    for (const name of childNames) {
+      if (isRepo && REPO_HEAVY_DIRS.some((p) => name.includes(p))) continue
+      stack.push({ dir: path.join(dir, name), depth: depth + 1, maxDepth, repoBase: childBase })
+    }
+  }
+
+  if (scanId) cancelledDiscoveries.delete(scanId)
+  cancelledDiscoveries.delete('*')
+  const uniqueRepos = uniquePaths(repos)
+  return {
+    scanId,
+    mode,
+    cancelled,
+    scanned,
+    repos: uniqueRepos,
+    suggestedRoots: suggestRootsFromRepos(uniqueRepos),
+  }
+}
+
+module.exports = {
+  scanRepos, scanReposCached, invalidateScanCache,
+  discoverGitRepos, cancelDiscoverRepos, getDiscoveryTargets, suggestRootsFromRepos,
+  getRepoInfo, collectCommits, recentCommits, getIdentity, todayLocal, tomorrowLocal, execGit,
+}

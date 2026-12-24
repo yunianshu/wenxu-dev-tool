@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld('gitReport', {
   // git（参数经 toPlain 去除响应式代理）；force=true 强制重新扫盘（手动「重新扫描」用）
   scanRepos: (roots, excludes, force) =>
     ipcRenderer.invoke('git:scanRepos', { roots: toPlain(roots), excludes: toPlain(excludes), force: !!force }),
+  discoverRepos: (opts) =>
+    ipcRenderer.invoke('git:discoverRepos', toPlain(opts)),
+  cancelDiscoverRepos: (scanId) =>
+    ipcRenderer.invoke('git:cancelDiscoverRepos', { scanId }),
   warmup: () => ipcRenderer.invoke('git:warmup'),
   // 渲染层首帧已绘制：主进程据此启动后台任务（仓库预热 / 内置 Harness），
   // 保证这些重型任务不与首屏渲染抢主进程与磁盘
@@ -50,6 +54,8 @@ contextBridge.exposeInMainWorld('gitReport', {
   onScanProgress: (cb) => subscribe('git:scanProgress', cb),
   onScanRepoFound: (cb) => subscribe('git:scanRepoFound', cb),
   onScanDone: (cb) => subscribe('git:scanDone', cb),
+  onDiscoverProgress: (cb) => subscribe('git:discoverProgress', cb),
+  onDiscoverRepoFound: (cb) => subscribe('git:discoverRepoFound', cb),
   onCollectProgress: (cb) => subscribe('git:collectProgress', cb),
   // 报告
   saveReport: (defaultName, content) => ipcRenderer.invoke('report:save', { defaultName, content }),

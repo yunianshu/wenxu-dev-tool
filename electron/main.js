@@ -385,6 +385,17 @@ function registerIpc() {
         return result
       })
   })
+  ipcMain.handle('git:discoverRepos', (e, opts = {}) => {
+    return gitService.discoverGitRepos({
+      mode: opts.mode === 'full' ? 'full' : 'quick',
+      excludes: opts.excludes || [],
+      scanId: opts.scanId || '',
+      tag: gitService.windowTag(e.sender.id),
+    })
+  })
+  ipcMain.handle('git:cancelDiscoverRepos', (_e, opts = {}) => {
+    return gitService.cancelDiscoverRepos(opts?.scanId || '')
+  })
   ipcMain.handle('git:repoInfo', (_e, repo) => gitService.getRepoInfo(repo))
   // 每仓库最近提交（项目页「最近提交」；实际查询在 git 工作进程）
   ipcMain.handle('git:recentCommits', (_e, { repos, limit } = {}) => gitService.recentCommits(repos || [], limit))

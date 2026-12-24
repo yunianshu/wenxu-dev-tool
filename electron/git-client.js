@@ -132,6 +132,20 @@ function scanReposCached(roots, excludes, opts = {}) {
   return call('scan', { roots, excludes, force: !!opts.force, tag: opts.tag || 'broadcast' })
 }
 
+function discoverGitRepos(opts = {}) {
+  return call('discover', {
+    mode: opts.mode === 'full' ? 'full' : 'quick',
+    excludes: opts.excludes || [],
+    scanId: opts.scanId || '',
+    tag: opts.tag || 'broadcast',
+  })
+}
+
+function cancelDiscoverRepos(scanId) {
+  if (!child) return Promise.resolve(false)
+  return call('cancelDiscover', { scanId: scanId || '' })
+}
+
 function collectCommits(repos, opts, callOpts = {}) {
   return call('collect', { repos, opts, tag: callOpts.tag || 'broadcast' })
 }
@@ -161,6 +175,8 @@ function stop() {
 
 module.exports = {
   scanReposCached,
+  discoverGitRepos,
+  cancelDiscoverRepos,
   collectCommits,
   getRepoInfo,
   recentCommits,
