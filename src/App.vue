@@ -35,7 +35,7 @@
           <LeaveView v-else-if="view === 'leave'" ref="leaveView" key="leave" />
           <DeployView v-else-if="view === 'deploy'" key="deploy" @navigate="navigate" />
           <ChromeNavigationView v-else-if="view === 'navigation'" key="navigation" />
-          <SettingsView v-else key="settings" :initial-section="settingsSection" />
+          <SettingsView v-else key="settings" :initial-section="settingsSection" @navigate="navigate" />
         </transition>
       </main>
       <!-- 后台不可用：所有数据操作都无法执行，必须给出可读原因与重试/退出入口，
@@ -100,7 +100,7 @@ function selectSidebarView(target) {
 }
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''
 const changelogVisible = ref(false)
-const settingsSection = ref('ai')
+const settingsSection = ref('guide')
 const editorVisible = ref(false)
 const editorSaving = ref(false)
 const editingProject = ref(null)
@@ -200,7 +200,17 @@ function navigate(target) {
     }
     target = target.target
   }
-  if (target === 'settings') settingsSection.value = 'ai'
+  if (target === 'settings') settingsSection.value = 'guide'
+  if (target === 'settings-ai') {
+    settingsSection.value = 'ai'
+    view.value = 'settings'
+    return
+  }
+  if (target === 'settings-identity') {
+    settingsSection.value = 'identity'
+    view.value = 'settings'
+    return
+  }
   if (target === 'activity-sources') {
     settingsSection.value = 'git'
     view.value = 'settings'

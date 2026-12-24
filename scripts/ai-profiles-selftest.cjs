@@ -99,7 +99,7 @@ try {
     const sandbox = {
       state, console, crypto: require('node:crypto'), setTimeout, clearTimeout,
       ref: value => ({ value }), computed: get => ({ get value() { return get() } }),
-      onMounted() {}, onBeforeUnmount() {}, defineEmits() {},
+      onMounted() {}, onBeforeUnmount() {}, watch() {}, defineEmits() {},
       defineProps: () => ({ initialSection: 'ai' }),
       useTopbarReady() {}, useProjects: () => ({ loadProjects() {} }), toPlain: plain,
       ElMessage: { error() {}, success() {} }, ElMessageBox: { confirm: async () => true },

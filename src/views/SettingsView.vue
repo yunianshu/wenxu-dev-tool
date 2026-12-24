@@ -18,7 +18,42 @@
       type="warning" :closable="false" show-icon
     />
 
+    <!-- 快速开始：新用户配置总览与常见问题 -->
+    <div v-show="activeSection === 'guide'" class="settings-guide">
+      <SetupChecklist
+        title="配置设置引导"
+        subtitle="把工具发给同事或新电脑使用时，按下方清单逐项确认即可上手；标注「可选」的功能不用时可以跳过。"
+        @action="handleSetupAction"
+      />
+      <el-card shadow="never" class="card guide-faq-card">
+        <template #header>
+          <div class="card-header"><span>常见问题速查</span></div>
+        </template>
+        <dl class="guide-faq-list">
+          <div>
+            <dt>1. 刚打开看不到任何项目怎么办？</dt>
+            <dd>先到「Git 活动」添加存放代码的根目录（如 <code>D:\Projects</code>），扫描完成后点击仓库右侧「转换为项目」；也可以直接在侧栏「项目」新建。</dd>
+          </div>
+          <div>
+            <dt>2. 密钥和密码保存在哪里？安全吗？</dt>
+            <dd>所有项目资料、配置和凭据都保存在本机；API Key、禅道密码、汉印密码会写入系统凭据库，不会上传到任何第三方服务器。</dd>
+          </div>
+          <div>
+            <dt>3. 一键填报一定要同时配汉印和禅道吗？</dt>
+            <dd>不需要。平时用哪个平台就只配哪个；配好后点击「测试连接」确认登录成功，再去侧栏「一键填报」绑定对应任务即可。</dd>
+          </div>
+          <div>
+            <dt>4. 不确定 AI 接口地址或公司内网地址填什么？</dt>
+            <dd>AI 服务可直接从「服务商」下拉选择 DeepSeek、OpenAI、通义千问或本地 Ollama；内网平台地址、所属公司等信息可向团队负责人获取。</dd>
+          </div>
+        </dl>
+      </el-card>
+    </div>
+
     <!-- Git 活动源：作为工作台入口的直接落点，优先于扫描配置展示 -->
+    <div v-show="activeSection === 'git'" class="guide-strip">
+      <strong>配置步骤：</strong>先在下方添加存放代码的根目录 → 自动扫描发现 Git 仓库 → 点击右侧「转换为项目」加入工作台。
+    </div>
     <el-card v-show="activeSection === 'git'" shadow="never" class="card settings-repo-card">
       <template #header>
         <div class="card-header">
@@ -36,7 +71,11 @@
           <template #empty>
             <div class="table-empty">
               <el-icon><FolderOpened /></el-icon>
-              <p>暂无活动源</p>
+              <p v-if="!state.config.roots.length">还没添加扫描根目录，添加后会自动发现本机 Git 仓库</p>
+              <p v-else>暂无活动源，请点击右上角「重新扫描」或检查排除目录</p>
+              <el-button v-if="!state.config.roots.length" type="primary" plain size="small" @click="browseRoot">
+                <el-icon style="margin-right: 4px"><Folder /></el-icon>选择代码目录
+              </el-button>
             </div>
           </template>
           <el-table-column label="活动源" min-width="200" show-overflow-tooltip>
@@ -133,8 +172,16 @@
     <!-- 本人身份 -->
     <el-card v-show="activeSection === 'identity'" shadow="never" class="card">
       <template #header>
-        <div class="card-header"><span>本人身份</span></div>
+        <div class="card-header">
+          <span>本人身份</span>
+          <el-button size="small" plain :loading="readingLocalIdentity" @click="importLocalIdentity">
+            <el-icon style="margin-right: 4px"><User /></el-icon>读取本机 Git 身份
+          </el-button>
+        </div>
       </template>
+      <p class="section-guide-note">
+        用于从 Git 提交记录中筛选出「你自己的提交」（生成日报、一键填报时用到）。建议填写与 <code>git config user.name / user.email</code> 一致的信息；若你在不同仓库使用多个邮箱，可全部添加。
+      </p>
       <div class="identity-manager">
         <el-tag
           v-for="(id, i) in (state.config.identities || [])"
@@ -158,6 +205,9 @@
       <template #header>
         <div class="card-header"><span>AI 服务</span></div>
       </template>
+      <p class="section-guide-note">
+        <strong>配置步骤：</strong>1. 选择「服务商」（或自定义接口地址） → 2. 填写 API Key → 3. 点击「获取模型」 → 4. 点「测试连接」确认通过后「保存配置」。不使用 AI 能力时可留空跳过。
+      </p>
       <div class="ai-manager" :inert="profileBusy">
         <div class="ai-form">
           <div class="ai-row">
@@ -230,6 +280,9 @@
       </div>
     </el-card>
 
+    <div v-show="activeSection === 'fill'" class="guide-strip">
+      <strong>按需配置：</strong>使用哪个平台就填哪个账号，不确定平台地址或所属公司时联系团队负责人。填写后建议先点「测试连接」验证登录，再点击「保存配置」。配置完成后，前往侧栏「一键填报」关联项目与任务。
+    </div>
     <section v-show="activeSection === 'fill'" class="workspace-panel default-fill-mode">
       <strong>默认填报方式</strong>
       <el-select :model-value="state.config.defaultFillMode" :disabled="savingFillMode" aria-label="默认填报方式" @change="saveDefaultFillMode">
@@ -408,7 +461,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { state } from '../store'
 import { useTopbarReady } from '../composables/useTopbarReady'
@@ -416,6 +469,7 @@ import { useProjects } from '../composables/useProjects'
 import { toPlain } from '../utils/ipc'
 import { shortPath, pathKey } from '../utils/path'
 import TerminalFontSettings from '../components/TerminalFontSettings.vue'
+import SetupChecklist from '../components/SetupChecklist.vue'
 import { applyTheme } from '../utils/ui-prefs'
 
 const topbarReady = useTopbarReady()
@@ -431,11 +485,12 @@ async function changeTheme(value) {
   }
 }
 
+const emit = defineEmits(['navigate'])
 const props = defineProps({
   initialSection: {
     type: String,
     default: 'ai',
-    validator: (value) => ['ai', 'git', 'identity', 'fill', 'ui', 'about'].includes(value),
+    validator: (value) => ['guide', 'ai', 'git', 'identity', 'fill', 'ui', 'about'].includes(value),
   },
 })
 const { loadProjects } = useProjects()
@@ -464,6 +519,7 @@ async function saveCloseAction(value) {
 }
 
 const SETTING_SECTIONS = [
+  { label: '快速开始', value: 'guide' },
   { label: 'AI 服务', value: 'ai' },
   { label: 'Git 活动', value: 'git' },
   { label: '个人身份', value: 'identity' },
@@ -472,7 +528,18 @@ const SETTING_SECTIONS = [
   { label: '应用信息', value: 'about' },
 ]
 const activeSection = ref(props.initialSection)
+watch(() => props.initialSection, (val) => {
+  if (val) activeSection.value = val
+})
+function handleSetupAction(item) {
+  if (item?.target?.section) {
+    activeSection.value = item.target.section
+  } else if (item?.target?.view) {
+    emit('navigate', item.target.view)
+  }
+}
 const savingFillMode = ref(false)
+const readingLocalIdentity = ref(false)
 
 async function saveDefaultFillMode(value) {
   if (savingFillMode.value || value === state.config.defaultFillMode) return
@@ -945,6 +1012,31 @@ function removeIdentity(i) {
   state.config.identities.splice(i, 1)
   saveConfig()
 }
+async function importLocalIdentity() {
+  if (readingLocalIdentity.value) return
+  readingLocalIdentity.value = true
+  try {
+    const id = await window.gitReport.getIdentity?.()
+    const name = String(id?.name || '').trim()
+    const email = String(id?.email || '').trim()
+    if (!name && !email) {
+      ElMessage.warning('未读取到本机 Git 身份，请手动填写或先执行 git config --global user.name / user.email')
+      return
+    }
+    if (!state.config.identities) state.config.identities = []
+    if (state.config.identities.some((item) => item.name === name && item.email === email)) {
+      ElMessage.info(`本机 Git 身份「${name || email}」已存在`)
+      return
+    }
+    state.config.identities.push({ name, email })
+    saveConfig()
+    ElMessage.success(`已添加本机 Git 身份：${name || '未命名'} <${email}>`)
+  } catch (e) {
+    ElMessage.error(`读取本机 Git 身份失败：${e?.message || e}`)
+  } finally {
+    readingLocalIdentity.value = false
+  }
+}
 
 async function doScan() {
   if (!state.config.roots.length) {
@@ -972,4 +1064,44 @@ async function doScan() {
 <style scoped>
 .default-fill-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 20px var(--page-gutter); border: 0; font-size: 13px; }
 .default-fill-mode .el-select { width: 216px; }
+.settings-guide { display: flex; flex-direction: column; gap: 16px; max-width: 920px; }
+.guide-strip {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 26%, var(--line));
+  background: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 7%, transparent);
+  color: var(--brand-text);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.section-guide-note {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+.section-guide-note code,
+.guide-faq-list code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--el-fill-color);
+  font-size: 12px;
+}
+.guide-faq-list {
+  margin: 0;
+  display: grid;
+  gap: 14px;
+}
+.guide-faq-list dt {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-text);
+  margin-bottom: 4px;
+}
+.guide-faq-list dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
 </style>

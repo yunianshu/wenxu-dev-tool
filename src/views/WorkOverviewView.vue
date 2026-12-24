@@ -33,7 +33,13 @@
       </template>
       <section v-else class="empty-shelf">
         <h2>先建立项目，再按需接入能力</h2>
-        <p>在侧栏「项目」中点击「新建项目」，填写名称即可加入书架。</p>
+        <p>在侧栏「项目」中点击「新建项目」，填写名称即可加入书架；也可以先按下方清单完成基础配置。</p>
+        <SetupChecklist
+          compact
+          title="新用户配置引导"
+          subtitle="点击对应步骤可直接前往配置，无需逐项翻找菜单。"
+          @action="onSetupAction"
+        />
       </section>
     </div>
 
@@ -48,6 +54,7 @@ import { useWorkOverview } from '../composables/useWorkOverview'
 import { projectStatusLabel } from '../utils/project-context'
 import ProjectBookshelf from '../components/ProjectBookshelf.vue'
 import BookshelfReleases from '../components/BookshelfReleases.vue'
+import SetupChecklist from '../components/SetupChecklist.vue'
 
 const emit = defineEmits(['navigate', 'edit-project'])
 const { currentProject } = useProjects()
@@ -60,6 +67,9 @@ function retry() {
 }
 function go(target, targetId) {
   emit('navigate', { target, projectId: currentProject.value.id, targetId })
+}
+function onSetupAction(item) {
+  if (item?.target?.view) emit('navigate', item.target.view)
 }
 </script>
 
