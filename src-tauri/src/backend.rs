@@ -38,6 +38,8 @@ pub struct Backend {
     sequence: AtomicU64,
     child: Arc<Mutex<Child>>,
     quitting: AtomicBool,
+    /// 自动更新主动停止后台期间忽略 Node 收到 shutdown 后回发的 quit，避免在拉起安装器前 process::exit。
+    updating: AtomicBool,
     /// 后台是否仍在运行：读线程结束（管道关闭）或看门狗发现进程退出时置否。
     /// 关窗会把决定权交给后台（询问/最小化/退出三种偏好），后台不在时不能再拦关闭。
     alive: Arc<AtomicBool>,
@@ -156,6 +158,7 @@ impl Backend {
             sequence: AtomicU64::new(0),
             child,
             quitting: AtomicBool::new(false),
+            updating: AtomicBool::new(false),
             alive,
         })
     }
@@ -203,8 +206,13 @@ impl Backend {
 
     /// 自动更新等外部安装场景：绕过关窗询问并停止 Node 后台，释放安装目录文件锁。
     pub fn shutdown_for_quit(&self) {
+        self.updating.store(true, Ordering::Relaxed);
         self.allow_quit();
         self.stop();
+    }
+
+    pub fn is_updating(&self) -> bool {
+        self.updating.load(Ordering::Relaxed)
     }
 
     fn allow_quit(&self) {
@@ -220,6 +228,9 @@ fn handle_host(app: &tauri::AppHandle, message: &Value) {
     let payload = message.get("payload").cloned().unwrap_or(Value::Null);
     if action == "quit" {
         if let Some(backend) = app.try_state::<Backend>() {
+            if backend.is_updating() {
+                return;
+            }
             backend.allow_quit();
             backend.stop();
         }
