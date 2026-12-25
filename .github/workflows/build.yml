@@ -23,6 +23,10 @@ on:
         description: '指定 checkout 的分支或提交 SHA（混合发布锁定发布提交用）'
         type: string
         required: false
+      macos_runner:
+        description: 'macOS 构建 runner 标签（留空用 macos-latest，排队拥堵时可指定 macos-14 等）'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -34,7 +38,7 @@ jobs:
       matrix:
         name: ${{ fromJSON(inputs.appimage_release_tag && '["linux"]' || (inputs.skip_windows_build && '["mac","linux"]' || '["windows","mac","linux"]')) }}
     name: 构建 ${{ matrix.name }}
-    runs-on: ${{ matrix.name == 'linux' && 'ubuntu-22.04' || matrix.name == 'mac' && 'macos-latest' || 'windows-latest' }}
+    runs-on: ${{ matrix.name == 'linux' && 'ubuntu-22.04' || matrix.name == 'mac' && (inputs.macos_runner || 'macos-latest') || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

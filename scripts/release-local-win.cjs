@@ -215,11 +215,11 @@ async function main() {
 
   logLine(`[release-local-win] 触发 GitHub Actions 只构建 macOS / Linux 并汇总发布…`)
   const since = new Date(Date.now() - 5000).toISOString()
+  const dispatchInputs = { skip_windows_build: 'true', appimage_release_tag: '', release_tag: tag, build_ref: headSha }
+  const macRunner = opt('--mac-runner')
+  if (macRunner) dispatchInputs.macos_runner = macRunner
   await api.request('POST', '/actions/workflows/build.yml/dispatches', {
-    jsonBody: {
-      ref: branch,
-      inputs: { skip_windows_build: 'true', appimage_release_tag: '', release_tag: tag, build_ref: headSha },
-    },
+    jsonBody: { ref: branch, inputs: dispatchInputs },
   })
 
   let run = null
