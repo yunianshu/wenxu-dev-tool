@@ -60,11 +60,22 @@ function makeApi(repo, token) {
       headers['Content-Type'] = contentType || 'application/octet-stream'
       body = binBody
     }
-    const res = await fetch(url.startsWith('http') ? url : `${base}${url}`, { method, headers, body })
-    if (res.status === 204) return null
-    const text = await res.text()
-    if (!res.ok) throw new Error(`${method} ${url} 失败 HTTP ${res.status}：${text.slice(0, 300)}`)
-    try { return JSON.parse(text) } catch { return text }
+    let lastErr = null
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetch(url.startsWith('http') ? url : `${base}${url}`, { method, headers, body })
+        if (res.status === 204) return null
+        const text = await res.text()
+        if (!res.ok) throw new Error(`${method} ${url} 失败 HTTP ${res.status}：${text.slice(0, 300)}`)
+        try { return JSON.parse(text) } catch { return text }
+      } catch (err) {
+        lastErr = err
+        // 网络瞬断（fetch failed）自动重试；明确的 HTTP 4xx 错误不重试直接抛出
+        if (/HTTP \d{3}/.test(err.message || '')) throw err
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+    }
+    throw lastErr
   }
 
   return {
