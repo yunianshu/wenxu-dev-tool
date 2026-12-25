@@ -104,13 +104,14 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # 必须先 checkout 再下载产物：checkout 会清空工作区，放在后面会删掉已下载的 release-files
+      - uses: actions/checkout@v4
+        if: '!inputs.appimage_release_tag'
       - uses: actions/download-artifact@v4
         with:
           pattern: ${{ inputs.appimage_release_tag && 'personnel-plm-appimage' || 'personnel-plm-*' }}
           path: release-files
           merge-multiple: true
-      - uses: actions/checkout@v4
-        if: '!inputs.appimage_release_tag'
       - name: 生成 updater latest.json
         if: '!inputs.appimage_release_tag'
         env:
