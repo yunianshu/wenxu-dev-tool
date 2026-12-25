@@ -17,6 +17,10 @@ const { execFileSync, spawnSync } = require('child_process')
 const ROOT = path.resolve(__dirname, '..')
 const DEFAULT_REPO = 'yunianshu/wenxu-dev-tool'
 
+function logLine(msg) {
+  console.log(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`)
+}
+
 function normalizeReleaseTag(input) {
   const raw = String(input || '').trim()
   const version = raw.startsWith('v') ? raw.slice(1) : raw
@@ -114,10 +118,10 @@ async function main() {
   const pwdFile = path.join(keyDir, 'personnel-plm-updater.password')
   if (!fs.existsSync(keyFile) || !fs.existsSync(pwdFile)) throw new Error(`缺少本机签名密钥文件：${keyDir} 下需有私钥与密码文件`)
 
-  console.log(`[release-local-win] 版本 ${tag}，分支 ${branch}，HEAD ${headSha.slice(0, 7)}，仓库 ${repo}`)
-  if (remoteTagSha) console.log(`[release-local-win] 远端已有 tag ${tag} -> ${remoteTagSha.slice(0, 7)}`)
+  logLine(`[release-local-win] 版本 ${tag}，分支 ${branch}，HEAD ${headSha.slice(0, 7)}，仓库 ${repo}`)
+  if (remoteTagSha) logLine(`[release-local-win] 远端已有 tag ${tag} -> ${remoteTagSha.slice(0, 7)}`)
   if (dryRun) {
-    console.log('[release-local-win] dry-run 检查通过，未执行打包与上传。')
+    logLine('[release-local-win] dry-run 检查通过，未执行打包与上传。')
     return
   }
 
@@ -129,7 +133,7 @@ async function main() {
   if (!noBuild) {
     const cargoBin = path.join(os.homedir(), '.cargo', 'bin')
     const tauriCli = path.join(ROOT, 'node_modules/@tauri-apps/cli/tauri.js')
-    console.log('[release-local-win] 本机编译签名 Windows NSIS 安装包…')
+    logLine('[release-local-win] 本机编译签名 Windows NSIS 安装包…')
     const r = spawnSync(process.execPath, [tauriCli, 'build', '--bundles', 'nsis'], {
       cwd: ROOT,
       stdio: 'inherit',
@@ -162,7 +166,7 @@ async function main() {
 
   let release = existing
   if (!release) {
-    console.log(`[release-local-win] 创建草稿 Release（tag ${tag} 指向提交 ${headSha.slice(0, 7)}）…`)
+    logLine(`[release-local-win] 创建草稿 Release（tag ${tag} 指向提交 ${headSha.slice(0, 7)}）…`)
     release = await api.request('POST', '/releases', {
       jsonBody: { tag_name: tag, target_commitish: headSha, name: tag, draft: true },
     })
@@ -176,11 +180,11 @@ async function main() {
       await api.request('DELETE', `/releases/assets/${item.id}`)
     }
   }
-  console.log(`[release-local-win] 上传 ${ghExeName}（${(exeBuf.length / 1048576).toFixed(1)} MB）与签名…`)
+  logLine(`[release-local-win] 上传 ${ghExeName}（${(exeBuf.length / 1048576).toFixed(1)} MB）与签名…`)
   await api.uploadAsset(release.id, ghExeName, exeBuf)
   await api.uploadAsset(release.id, ghSigName, sigBuf)
 
-  console.log(`[release-local-win] 触发 GitHub Actions 只构建 macOS / Linux 并汇总发布…`)
+  logLine(`[release-local-win] 触发 GitHub Actions 只构建 macOS / Linux 并汇总发布…`)
   const since = new Date(Date.now() - 5000).toISOString()
   await api.request('POST', '/actions/workflows/build.yml/dispatches', {
     jsonBody: {
@@ -196,10 +200,10 @@ async function main() {
     run = (runs.workflow_runs || []).find((r) => r.head_branch === tag && r.created_at >= since)
   }
   if (!run) throw new Error('已触发 workflow_dispatch，但未在列表中找到新任务，请前往 Actions 页面查看')
-  console.log(`[release-local-win] CI 任务已启动：${run.html_url}`)
+  logLine(`[release-local-win] CI 任务已启动：${run.html_url}`)
 
   if (!wait) {
-    console.log(`[release-local-win] 已后台运行；如需盯到发布完成可加 --wait 重新调用监控。`)
+    logLine(`[release-local-win] 已后台运行；如需盯到发布完成可加 --wait 重新调用监控。`)
     return
   }
 
@@ -207,17 +211,17 @@ async function main() {
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 30000))
     const current = await api.request('GET', `/actions/runs/${run.id}`)
-    console.log(`[release-local-win] ${new Date().toLocaleTimeString()} ${current.status} ${current.conclusion || ''}`)
+    logLine(`[release-local-win] ${new Date().toLocaleTimeString()} ${current.status} ${current.conclusion || ''}`)
     if (current.status === 'completed') {
       if (current.conclusion !== 'success') {
         const jobs = await api.request('GET', `/actions/runs/${run.id}/jobs?per_page=10`)
-        for (const j of jobs.jobs || []) console.log(`  ${j.name}: ${j.conclusion}`)
+        for (const j of jobs.jobs || []) logLine(`  ${j.name}: ${j.conclusion}`)
         throw new Error(`云端构建/发布未成功：${current.conclusion}`)
       }
       const finalRelease = await findExistingRelease(api, tag)
       const hasLatest = (finalRelease?.assets || []).some((a) => a.name === 'latest.json')
       if (!finalRelease || finalRelease.draft || !hasLatest) throw new Error('任务成功但 Release 未正式发布或缺 latest.json')
-      console.log(`[release-local-win] 发布完成：${finalRelease.html_url}`)
+      logLine(`[release-local-win] 发布完成：${finalRelease.html_url}`)
       return
     }
   }
