@@ -94,8 +94,13 @@ try {
     const plain = value => JSON.parse(JSON.stringify(value))
     let failSave = false
     let rejectProfileId = ''
-    const script = fs.readFileSync(path.resolve(__dirname, '../src/views/SettingsView.vue'), 'utf8')
-      .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*\r?\n/gm, '')
+    // 设置页的各块逻辑在 composable 里（函数体逐字未变）：这些模块同样去掉 import，与页面脚本放进同一个上下文求值
+    const strip = source => source.replace(/^import .*\r?\n/gm, '').replace(/^export /gm, '')
+    const view = fs.readFileSync(path.resolve(__dirname, '../src/views/SettingsView.vue'), 'utf8').match(/<script setup>([\s\S]*?)<\/script>/)[1]
+    const script = [
+      'utils/config-secrets.js', 'composables/useConfigSave.js', 'composables/useAiSettings.js',
+      'composables/useFillAccountTest.js', 'composables/useActivitySources.js', 'composables/useIdentities.js',
+    ].map(file => strip(fs.readFileSync(path.resolve(__dirname, '../src', file), 'utf8'))).concat(strip(view)).join('\n')
     const sandbox = {
       state, console, crypto: require('node:crypto'), setTimeout, clearTimeout,
       ref: value => ({ value }), computed: get => ({ get value() { return get() } }),

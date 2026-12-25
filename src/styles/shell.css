@@ -1,0 +1,236 @@
+/* 应用骨架：侧栏收起展开、顶栏、内容区与沉浸模式。由 styles.css 按序 @import，文件之间的先后即级联顺序，不要调换。 */
+/* ==================================================
+   Personnel PLM · 新应用骨架
+   ================================================== */
+.app-shell {
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--brand-bg);
+}
+/* 侧栏收起/展开的宽度过渡：只在外壳就绪后开启（is-sidebar-animatable），
+   否则启动时从磁盘恢复收起状态会连带播一次滑出动画 */
+.app-shell.is-sidebar-animatable { transition: grid-template-columns 240ms cubic-bezier(.4, 0, .2, 1); }
+.app-sidebar {
+  min-width: 0;
+  background: var(--surface-subtle);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  color: var(--brand-text);
+}
+.brand-block {
+  height: var(--topbar-height);
+  /* 右内边距比左侧小：右侧是收起按钮（自身带 8px 圆角留白），18px 会显得按钮离边太远 */
+  padding: 0 12px 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border-bottom: 1px solid var(--line);
+}
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: block;
+  object-fit: contain;
+}
+/* 品牌文案占据剩余宽度并可截断：窄窗口下先压缩文字，收起按钮不被挤出侧栏 */
+.brand-text { flex: 1; min-width: 0; }
+.brand-name, .brand-subtitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.brand-name { font-size: 14px; line-height: 1.3; font-weight: 700; letter-spacing: .01em; }
+.brand-subtitle { margin-top: 2px; color: var(--brand-text-sub); font-size: 12px; }
+/* 侧栏收起/展开按钮（28px = 设计系统里的小控件尺寸） */
+.sidebar-toggle {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--brand-text-sub);
+  font-size: 16px; /* el-icon 尺寸跟随字号 */
+  cursor: pointer;
+}
+.sidebar-toggle:hover { background: var(--line-soft); color: var(--ink-soft); }
+.sidebar-toggle:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
+.app-menu {
+  flex: 1;
+  padding: 12px 10px;
+  border-right: 0 !important;
+  background: transparent !important;
+  overflow-y: auto;
+}
+.app-menu .el-menu-item-group__title {
+  padding: 14px 10px 6px !important;
+  color: var(--brand-text-sub);
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.app-menu .el-menu-item {
+  height: 42px;
+  margin: 2px 0;
+  padding: 0 12px !important;
+  border-radius: var(--radius-md);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+.app-menu .el-menu-item .el-icon { font-size: 17px; }
+.app-menu .el-menu-item:hover { background: var(--line-soft); }
+.app-menu .el-menu-item.is-active {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  font-weight: 650;
+}
+.app-menu .el-menu-item .nav-ico { position: relative; }
+/* 后台任务进行中：菜单图标换成转圈，用强调色让它在一排图标里一眼能认出来 */
+.app-menu .el-menu-item .nav-ico.is-loading { color: var(--brand-accent); }
+
+/* ---------- 侧栏收起：只留图标（216px → 64px） ---------- */
+/* 这条必须排在上面的 .app-shell.is-immersive 之前：两者特异性相同，
+   全屏时侧栏本就整体隐藏，宽度要归沉浸全屏那条管 */
+.app-shell.is-sidebar-collapsed { grid-template-columns: var(--sidebar-collapsed-width) minmax(0, 1fr); }
+/* 折叠文字与布局的连续过渡由 desktop-v2.css 统一控制。 */
+.shell-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.app-topbar {
+  height: var(--topbar-height);
+  flex-shrink: 0;
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag; /* 无边框窗口：顶栏空白处可拖拽移动/双击最大化 */
+}
+/* 顶栏整条（含中间插槽的空白、页标题文字）都是窗口拖拽区，只有要点的控件退出拖拽区。
+   app-region 会继承给后代：给容器设 no-drag 就会连带整片区域拖不动窗口。
+   反面教材是 .topbar-slot —— 它 flex: 1 占满顶栏中段，曾经整条设 no-drag，
+   结果顶栏能拖的只剩左右两条 28px 内边距，窗口几乎拖不动。 */
+.app-topbar :is(
+  button, a, input, select, textarea, label,
+  [tabindex], [role="button"], [role="combobox"], [role="textbox"],
+  .el-select, .el-dropdown, .el-input, .el-date-editor,
+  .el-switch, .el-checkbox, .el-radio-group
+) { -webkit-app-region: no-drag; }
+.project-switcher { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* margin-left:auto：隐藏左侧项目切换器后（space-between 对唯一子元素失效）仍固定右侧 */
+.win-controls { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: -14px; -webkit-app-region: no-drag; }
+.win-btn {
+  width: 44px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.win-btn:hover { background: var(--line); color: var(--brand-text); }
+.win-btn-close:hover { background: #e81123; color: #fff; }
+.win-btn:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: -2px; }
+/* 终端视图的原生窗口顶栏接续深色工作区，保留窗口拖拽与控制按钮。 */
+.app-topbar--terminal {
+  height: 58px;
+  padding-left: 16px;
+  background: #171c23;
+  border-bottom-color: #303842;
+}
+.app-topbar--terminal .topbar-slot { scrollbar-color: #3b4652 transparent; }
+.app-topbar--terminal .win-btn { color: #a8b3c0; }
+.app-topbar--terminal .win-btn:hover { background: #303842; color: #fff; }
+.app-topbar--terminal .win-btn-close:hover { background: #e81123; color: #fff; }
+.terminal-menu-popper.el-popper {
+  background: #242d37;
+  border-color: #3d4854;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .3);
+}
+.terminal-menu-popper .el-popper__arrow::before { background: #242d37; border-color: #3d4854; }
+.terminal-menu-popper .el-dropdown-menu { background: transparent; }
+.terminal-menu-popper .el-dropdown-menu__item { color: #d7e0e8; }
+.terminal-menu-popper .el-dropdown-menu__item:not(.is-disabled):hover,
+.terminal-menu-popper .el-dropdown-menu__item:not(.is-disabled):focus { background: #31514e; color: #fff; }
+.terminal-menu-popper .el-dropdown-menu__item.is-disabled { color: #788592; }
+.topbar-label { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.project-select { width: 230px; }
+.project-select .el-select__wrapper { box-shadow: none !important; background: var(--surface-subtle); }
+/* 工具页标题栏：由页面 Teleport 进顶栏（如终端工作台）。
+   插槽只是布局容器、不是控件，所以**保持可拖拽**：它 flex: 1 占满顶栏中段，
+   一旦整条设成 no-drag，顶栏中间这一大片空白就再也拖不动窗口；
+   里面的按钮/下拉由上面 .app-topbar 那条控件规则退出拖拽区。 */
+.topbar-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  /* 只允许横向滚动：overflow-x: auto 会把另一轴也变成 auto，
+     插槽内容比容器高 1px（行框基线差异）就会冒出一条垂直滚动条 */
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.topbar-slot::-webkit-scrollbar { height: 4px; }
+.topbar-slot > * { flex-shrink: 0; }
+.topbar-page { display: flex; align-items: center; gap: 18px; min-width: 0; }
+/* 标题 + 项目下拉合成一组（读作「部署 · 自测项目 1」），与后面的操作按钮拉开距离 */
+.topbar-title-group { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; }
+.topbar-page-title {
+  margin: 0;
+  color: var(--brand-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+}
+/* 项目下拉：贴着标题、无边框，视觉上就是标题的一部分（替代原先独立的「当前项目」块） */
+.topbar-project-select { width: 168px; }
+.topbar-project-select .el-select__wrapper {
+  box-shadow: none !important;
+  background: transparent;
+  padding-left: 2px;
+  padding-right: 4px;
+}
+.content-area { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 24px 32px 32px; }
+/* 内嵌终端视图自带留白与滚动，内容区不再叠加 padding/scroll */
+.content-area--flush { padding: 0; overflow: hidden; }
+/* 沉浸全屏：侧栏/顶栏已隐藏，内容区独占整窗 */
+.app-shell.is-immersive { grid-template-columns: minmax(0, 1fr); }
+.page { width: 100%; max-width: 1480px; min-height: 100%; margin: 0 auto; }
+.page-header {
+  min-height: 62px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+}
+.page-heading { min-width: 0; }
+.page-heading h1 { margin: 0; color: var(--brand-text); font-size: 26px; line-height: 1.25; letter-spacing: -.02em; }
+.page-heading p { max-width: 720px; margin: 7px 0 0; color: var(--text-muted); font-size: 14px; }
+.page-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.workspace-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.section-heading h2, .section-heading h3 { margin: 0; color: var(--brand-text); font-size: 16px; }
+.section-note { color: var(--brand-text-sub); font-size: 13px; }
+.quiet-empty { margin: 0; color: var(--brand-text-sub); font-size: 14px; }

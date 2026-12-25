@@ -381,7 +381,11 @@ node scripts/prune-releases.cjs            # 执行：保留 package.json 当前
 
 ```
 ├── electron/              # 主进程
-│   ├── main.js            #   入口 + IPC
+│   ├── main.js            #   入口：数据目录与单实例、就绪后的装配（窗口 / 托盘 / IPC / 冒烟钩子）
+│   ├── main-window.js     #   主窗口与托盘：创建、关闭行为、向渲染层广播；窗口控制 / 文件选择 / 剪贴板 IPC
+│   ├── git-activity.js    #   Git 活动源 IPC、启动预热（扫描 + 预收集今日提交）、git 工作进程事件转发
+│   ├── ipc/               #   各功能 IPC，按通道前缀分文件（config / report / ai / projects / terminal / deploy / leave / fill）
+│   ├── smoke-hooks.js     #   冒烟自动化钩子（SMOKE_* 环境变量，未设置时不做任何事）
 │   ├── preload.js         #   contextBridge 安全桥接
 │   ├── project-service.js #   通用项目 CRUD（名称/目录/状态/标签/备注，凭据脱敏）
 │   ├── extensions-service.js # 四平台技能/插件扫描与启停（Claude Code/Codex/Kimi CLI/Zcode）
@@ -393,12 +397,16 @@ node scripts/prune-releases.cjs            # 执行：保留 package.json 当前
 │   ├── report-history.js  #   报告历史
 │   ├── zentao-service.js  #   禅道客户端（登录/我的任务/工时写入）
 │   ├── hanprint-service.js #  汉印工时平台客户端（登录/任务字典/占比提交）
-│   ├── fill-service.js    #   一键填报（提交收集/工时计算/项目绑定/双平台条目构造）
+│   ├── fill-service.js    #   一键填报入口（聚合转发）；实现按职责分在 fill-*.js（工时计算 / 提交收集 / 项目绑定 / 汉印条目 / 计划 / 提交 / 留痕 / 工时记录）
 │   ├── store.js           #   userData 配置持久化 + safeStorage 加密
 │   └── deploy/            #   OneDeploy 一键部署模块
-│       ├── deploy-service.js    #   发布编排（9 阶段 + 日志流 + 取消）
+│       ├── deploy-service.js    #   发布编排入口（聚合转发，9 阶段 + 日志流 + 取消）；各阶段实现在同目录：
+│       │       deploy-run（发布主流程）· deploy-runner / deploy-events（任务登记、互斥排队、事件发射）
+│       │       deploy-config · deploy-script · local-build · local-command（配置解析、服务器脚本协议、本机构建与命令执行）
+│       │       remote-session · database-ops · db-backup · rollback（SSH 会话、数据库操作、备份恢复、回滚）
+│       │       promote · promote-inspect · promote-database（环境同步：测试 → 正式）
 │       ├── deploy-projects.js   #   部署项目配置兼容层（凭据加密）
-│       ├── ai-deploy.js         #   AI 部署助手（体检 / 已有部署识别 / 方案 / 生成部署文件）
+│       ├── ai-deploy.js         #   AI 部署助手入口（聚合转发）；本地 / 服务器体检、已有部署识别、方案、提示词、诊断、文件生成分在 ai-deploy-*.js
 │       ├── ssh-service.js       #   SSH/SFTP（ssh2）
 │       ├── packager.js          #   ZIP 打包 + 忽略规则 + SHA256
 │       ├── version-detector.js  #   版本号识别
@@ -409,10 +417,17 @@ node scripts/prune-releases.cjs            # 执行：保留 package.json 当前
 ├── src/                   # 渲染进程（Vue 3）
 │   ├── views/             #   知识库 / 项目 / DeepSeek Harness / 终端工作台 / 一键填报 / 部署 / 扩展管理 / 设置
 │   ├── components/        #   导航、页头、项目编辑、对话面板、图表等
-│   ├── composables/       #   项目加载与当前项目选择
-│   └── utils/             #   项目上下文 / AI 上下文 / 报告生成 / 日期
-└── scripts/               # 构建与部署辅助脚本（含 prepare-harness-runtime.cjs：打包前准备内置 Harness 运行时）
+│   ├── composables/       #   项目加载与当前项目选择；设置页、引导弹窗、一键填报按职责抽出的状态与逻辑（useConfigSave、useWizard*、useFill* 等）
+│   ├── styles.css         #   全局样式入口：按序 @import styles/ 下的分区文件（先后即级联顺序，不要调换）
+│   ├── styles/            #   base / pages-scan-report / pages-settings / polish / shell / pages / content-bands
+│   └── utils/             #   项目上下文 / AI 上下文 / 报告生成 / 日期 / 配置密钥保存约定（config-secrets，设置页与引导弹窗共用）
+└── scripts/               # 构建与部署辅助脚本（含 prepare-harness-runtime.cjs：打包前准备内置 Harness 运行时）；selftest-helpers/ 是多个自测共用的模块加载辅助
 ```
+
+体量过大的文件按职责做了拆分，对外接口不变：
+
+- 主进程的 `main.js`、`fill-service.js`、`deploy/deploy-service.js`、`deploy/ai-deploy.js` 现在只做入口与聚合转发，实现在同目录的子模块里（每个子模块的文件头写明职责）。外部只引用入口文件；改某个阶段的实现去对应子模块，不要把实现搬回入口。
+- 设置页、引导弹窗、一键填报页的状态与逻辑抽到了 `src/composables/`，页面文件只保留模板与装配；`src/styles.css` 只保留按序的 `@import`，规则在 `src/styles/` 的分区文件里。
 
 ## 数据存储
 

@@ -1,0 +1,126 @@
+/* 主题变量、全局基础、数字字体、侧边栏、主区与卡片。由 styles.css 按序 @import，文件之间的先后即级联顺序，不要调换。 */
+/* ==================================================
+   Personnel PLM · 业务组件基础样式（v2 语义主题与窗口规范见 desktop-v2.css）
+   白面 + 中性灰底 + 唯一主强调色 #0E7A6D
+   正文不小于 14px；辅助说明 13px；元信息 12px；主要点击区不小于 40px
+   ================================================== */
+:root {
+  --el-color-primary: #0e7a6d;
+  --el-color-primary-light-3: #56a299;
+  --el-color-primary-light-5: #86bcb6;
+  --el-color-primary-light-7: #b7d7d3;
+  --el-color-primary-light-8: #cfe4e2;
+  --el-color-primary-light-9: #e7f2f0;
+  --el-color-primary-dark-2: #0b6257;
+  --brand-accent: #0e7a6d;
+  --accent-strong: #0b6257;
+  --accent-soft: #e7f2f0;
+  --brand-bg: #f5f6f7;
+  --brand-card-border: #e8ebee;
+  --brand-text: #22282e;
+  --brand-text-sub: #8a9096;
+  --text-muted: #5f6a73;
+  --ink-soft: #3a424b;
+  /* 等宽字体只用于代码、路径与版本号；数据数字改用正文字体的等宽数位，
+     避免 Consolas 一类的斜杠零在大字号下变成难辨的 θ 形 */
+  --brand-mono: 'JetBrains Mono', 'SF Mono', Consolas, 'Courier New', monospace;
+  --surface: #ffffff;
+  --surface-subtle: #fafbfb;
+  --line: #e8ebee;
+  --line-soft: #f1f3f5;
+  --line-strong: #d8dde3;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --control-h: 36px;
+  --row-h: 40px;
+  --sidebar-width: 216px;
+  /* 侧栏收起后的宽度：只放图标（菜单项 44px + 两侧 10px 内边距），
+     与 el-menu--collapse 的默认宽度一致 */
+  --sidebar-collapsed-width: 64px;
+  --topbar-height: 64px;
+  /* 工具页（终端工作台 / DeepSeek Harness）的四边留白：两页共用同一个值，
+     四个方向必须一致，否则网格看起来会偏向一侧 */
+  --tool-page-gap: 20px;
+  --shadow-float: 0 16px 40px rgba(20, 30, 50, .10);
+  /* Element Plus 控件高度统一到 36px，配合菜单项 40px 保证点击区域达标 */
+  --el-component-size: 36px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 40px;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  background: var(--brand-bg);
+  color: var(--brand-text);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* 数据数字：正文字体的等宽数位（tabular-nums），始终左对齐、不参与等宽字体渲染 */
+.num-figures, .metric-item strong, .kpi-value, .el-statistic__number {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+.app { height: 100%; }
+
+/* ---------- 侧边栏：白色 + 细分隔线 ---------- */
+.aside {
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+.logo {
+  height: 56px;
+  line-height: 56px;
+  padding: 0 20px;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--brand-text);
+  letter-spacing: .02em;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.logo b { color: var(--brand-accent); }
+.menu {
+  flex: 1;
+  border-right: none;
+  padding: 10px 8px;
+  --el-menu-bg-color: transparent;
+}
+.menu .el-menu-item {
+  height: 40px;
+  line-height: 40px;
+  border-radius: var(--radius-md);
+  margin-bottom: 2px;
+  font-size: 14px;
+}
+.menu .el-menu-item.is-active {
+  background: var(--el-color-primary-light-9);
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+.menu .el-menu-item:not(.is-active):hover { background: var(--line-soft); }
+.aside-footer { padding: 14px; color: var(--brand-text-sub); font-size: 12px; text-align: center; }
+
+/* ---------- 主区 ---------- */
+.main { padding: 18px; overflow: auto; background: var(--brand-bg); }
+
+/* ---------- 卡片：白底 + 细边 + 轻投影 ---------- */
+.card {
+  margin-bottom: 14px;
+  background: var(--surface);
+  border: 1px solid var(--brand-card-border) !important;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 1px 2px rgba(20, 30, 50, .04);
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  color: var(--brand-text);
+}

@@ -3,7 +3,7 @@ const assert = require('assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const Module = require('module')
+const { compileWithStubs, REAL } = require('./selftest-helpers/compile-with-stubs.cjs')
 const { spawnSync } = require('child_process')
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-db-restore-'))
@@ -53,17 +53,13 @@ const ssh = {
     return { code: result.status, stdout: result.stdout, stderr: result.stderr }
   },
 }
-const filename = path.resolve(__dirname, '../electron/deploy/deploy-service.js')
-const mod = new Module(filename, module)
-mod.filename = filename; mod.paths = Module._nodeModulePaths(path.dirname(filename))
-mod.require = (name) => {
+// 部署实现拆成了同目录的多个模块（deploy-service.js 只做聚合转发），替身要同样套到这些子模块上
+const service = compileWithStubs('../electron/deploy/deploy-service.js', (name) => {
   if (name === './ssh-service') return ssh
   if (name === './deploy-projects') return { list: () => [project], getCredentials: () => ({}) }
   if (name === './history') return { writeLog: (_id, text) => { logRows.push(text); return '隔离日志' }, add: (record) => recordRows.push(record) }
-  return Module.prototype.require.call(mod, name)
-}
-mod._compile(fs.readFileSync(filename, 'utf8'), filename)
-const service = mod.exports
+  return REAL
+})
 const restore = () => service.restoreDbBackup(project.id, 'prod', backupName)
 const psqlArgs = () => fs.readFileSync(trace, 'utf8').split('__PSQL__\0').slice(1).map((row) => row.split('\0').filter((value) => value && value !== '__END__'))
 

@@ -1436,8 +1436,9 @@ function submitFixture() {
 }
 
 await test('页面按平台提交计划日期与工作时段，只发送当前平台的条目', async () => {
-  const source = fs.readFileSync(path.join(__dirname, '../src/views/FillReportView.vue'), 'utf8')
-  const fn = source.slice(source.indexOf('async function submitFill(preview)'), source.indexOf('function showSubmitResult('))
+  // submitFill 在 composable 里（函数体逐字未变），仍按源码文本截取后单独求值
+  const source = fs.readFileSync(path.join(__dirname, '../src/composables/useFillSubmit.js'), 'utf8')
+  const fn = source.slice(source.indexOf('async function submitFill(preview)'), source.indexOf('\n  return {'))
   let sent
   const fixture = submitFixture()
   const run = new Function(

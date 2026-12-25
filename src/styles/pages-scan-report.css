@@ -1,0 +1,237 @@
+/* 扫描根目录、扫描页、报告页、历史记录与生成过程、报告明细。由 styles.css 按序 @import，文件之间的先后即级联顺序，不要调换。 */
+/* ---------- 扫描根目录 ---------- */
+.root-manager { width: 100%; }
+.root-ops { display: flex; gap: 8px; align-items: center; }
+.root-ops .el-input { flex: 1; max-width: 520px; }
+.root-ops .el-button { white-space: nowrap; }
+.root-list {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.root-list-title {
+  width: 100%;
+  font-size: 13px;
+  color: var(--brand-text-sub);
+  margin-bottom: 2px;
+}
+.root-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+.root-tag .el-icon { font-size: 13px; }
+.root-tag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 430px;
+}
+.root-empty {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--brand-text-sub);
+}
+.progress-text { font-size: 13px; color: var(--brand-text-sub); margin-right: 12px; }
+.stats { margin-bottom: 14px; }
+.charts { margin-bottom: 14px; }
+.warn { margin-top: 10px; }
+
+/* ---------- 扫描页：整页不滚动，按钮常驻可见 ---------- */
+.scan-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 14px;
+}
+.scan-config-card { flex-shrink: 0; }
+.scan-config-card > .el-card__body { padding-bottom: 16px; }
+.scan-repo-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.scan-repo-card > .el-card__header { flex-shrink: 0; }
+.scan-repo-card > .el-card__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.table-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.table-wrap .el-table { height: 100%; }
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.footer-hint { margin-top: 10px; flex-shrink: 0; }
+
+/* ---------- 报告页：一键生成 ---------- */
+.report-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 14px;
+  /* 左右留白：本页的卡片直接铺到内容区边缘，需要自己给（上下由 .content-area 提供） */
+  padding: 0 32px;
+}
+.report-toolbar-card { flex-shrink: 0; }
+.report-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.repo-count {
+  font-size: 14px;
+  color: var(--brand-text-sub);
+  font-family: var(--brand-mono);
+}
+.range-sep { color: var(--text-muted); font-size: 13px; }
+.mine-switch { margin-left: 4px; }
+.author-filter-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--surface-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.report-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+/* 结果 tabs 撑满剩余空间，内容区独立滚动 */
+.report-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.report-tabs .el-tabs__header { flex-shrink: 0; margin-bottom: 0; }
+.report-tabs .el-tabs__content { flex: 1; min-height: 0; overflow: auto; padding-top: 14px; }
+.report-hint { flex-shrink: 0; }
+.report-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.report-empty .table-empty .el-icon { font-size: 40px; color: var(--line-strong); }
+
+/* ---------- 历史记录卡片（始终显示） ---------- */
+.history-card { flex-shrink: 0; }
+.history-card .el-table { max-height: 300px; }
+
+/* ---------- 生成过程：阶段进度卡 ---------- */
+.phase-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 42px 40px;
+  background: var(--surface);
+  border: 1px solid var(--brand-card-border);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(20, 30, 50, .04);
+}
+.phase-icon { font-size: 22px; color: var(--brand-accent); }
+.phase-text { flex: 1; min-width: 0; }
+.phase-title { font-size: 14px; font-weight: 600; color: var(--brand-text); }
+.phase-detail { font-size: 13px; color: var(--brand-text-sub); margin-top: 4px; }
+.phase-bar { width: 220px; flex-shrink: 0; }
+
+/* ---------- 报告明细（项目 → 提交内容） ---------- */
+.result-tabs .el-tabs__header { margin-bottom: 14px; }
+.result-tabs .el-tabs__item { font-size: 13px; }
+.detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.detail-summary {
+  font-size: 14px;
+  color: var(--brand-text-sub);
+  font-family: var(--brand-mono);
+}
+.detail-actions { display: flex; align-items: center; gap: 8px; }
+.report-detail-list { display: flex; flex-direction: column; gap: 12px; }
+.project-card {
+  border: 1px solid var(--brand-card-border);
+  border-radius: 8px;
+  padding: 14px 18px;
+  background: var(--surface);
+}
+.project-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.project-head-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fold-icon {
+  color: var(--text-muted);
+  font-size: 14px;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+.project-card.is-collapsed .fold-icon { transform: rotate(0deg); }
+.project-card.is-collapsed .project-header { margin-bottom: 0; }
+.project-header:hover .project-name { color: var(--brand-accent); }
+.project-name { font-weight: 600; color: var(--brand-text); }
+.project-right { display: flex; align-items: center; gap: 10px; }
+.project-count {
+  font-size: 13px;
+  color: var(--brand-accent);
+  font-family: var(--brand-mono);
+}
+.commit-list { display: flex; flex-direction: column; }
+.commit-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.commit-row:last-child { border-bottom: none; }
+.commit-no {
+  width: 24px;
+  text-align: right;
+  color: var(--brand-text-sub);
+  font-family: var(--brand-mono);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.commit-date {
+  width: 52px;
+  color: var(--text-muted);
+  font-family: var(--brand-mono);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.commit-subject { color: var(--ink-soft); font-size: 14px; line-height: 1.5; }

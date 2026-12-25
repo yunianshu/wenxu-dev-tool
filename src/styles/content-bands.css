@@ -1,0 +1,116 @@
+/* 内容区留白、后台不可用提示、分区带、指标带、最近记录、表格密度与字号控件。由 styles.css 按序 @import，文件之间的先后即级联顺序，不要调换。 */
+/* ==================================================
+   内容区重设计 · 分区带（对照 design/project-tool-ui.pen 试样 C）
+   整页是一张白色版面，分区之间只用 1px 细线分隔；不再每块套圆角卡片。
+   ================================================== */
+/* 上下留白由内容区承担（原先由各页 PageHeader 的 padding 提供，页头已全部上提到顶栏）；
+   左右留白仍由各页自己的区块承担（分区带 / 卡片行普遍是 32px 内边距），
+   内容区再给一份就会叠成 64px、把整页挤窄。 */
+.content-area { padding: 18px 0 20px; background: var(--surface); }
+/* 工具页（终端工作台 / Harness）自己管留白与滚动，内容区不能叠 padding。
+   这条必须排在上面那条之后：同特异性下后写者生效，否则 flush 会被覆盖 */
+.content-area--flush { padding: 0; }
+.content-area--terminal { background: #12161d; }
+.page { max-width: none; }
+
+/* 后台不可用提示：保住顶栏（窗口控制与拖拽仍可用），其余整块盖住 */
+.backend-down {
+  position: fixed;
+  inset: var(--topbar-height) 0 0 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 22, 29, .55);
+}
+.backend-down-card {
+  width: 460px;
+  max-width: calc(100% - 48px);
+  padding: 24px 26px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 18px 40px rgba(15, 23, 32, .22);
+}
+.backend-down-title { margin: 0 0 12px; font-size: 16px; color: var(--brand-text); }
+.backend-down-text { margin: 0 0 8px; font-size: 13px; line-height: 1.7; color: var(--text-muted); }
+.backend-down-actions { display: flex; gap: 10px; margin-top: 18px; }
+
+/* 分区带：白底 + 顶部细线，无圆角、无投影 */
+.workspace-panel {
+  background: var(--surface);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.workspace-panel:last-child { border-bottom: 1px solid var(--line); }
+.section-heading {
+  padding: 12px 32px;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+}
+.section-heading h2, .section-heading h3 { font-size: 16px; }
+
+/* 指标带 */
+.metric-strip {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.metric-item { padding: 14px 32px; }
+.metric-item strong { font-size: 26px; }
+
+/* 最近记录 */
+.recent-panel .section-heading { padding-bottom: 14px; }
+.recent-list { padding: 0 32px; }
+.recent-row:last-child { border-bottom: 0; }
+.quiet-empty { padding: 14px 32px; }
+
+/* el-card 版面卡片同化为分区带 */
+.card {
+  border: 0 !important;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  margin-bottom: 0;
+}
+.card > .el-card__header { padding: 12px 32px; border-bottom: 1px solid var(--line); }
+.card > .el-card__body { padding: 16px 32px; }
+.card + .card { margin-top: 0; }
+.kpi-card, .phase-card { border-radius: 0; box-shadow: none; }
+.empty-state { min-height: 320px; }
+
+/* ==================================================
+   界面精修 · 密度与色彩节制
+   依据：output/ui-review 各页真实截图评审
+   ================================================== */
+
+/* 表格：收紧行高 + 极浅隔行底色。
+   原先行高偏大且无隔行区分，长表格一眼扫过去容易串行。 */
+.el-table .el-table__cell { padding: 9px 0; }
+.el-table__body tr:nth-child(even) > td.el-table__cell { background: var(--surface-subtle); }
+.el-table__body tr:hover > td.el-table__cell { background: var(--accent-soft); }
+/* 表头：与内容拉开区分度（底色由 --el-table-header-bg-color 提供，这里补字色与字距） */
+.el-table th.el-table__cell { color: var(--text-muted); font-weight: 600; letter-spacing: .02em; }
+
+/* 表格内的危险操作默认弱化。
+   红色是警示色，逐行出现会让它贬值——活动报告一屏 19 个红按钮，整张表也泛红。
+   默认按次要按钮呈现，指针悬停时再变红，警示意图反而更清楚。 */
+.el-table .el-button--danger.is-plain {
+  --el-button-text-color: var(--text-muted);
+  --el-button-border-color: var(--line-strong);
+  --el-button-bg-color: transparent;
+  --el-button-hover-text-color: var(--el-color-danger);
+  --el-button-hover-border-color: var(--el-color-danger);
+  --el-button-hover-bg-color: var(--danger-soft);
+}
+
+/* 字号调节控件（设置页「界面」分区用；终端工作台工具栏是更紧凑的同类控件） */
+.font-size-control { display: flex; align-items: center; gap: 8px; }
+.font-size-value {
+  min-width: 22px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

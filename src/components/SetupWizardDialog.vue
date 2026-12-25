@@ -379,12 +379,16 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { state } from '../store'
 import { toPlain } from '../utils/ipc'
-import { pathKey } from '../utils/path'
 import { buildSetupStatus } from '../utils/setup-status'
+import { secretInputs, secretPayload, markSecretsSaved } from '../utils/config-secrets'
+import { useWizardGitSetup } from '../composables/useWizardGitSetup'
+import { useRepoDiscovery } from '../composables/useRepoDiscovery'
+import { useWizardFillSetup } from '../composables/useWizardFillSetup'
+import { useWizardAiSetup } from '../composables/useWizardAiSetup'
 
 const WIZARD_DISMISS_KEY = 'personnel-plm-setup-wizard-dismissed'
 
@@ -401,118 +405,25 @@ const STEPS = [
   { id: 'done', label: '完成', title: '一切准备就绪', subtitle: '检查以下状态，随时可以开始使用。' },
 ]
 
-const AI_PRESETS = {
-  deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  qwen: { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-  kimi: { label: 'Kimi（Moonshot）', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
-  ollama: { label: 'Ollama（本地）', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5' },
-  custom: { label: '自定义', baseUrl: '', model: '' },
-}
-
 const step = ref(0)
 const saving = ref(false)
-const newRoot = ref('')
-const pickingDir = ref(false)
-const discovering = ref(false)
-const discoverMode = ref('quick')
-const discoverScanned = ref(0)
-const discoverCurrent = ref('')
-const discoverDone = ref(false)
-const discoverCancelled = ref(false)
-const discoverRepos = ref([])
-const discoverCheckedKeys = ref(new Set())
-const discoverSuggestedRoots = ref([])
-let activeDiscoverId = ''
-let offDiscoverProgress = null
-let offDiscoverRepoFound = null
 
-const newIdName = ref('')
-const newIdEmail = ref('')
-const readingIdentity = ref(false)
+const {
+  newRoot, pickingDir, newIdName, newIdEmail, readingIdentity,
+  browseRoot, addRoot, addRootPath, removeRoot, importLocalIdentity, addIdentity, removeIdentity,
+} = useWizardGitSetup({ saveCurrentConfig })
+const {
+  discovering, discoverMode, discoverScanned, discoverCurrent, discoverDone, discoverCancelled, discoverRepos,
+  discoverCheckedKeys, discoverSuggestedRoots, discoverRepoItems, selectedDiscoverRepos, selectedDiscoverRoots,
+  stopDiscover, toggleDiscoverRepo, selectAllDiscover, clearDiscoverSelection, addSelectedDiscoverRoots, startDiscover,
+} = useRepoDiscovery({ saveCurrentConfig })
+const { hpPwdInput, hpTesting, hpTestResult, ztPwdInput, ztTesting, ztTestResult, canTestHp, canTestZt, testHanprint, testZentao } = useWizardFillSetup()
+const { AI_PRESETS, provider, apiKeyInput, modelOptions, loadingModels, aiTesting, aiTestResult, canFetchModels, canTestAi, applyPreset, fetchModels, testAi } = useWizardAiSetup()
 
 const fillChoice = ref('hanprint')
-const hpPwdInput = ref('')
-const hpTesting = ref(false)
-const hpTestResult = ref(null)
-const ztPwdInput = ref('')
-const ztTesting = ref(false)
-const ztTestResult = ref(null)
-
-const provider = ref('custom')
-const apiKeyInput = ref('')
-const modelOptions = ref([])
-const loadingModels = ref(false)
-const aiTesting = ref(false)
-const aiTestResult = ref(null)
 
 const status = computed(() => buildSetupStatus(state))
 const stepMeta = computed(() => STEPS[step.value] || STEPS[0])
-
-function parentDirOf(p) {
-  const s = String(p || '').replace(/[\\/]+$/, '')
-  const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'))
-  if (idx <= 0) return s
-  // 保留盘符根路径如 D:\
-  if (idx === 2 && /^[a-zA-Z]:/.test(s)) return s.slice(0, 3)
-  return s.slice(0, idx)
-}
-
-function repoBaseName(p) {
-  const s = String(p || '').replace(/[\\/]+$/, '')
-  const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'))
-  return idx >= 0 ? s.slice(idx + 1) : s
-}
-
-const existingRootKeySet = computed(() => new Set((state.config.roots || []).map((r) => pathKey(r))))
-
-const discoverRepoItems = computed(() => discoverRepos.value.map((repo) => {
-  const key = pathKey(repo)
-  const parent = parentDirOf(repo)
-  const rootAdded = existingRootKeySet.value.has(pathKey(parent))
-  return {
-    key,
-    repo,
-    parent,
-    name: repoBaseName(repo),
-    rootAdded,
-    checked: !rootAdded && discoverCheckedKeys.value.has(key),
-  }
-}))
-
-const selectedDiscoverRepos = computed(() => discoverRepoItems.value.filter((item) => item.checked))
-
-const selectedDiscoverRoots = computed(() => {
-  const seen = new Set()
-  const roots = []
-  for (const item of selectedDiscoverRepos.value) {
-    const k = pathKey(item.parent)
-    if (!item.parent || seen.has(k) || existingRootKeySet.value.has(k)) continue
-    seen.add(k)
-    roots.push(item.parent)
-  }
-  return roots
-})
-
-function cleanupDiscoverListeners() {
-  if (offDiscoverProgress) { offDiscoverProgress(); offDiscoverProgress = null }
-  if (offDiscoverRepoFound) { offDiscoverRepoFound(); offDiscoverRepoFound = null }
-}
-
-function stopDiscover() {
-  if (!discovering.value && !activeDiscoverId) return
-  const scanId = activeDiscoverId
-  activeDiscoverId = ''
-  discovering.value = false
-  discoverCancelled.value = true
-  discoverDone.value = true
-  cleanupDiscoverListeners()
-  window.gitReport.cancelDiscoverRepos?.(scanId)?.catch?.(() => {})
-}
-
-onBeforeUnmount(() => {
-  stopDiscover()
-})
 
 watch(() => props.modelValue, (open) => {
   if (!open) {
@@ -531,12 +442,6 @@ watch(() => props.modelValue, (open) => {
 function onVisibleChange(val) {
   if (!val) markWizardDone()
   emit('update:modelValue', val)
-}
-
-function maskKey(key) {
-  if (!key) return ''
-  if (key.length <= 8) return '••••••'
-  return `••••••${key.slice(-4)}`
 }
 
 function markWizardDone() {
@@ -576,29 +481,12 @@ async function handleNext() {
 async function saveCurrentConfig(showToast) {
   saving.value = true
   try {
-    const secrets = [
-      { section: 'ai', field: 'apiKey', input: apiKeyInput, configured: 'keyConfigured', masked: 'keyMasked', reentry: 'keyNeedsReentry' },
-      { section: 'zentao', field: 'password', input: ztPwdInput, configured: 'pwdConfigured', masked: 'pwdMasked', reentry: 'pwdNeedsReentry' },
-      { section: 'hanprint', field: 'password', input: hpPwdInput, configured: 'pwdConfigured', masked: 'pwdMasked', reentry: 'pwdNeedsReentry' },
-    ]
-    for (const item of secrets) {
-      state.config[item.section] ||= {}
-      delete state.config[item.section][item.field]
-      item.value = item.input.value
-    }
-    const payload = toPlain(state.config)
-    for (const item of secrets) {
-      if (item.value) payload[item.section][item.field] = item.value
-    }
+    // 三类密钥的明文处理与保存后回写见 utils/config-secrets.js（与设置页共用）
+    const secrets = secretInputs({ apiKeyInput, ztPwdInput, hpPwdInput })
+    const payload = secretPayload(secrets, state.config)
     const r = await window.gitReport.configSave(payload)
     if (r === false || r?.ok === false) throw new Error(r?.error || '配置保存失败')
-    for (const item of secrets) {
-      if (!item.value) continue
-      state.config[item.section][item.configured] = true
-      state.config[item.section][item.masked] = maskKey(item.value)
-      state.config[item.section][item.reentry] = false
-      if (item.input.value === item.value) item.input.value = ''
-    }
+    markSecretsSaved(secrets, state.config)
     if (state.config.ai?.activeProfileId && Array.isArray(state.config.ai.profiles)) {
       const { profiles, activeProfileId, ...active } = toPlain(state.config.ai)
       state.config.ai.profiles = profiles.map((p) => (p.id === activeProfileId ? active : p))
@@ -613,287 +501,6 @@ async function saveCurrentConfig(showToast) {
   }
 }
 
-// Step 1: Git 目录 & 身份
-async function browseRoot() {
-  if (pickingDir.value) return
-  pickingDir.value = true
-  try {
-    const dir = await window.gitReport.pickDirectory?.()
-    if (dir) await addRootPath(dir)
-  } finally {
-    pickingDir.value = false
-  }
-}
-
-async function addRoot() {
-  const v = newRoot.value.trim()
-  if (!v) return
-  await addRootPath(v)
-  newRoot.value = ''
-}
-
-async function addRootPath(dir) {
-  const key = pathKey(dir)
-  if (!state.config.roots) state.config.roots = []
-  if (state.config.roots.some((r) => pathKey(r) === key)) {
-    ElMessage.info('该根目录已添加')
-    return
-  }
-  state.config.roots.push(dir)
-  await saveCurrentConfig(false)
-  window.gitReport.scanRepos?.(toPlain(state.config.roots), toPlain(state.config.excludes || []), true)?.catch?.(() => {})
-}
-
-function removeRoot(index) {
-  state.config.roots.splice(index, 1)
-  saveCurrentConfig(false)
-}
-
-function toggleDiscoverRepo(key, checked) {
-  const next = new Set(discoverCheckedKeys.value)
-  if (checked) next.add(key)
-  else next.delete(key)
-  discoverCheckedKeys.value = next
-}
-
-function selectAllDiscover() {
-  const next = new Set()
-  for (const item of discoverRepoItems.value) {
-    if (!item.rootAdded) next.add(item.key)
-  }
-  discoverCheckedKeys.value = next
-}
-
-function clearDiscoverSelection() {
-  discoverCheckedKeys.value = new Set()
-}
-
-async function addSelectedDiscoverRoots() {
-  const toAdd = selectedDiscoverRoots.value
-  if (!toAdd.length) return
-  if (!state.config.roots) state.config.roots = []
-  let added = 0
-  for (const dir of toAdd) {
-    const k = pathKey(dir)
-    if (state.config.roots.some((r) => pathKey(r) === k)) continue
-    state.config.roots.push(dir)
-    added += 1
-  }
-  if (!added) return
-  await saveCurrentConfig(false)
-  window.gitReport.scanRepos?.(toPlain(state.config.roots), toPlain(state.config.excludes || []), true)?.catch?.(() => {})
-  ElMessage.success(`已添加 ${added} 个代码根目录`)
-}
-
-async function startDiscover(mode = 'quick') {
-  if (discovering.value) return
-  if (!window.gitReport.discoverRepos) {
-    ElMessage.warning('当前环境暂不支持自动查找 Git 项目')
-    return
-  }
-  cleanupDiscoverListeners()
-  const scanId = `discover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  activeDiscoverId = scanId
-  discovering.value = true
-  discoverMode.value = mode
-  discoverScanned.value = 0
-  discoverCurrent.value = ''
-  discoverDone.value = false
-  discoverCancelled.value = false
-  discoverRepos.value = []
-  discoverCheckedKeys.value = new Set()
-  discoverSuggestedRoots.value = []
-
-  const seenKeys = new Set()
-  const appendRepo = (repoPath) => {
-    if (!repoPath) return
-    const key = pathKey(repoPath)
-    if (seenKeys.has(key)) return
-    seenKeys.add(key)
-    discoverRepos.value.push(repoPath)
-    const parentAdded = existingRootKeySet.value.has(pathKey(parentDirOf(repoPath)))
-    if (!parentAdded) {
-      const next = new Set(discoverCheckedKeys.value)
-      next.add(key)
-      discoverCheckedKeys.value = next
-    }
-  }
-
-  offDiscoverProgress = window.gitReport.onDiscoverProgress?.((progress) => {
-    if (!progress || progress.scanId !== scanId) return
-    discoverScanned.value = progress.scanned || 0
-    discoverCurrent.value = progress.current || ''
-  }) || null
-
-  offDiscoverRepoFound = window.gitReport.onDiscoverRepoFound?.((payload) => {
-    if (!payload || payload.scanId !== scanId) return
-    appendRepo(payload.repo)
-  }) || null
-
-  try {
-    const result = await window.gitReport.discoverRepos({
-      mode,
-      excludes: toPlain(state.config.excludes || []),
-      scanId,
-    })
-    if (activeDiscoverId !== scanId) return
-    discoverScanned.value = result?.scanned ?? discoverScanned.value
-    discoverCancelled.value = !!result?.cancelled
-    discoverSuggestedRoots.value = Array.isArray(result?.suggestedRoots) ? result.suggestedRoots : []
-    for (const repoPath of result?.repos || []) appendRepo(repoPath)
-    discoverDone.value = true
-  } catch (e) {
-    if (activeDiscoverId === scanId) {
-      ElMessage.error(`自动查找失败：${e?.message || e}`)
-      discoverDone.value = true
-    }
-  } finally {
-    if (activeDiscoverId === scanId) {
-      activeDiscoverId = ''
-      discovering.value = false
-      cleanupDiscoverListeners()
-    }
-  }
-}
-
-async function importLocalIdentity() {
-  if (readingIdentity.value) return
-  readingIdentity.value = true
-  try {
-    const id = await window.gitReport.getIdentity?.()
-    const name = String(id?.name || '').trim()
-    const email = String(id?.email || '').trim()
-    if (!name && !email) {
-      ElMessage.warning('未读取到本机 Git 身份，请手动填写')
-      return
-    }
-    if (!state.config.identities) state.config.identities = []
-    if (state.config.identities.some((item) => item.name === name && item.email === email)) {
-      ElMessage.info('该 Git 身份已存在')
-      return
-    }
-    state.config.identities.push({ name, email })
-    await saveCurrentConfig(false)
-    ElMessage.success(`已读取：${name || '未命名'} <${email}>`)
-  } catch (e) {
-    ElMessage.error(`读取失败：${e?.message || e}`)
-  } finally {
-    readingIdentity.value = false
-  }
-}
-
-function addIdentity() {
-  const name = newIdName.value.trim()
-  const email = newIdEmail.value.trim()
-  if (!name && !email) return
-  if (!state.config.identities) state.config.identities = []
-  if (!state.config.identities.some((i) => i.name === name && i.email === email)) {
-    state.config.identities.push({ name, email })
-  }
-  saveCurrentConfig(false)
-  newIdName.value = ''
-  newIdEmail.value = ''
-}
-
-function removeIdentity(index) {
-  state.config.identities.splice(index, 1)
-  saveCurrentConfig(false)
-}
-
-// Step 2: 填报
-const canTestHp = computed(() => Boolean(state.config.hanprint?.baseUrl && state.config.hanprint?.account && (state.config.hanprint?.pwdConfigured || hpPwdInput.value)))
-const canTestZt = computed(() => Boolean(state.config.zentao?.baseUrl && state.config.zentao?.account && (state.config.zentao?.pwdConfigured || ztPwdInput.value)))
-
-async function testHanprint() {
-  hpTesting.value = true
-  hpTestResult.value = null
-  try {
-    const r = await window.gitReport.fillHpTest(toPlain({
-      baseUrl: state.config.hanprint.baseUrl,
-      clientId: state.config.hanprint.clientId,
-      account: state.config.hanprint.account,
-      password: hpPwdInput.value || '',
-    }))
-    hpTestResult.value = r
-    if (r?.ok) ElMessage.success('汉印平台登录成功')
-  } catch (e) {
-    hpTestResult.value = { ok: false, error: e?.message || String(e) }
-  } finally {
-    hpTesting.value = false
-  }
-}
-
-async function testZentao() {
-  ztTesting.value = true
-  ztTestResult.value = null
-  try {
-    const r = await window.gitReport.fillTestLogin(toPlain({
-      baseUrl: state.config.zentao.baseUrl,
-      account: state.config.zentao.account,
-      password: ztPwdInput.value || '',
-    }))
-    ztTestResult.value = r
-    if (r?.ok) ElMessage.success('禅道登录成功')
-  } catch (e) {
-    ztTestResult.value = { ok: false, error: e?.message || String(e) }
-  } finally {
-    ztTesting.value = false
-  }
-}
-
-// Step 3: AI
-const canFetchModels = computed(() => Boolean(state.config.ai?.baseUrl && (state.config.ai?.keyConfigured || apiKeyInput.value)))
-const canTestAi = computed(() => Boolean(state.config.ai?.model && (state.config.ai?.keyConfigured || apiKeyInput.value)))
-
-function applyPreset(key) {
-  const preset = AI_PRESETS[key]
-  if (preset && key !== 'custom') {
-    state.config.ai.baseUrl = preset.baseUrl
-    state.config.ai.model = preset.model
-  }
-}
-
-async function fetchModels() {
-  if (!state.config.ai?.baseUrl || loadingModels.value) return
-  loadingModels.value = true
-  try {
-    const r = await window.gitReport.aiModels(toPlain({
-      profileId: state.config.ai.activeProfileId,
-      baseUrl: state.config.ai.baseUrl,
-      apiKey: apiKeyInput.value || '',
-    }))
-    if (r?.ok && r.models?.length) {
-      modelOptions.value = r.models
-      if (!state.config.ai.model) state.config.ai.model = r.models[0]
-      ElMessage.success(`获取到 ${r.models.length} 个模型`)
-    } else {
-      ElMessage.error(`获取模型失败：${r?.error || '列表为空'}`)
-    }
-  } catch (e) {
-    ElMessage.error(`获取模型失败：${e?.message || e}`)
-  } finally {
-    loadingModels.value = false
-  }
-}
-
-async function testAi() {
-  aiTesting.value = true
-  aiTestResult.value = null
-  try {
-    const r = await window.gitReport.aiTest(toPlain({
-      profileId: state.config.ai.activeProfileId,
-      baseUrl: state.config.ai.baseUrl,
-      apiKey: apiKeyInput.value || '',
-      model: state.config.ai.model,
-    }))
-    aiTestResult.value = r
-    if (r?.ok) ElMessage.success('AI 连接成功')
-  } catch (e) {
-    aiTestResult.value = { ok: false, error: e?.message || String(e) }
-  } finally {
-    aiTesting.value = false
-  }
-}
 </script>
 
 <style scoped>

@@ -264,15 +264,21 @@
   </div>
 </template>
 <script setup>
-import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
 import { state } from '../store'
 import { useTopbarReady } from '../composables/useTopbarReady'
-import { todayStr } from '../utils/date'
 import { toPlain } from '../utils/ipc'
 import { reposForProject } from '../utils/project-context'
 import { useProjects } from '../composables/useProjects'
 import { useManualAllocation } from '../composables/useManualAllocation'
+import { useFillTime } from '../composables/useFillTime'
+import { useFillRecords } from '../composables/useFillRecords'
+import { useFillSubmitFeedback } from '../composables/useFillSubmitFeedback'
+import { useFillLogs } from '../composables/useFillLogs'
+import { useTaskBinding } from '../composables/useTaskBinding'
+import { useFillReportText } from '../composables/useFillReportText'
+import { useFillSubmit } from '../composables/useFillSubmit'
 import ManualAllocation from '../components/ManualAllocation.vue'
 
 const emit = defineEmits(['navigate'])
@@ -307,71 +313,38 @@ const selectedProjectIds = computed({
   get: () => state.fillReport.selectedIdsByPlatform[platform.value] || [],
   set: (v) => { state.fillReport.selectedIdsByPlatform[platform.value] = v || [] },
 })
-const bindingsByPlatform = ref({ hanprint: {}, zentao: {} })
-const bindings = computed(() => bindingsByPlatform.value[bindingPlatform.value])
-const bindDialog = ref({ visible: false, projectId: '', projectName: '', taskId: null, boundTaskId: null, options: [], loading: false })
-const bindSearch = ref('')
-const bindStatus = ref('all')
-const bindTaskList = ref(null)
-const selectedBindTask = computed(() => bindDialog.value.options.find((task) => task.id === bindDialog.value.taskId))
-const filteredBindTasks = computed(() => {
-  const search = bindSearch.value.trim().toLocaleLowerCase()
-  return (bindDialog.value.options || []).filter((task) =>
-    (!search || [task.taskId ?? task.id, task.name, task.projectName, task.typeName].join(' ').toLocaleLowerCase().includes(search)) &&
-    (bindStatus.value === 'all' || (bindStatus.value === 'finished' ? task.finished : !task.finished)),
-  )
-})
-function moveBindTaskFocus(event) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !filteredBindTasks.value.length) return
-  event.preventDefault()
-  const tasks = filteredBindTasks.value
-  const index = tasks.findIndex((task) => task.id === bindDialog.value.taskId)
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tasks.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + tasks.length) % tasks.length
-  bindDialog.value.taskId = tasks[next].id
-  bindTaskList.value?.querySelectorAll('button')[next]?.focus()
-}
-const previewDialog = ref({ visible: false, content: '' })
-/** 提交记录（fill-log 留痕）与按记录重新提交 / 删除记录 */
-const submitLogs = shallowRef([])
-const logsLoading = ref(false)
-const logsError = ref('')
-const resubmitting = ref('')
-const deleting = ref('')
-const logActionsDisabled = computed(() => workspaceBusy.value || !!resubmitting.value || !!deleting.value)
-const visibleLogs = computed(() => submitLogs.value.filter((log) =>
-  platform.value === 'combined' ? !log.platform : log.platforms?.includes(platform.value),
-).map(row => ({ row, status: logStatus(row) })))
 
+// ─── 历史面板页签、当前草案、账号配置与可关联状态（供下方各 composable 注入） ───
 const historyTab = ref('logs')
-const logScroll = ref(null)
-const logDropdown = ref(null)
-const logMenu = shallowRef(null)
-
-// 整张表只在点击时创建一个菜单，切换页签时释放旧行的引用。
-watch([platform, historyTab, submitLogs], () => { logMenu.value = null })
-watch(platform, () => { if (logScroll.value) logScroll.value.scrollTop = 0 })
-
-async function openLogMenu(row, event) {
-  const trigger = event.currentTarget
-  if (logActionsDisabled.value || logMenu.value?.trigger === trigger) return
-  logMenu.value = { row, trigger }
-  await nextTick()
-  if (logMenu.value?.trigger === trigger) logDropdown.value?.handleOpen()
-}
-
-function runLogAction(command) {
-  const row = logMenu.value?.row
-  if (!row || logActionsDisabled.value) return
-  if (command === 'retry') doResubmit(row)
-  if (command === 'delete') doDeleteLog(row)
-}
-
-const ztRecords = ref([])
-const hpRecords = ref([])
-const recordsDays = ref(7)
-const recordsError = ref({ zentao: '', hanprint: '' })
-const recordQueries = ref({ zentao: null, hanprint: null })
-const recordsLoading = computed(() => !!recordQueries.value[historyTab.value]?.loading)
+const plan = computed(() => manualMode.value ? null : state.fillReport.plans[platform.value])
+const zentaoConfigured = computed(() => {
+  const zt = state.config.zentao || {}
+  return !!(zt.baseUrl && zt.account && zt.pwdConfigured)
+})
+const hanprintConfigured = computed(() => {
+  const hp = state.config.hanprint || {}
+  return !!(hp.baseUrl && hp.account && hp.pwdConfigured)
+})
+const accountScope = computed(() => JSON.stringify([
+  ...(showsHanprint.value ? [state.config.hanprint?.baseUrl, state.config.hanprint?.clientId, state.config.hanprint?.account] : []),
+  ...(showsZentao.value ? [state.config.zentao?.baseUrl, state.config.zentao?.account] : []),
+]))
+const planAccountChanged = computed(() => plan.value?.accountScope != null && plan.value.accountScope !== accountScope.value)
+const canBindTask = computed(() => !planAccountChanged.value && (hanprintOnly.value
+  ? hanprintConfigured.value && !!plan.value?.hpTaskOptions?.length
+  : zentaoConfigured.value))
+// ─── 日期与上下班时间（候选、首打卡带出、区间预览）；autoStartTime 与它的触发时机留在视图里 ───
+const {
+  dateShortcuts, fillDate, startTime, startTimeOptions, pickStartTime, rememberStartTime,
+  endTime, endPlaceholder, rangePreview, samePlanDate, effectiveEnd, effectiveCrossDay,
+} = useFillTime({ manualMode, plan })
+// ─── 工时记录页签 ───
+const {
+  ztRecords, hpRecords, recordsDays, recordsError, recordsLoading,
+  statusText, statusIcon, taskMeta, loadRecords, refreshRecordsIfActive, firstLine,
+} = useFillRecords({ historyTab, fillDate, showsHanprint, showsZentao })
+// ─── 提交反馈：旧工时清理确认与结果提示（提交、失败重放共用） ───
+const { leftoverLines, confirmCleanupLeftovers, showSubmitResult } = useFillSubmitFeedback({ plan })
 
 function selectPlatform(next) {
   if (next === platform.value || workspaceBusy.value) return
@@ -384,85 +357,6 @@ function selectPlatform(next) {
 /** 生成/重算进行中收到的重算请求：结束后补跑一次 */
 let pendingRecompute = false
 
-const ZT_STATUS_TEXT = { wait: '未开始', doing: '进行中', done: '已完成', pause: '已暂停', cancel: '已取消', closed: '已关闭' }
-function statusText(s) { return ZT_STATUS_TEXT[s] || s || '-' }
-/** 任务状态图标：已完成/已关闭的任务仍可补填工时，状态只用小图标表示（悬停看文字），不占说明位置 */
-const ZT_STATUS_ICON = {
-  wait: 'Clock',
-  doing: 'VideoPlay',
-  done: 'CircleCheck',
-  closed: 'CircleCheckFilled',
-  pause: 'VideoPause',
-  cancel: 'CircleClose',
-}
-function statusIcon(s) { return ZT_STATUS_ICON[s] || 'QuestionFilled' }
-/** 选项右侧说明：状态由图标承载，这里只给剩余工时或完成时间 */
-function taskMeta(t) {
-  if (t.finished) return t.finishedAt ? `完成于 ${t.finishedAt}` : ''
-  return `剩余 ${t.left}h`
-}
-
-const dateShortcuts = [
-  { text: '今天', value: new Date() },
-  { text: '昨天', value: new Date(Date.now() - 86400000) },
-]
-
-/** 跨视图保留：日期与计划存共享状态，切换视图再回来不丢 */
-const fillDate = computed({
-  get: () => state.fillReport.date || todayStr(),
-  set: (v) => { state.fillReport.date = v },
-})
-/** 上班时间候选：06:00–21:00 每 30 分钟，与原来的时间选择器范围一致 */
-const START_TIME_VALUES = (() => {
-  const values = []
-  for (let minutes = 6 * 60; minutes <= 21 * 60; minutes += 30) {
-    values.push(`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`)
-  }
-  return values
-})()
-const START_TIME_USAGE_KEY = 'fill-report:start-time-usage'
-
-/** 使用次数只存本机，用于把最常选的上班时间排到最前面；存不下时退化为时间顺序 */
-function readStartTimeUsage() {
-  try {
-    const raw = JSON.parse(window.localStorage?.getItem(START_TIME_USAGE_KEY) || '{}')
-    const usage = {}
-    for (const value of START_TIME_VALUES) {
-      const count = Number(raw?.[value])
-      if (Number.isFinite(count) && count > 0) usage[value] = count
-    }
-    return usage
-  } catch {
-    return {}
-  }
-}
-const startTimeUsage = ref(readStartTimeUsage())
-function rememberStartTime(value) {
-  if (!START_TIME_VALUES.includes(value)) return
-  startTimeUsage.value = { ...startTimeUsage.value, [value]: (startTimeUsage.value[value] || 0) + 1 }
-  try { window.localStorage?.setItem(START_TIME_USAGE_KEY, JSON.stringify(startTimeUsage.value)) } catch { /* 存不下只影响排序 */ }
-}
-/** 下拉顺序：按使用次数降序，次数相同保持时间顺序；最常选的前三个各用一种底色 */
-const startTimeOptions = computed(() => {
-  const ranked = START_TIME_VALUES
-    .map((value, index) => ({ value, index, count: startTimeUsage.value[value] || 0 }))
-    .sort((a, b) => b.count - a.count || a.index - b.index)
-  let tone = 0
-  return ranked.map((item) => ({ value: item.value, tone: item.count > 0 && tone < 3 ? ++tone : 0 }))
-})
-
-/** 实际上班时间（默认取设置页配置，可按天临时调整；进页面、改日期时按北森首打卡自动带出） */
-const startTime = computed({
-  get: () => state.fillReport.startTime || (state.config.zentao?.workStart || '08:30'),
-  set: (v) => { state.fillReport.startTime = v },
-})
-
-/** 手动选择上班时间：当天以此为准，不再被北森首打卡覆盖 */
-function pickStartTime(value) {
-  rememberStartTime(value)
-  state.fillReport.startTimePickedFor = fillDate.value
-  state.fillReport.startTimeAuto = null
-}
 /**
  * 按填报日期读北森首打卡，自动带出对应的上班时间档位。
  * 当天手动选过、或已带出过当天的值时跳过；读不到（未连接北森、当天还没有首打卡）时
@@ -494,73 +388,7 @@ const startTimeTitle = computed(() => {
   const auto = state.fillReport.startTimeAuto
   return auto && auto.date === fillDate.value ? `北森首打卡 ${auto.card}` : ''
 })
-/**
- * 下班/加班结束时间（留空则取点击「生成报告」的当前时刻，与填报日期无关）。
- * 早于上班时间时按次日跨夜计算——例如昨天 08:30 上班、今天凌晨 00:30 收工，
- * 选昨天日期 + 填 00:30 即 15h。
- */
-const endTime = computed({
-  get: () => state.fillReport.endTime || '',
-  set: (v) => { state.fillReport.endTime = v || '' },
-})
-const endPlaceholder = '当前时间'
 
-function hmOf(s) {
-  const [h, m] = String(s || '').split(':').map(Number)
-  return (h || 0) * 60 + (m || 0)
-}
-function nowHM() {
-  const d = new Date()
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-/** 与主进程 distributeByProject 同口径：区间分钟数扣午休、0.5h 向下取整 */
-function previewMinutes(start, end, crossDay) {
-  const s = hmOf(start)
-  let e = hmOf(end)
-  if (crossDay) e += 24 * 60
-  if (e <= s) return 0
-  const lunchS = hmOf(state.config.zentao?.lunchStart || '12:00')
-  const lunchE = hmOf(state.config.zentao?.lunchEnd || '13:00')
-  return (e - s) - Math.max(0, Math.min(e, lunchE) - Math.max(s, lunchS))
-}
-/** 工具条实时预览：区间与预计工时，让跨夜/误填立刻可见 */
-const rangePreview = computed(() => {
-  const start = startTime.value || '08:30'
-  const end = effectiveEnd()
-  const crossDay = effectiveCrossDay()
-  const min = previewMinutes(start, end, crossDay)
-  const hours = (Math.floor(min / 30) * 30 / 60).toFixed(1)
-  return `${start}–${crossDay ? '次日 ' : ''}${end} · 预计 ${hours}h`
-})
-const plan = computed(() => manualMode.value ? null : state.fillReport.plans[platform.value])
-const samePlanDate = computed(() => plan.value?.date === fillDate.value)
-
-/**
- * 重算用的终点：显式填写优先，留空时沿用计划里已解析的终点。
- * 留空语义是「生成那一刻」，只解析一次——否则每次重算都取当前时刻，工时随挂机时间悄悄变多。
- */
-function effectiveEnd() {
-  return endTime.value || (samePlanDate.value && plan.value.rangeEnd) || nowHM()
-}
-/** 跨夜判定：显式填写的终点早于上班时间才是用户表达的「次日」；终点留空时沿用上次判定 */
-function effectiveCrossDay() {
-  const start = startTime.value || '08:30'
-  if (endTime.value) return hmOf(endTime.value) < hmOf(start)
-  return samePlanDate.value ? !!plan.value.crossDay : hmOf(effectiveEnd()) < hmOf(start)
-}
-
-const zentaoConfigured = computed(() => {
-  const zt = state.config.zentao || {}
-  return !!(zt.baseUrl && zt.account && zt.pwdConfigured)
-})
-const hanprintConfigured = computed(() => {
-  const hp = state.config.hanprint || {}
-  return !!(hp.baseUrl && hp.account && hp.pwdConfigured)
-})
-const accountScope = computed(() => JSON.stringify([
-  ...(showsHanprint.value ? [state.config.hanprint?.baseUrl, state.config.hanprint?.clientId, state.config.hanprint?.account] : []),
-  ...(showsZentao.value ? [state.config.zentao?.baseUrl, state.config.zentao?.account] : []),
-]))
 const manualPlatform = computed(() => {
   if (!manualMode.value || (showsHanprint.value && !hanprintConfigured.value) || (showsZentao.value && !zentaoConfigured.value)) return ''
   return platform.value
@@ -570,11 +398,16 @@ const {
   loadTasks, invalidateTasks, addTask, removeTask, setPercent, setHours, editTask, markSubmitted,
 } = useManualAllocation(manualPlatform, fillDate, accountScope)
 watch([hanprintConfigured, zentaoConfigured], invalidateTasks, { flush: 'sync' })
+
+// ─── 提交记录面板 ───
+const {
+  submitLogs, logsLoading, logsError, resubmitting, deleting, logActionsDisabled, visibleLogs,
+  logScroll, logDropdown, logMenu, openLogMenu, runLogAction, loadLogs, logStatus, canRetryLog, doResubmit, doDeleteLog,
+} = useFillLogs({
+  platform, hanprintOnly, workspaceBusy, historyTab, fillDate, manualMode, manualPlan, markSubmitted, loadTasks,
+  invalidateTasks, confirmCleanupLeftovers, showSubmitResult, refreshRecordsIfActive, PLATFORM_TITLES,
+})
 const activeDraft = computed(() => manualMode.value ? manualPlan.value : plan.value)
-const planAccountChanged = computed(() => plan.value?.accountScope != null && plan.value.accountScope !== accountScope.value)
-const canBindTask = computed(() => !planAccountChanged.value && (hanprintOnly.value
-  ? hanprintConfigured.value && !!plan.value?.hpTaskOptions?.length
-  : zentaoConfigured.value))
 const identitiesMissing = computed(() => !(state.config.identities || []).length)
 
 /** 可填报项目：附带其覆盖的仓库数（0 时禁止选择） */
@@ -720,77 +553,14 @@ watch([manualMode, fillDate], ([manual]) => {
 }, { immediate: true })
 onMounted(loadLogs)
 
-watch([manualMode, bindingPlatform], async ([manual, target]) => {
-  if (manual) return
-  void loadProjects()
-  try {
-    bindingsByPlatform.value[target] = await window.gitReport.fillBindings(target) || {}
-  } catch { /* noop */ }
-}, { immediate: true })
-
-/** 提交记录面板：时间 + 状态 + 分项计数 + 错误原文；失败记录可按存档载荷重放，记录可删除 */
-async function loadLogs() {
-  logsLoading.value = true
-  logsError.value = ''
-  try {
-    const r = await window.gitReport.fillLog(200)
-    if (r.ok) submitLogs.value = r.entries || []
-    else logsError.value = r.error || '提交记录加载失败，请重试。'
-  } catch { logsError.value = '提交记录加载失败，请重试。' }
-  finally { logsLoading.value = false }
-}
-
-function logStatus(log) {
-  const failed = platform.value === 'combined' ? log.failed : log.failedPlatforms?.includes(platform.value)
-  if (!failed) return { className: 'is-success', text: '成功' }
-  const error = hanprintOnly.value
-    ? log.hp?.error || (log.platform === 'hanprint' || log.stage?.startsWith('hanprint') ? log.error : '')
-    : log.error || log.hp?.error
-  return { className: 'is-error', text: '失败', error }
-}
-
-/** 仅查询当前记录页签对应的平台，旧日期的响应不得覆盖新日期。 */
-async function loadRecords() {
-  const target = historyTab.value
-  if ((target !== 'hanprint' || !showsHanprint.value) && (target !== 'zentao' || !showsZentao.value)) return
-  const date = fillDate.value
-  if (recordQueries.value[target]?.loading && recordQueries.value[target].date === date) return
-  recordQueries.value[target] = { date, loading: true }
-  const query = recordQueries.value[target]
-  const current = () => recordQueries.value[target] === query && fillDate.value === date
-  recordsError.value[target] = ''
-  try {
-    const r = await window.gitReport.fillRecords({ date, platform: target })
-    if (!current()) return
-    if (!r.ok) {
-      recordsError.value[target] = r.error || '工时记录加载失败'
-      return
-    }
-    if (target === 'hanprint') {
-      hpRecords.value = (r.hp?.records || []).map((row, index) => ({ ...row, key: `${row.date}-${row.taskId}-${index}` }))
-      recordsDays.value = r.days || recordsDays.value
-      recordsError.value.hanprint = r.hp?.error || ''
-    } else {
-      ztRecords.value = (r.zt?.records || []).map((x, i) => ({ ...x, key: `${x.date}-${x.taskId}-${i}` }))
-      recordsError.value.zentao = r.zt?.error || ''
-    }
-  } catch (e) {
-    if (current()) recordsError.value[target] = `工时记录加载失败：${e?.message || e}`
-  } finally {
-    if (recordQueries.value[target] === query && fillDate.value !== date) recordQueries.value[target] = null
-    query.loading = false
-  }
-}
-
-function refreshRecordsIfActive(targets) {
-  for (const target of targets) recordQueries.value[target] = null
-  if (targets.includes(historyTab.value)) void loadRecords()
-}
-
-/** 多行工作说明在表格里只呈现首行，全文在展开行查看 */
-function firstLine(text) {
-  return String(text || '').split('\n').find((line) => line.trim()) || ''
-}
+// ─── 项目与平台任务的关联 ───
+const {
+  bindingsByPlatform, bindings, bindDialog, bindSearch, bindStatus, bindTaskList, selectedBindTask,
+  filteredBindTasks, moveBindTaskFocus, openBind, doBind, unbindProject, doUnbind,
+} = useTaskBinding({
+  platform, bindingSaving, workspaceBusy, manualMode, bindingPlatform, plan, dayProjects, canBindTask, projectTask,
+  showsZentao, hanprintOnly, loadProjects, recomputePlan, generate,
+})
 
 /**
  * 同一个任务在提交汇总与记录里的颜色一致。
@@ -820,99 +590,6 @@ const taskColorMap = computed(() => {
 function taskColor(taskId) {
   const index = taskColorMap.value.get(String(taskId ?? ''))
   return `var(--task-c${(index === undefined ? 0 : index) + 1})`
-}
-
-watch([historyTab, fillDate], ([tab, date]) => {
-  if (tab === 'logs' || recordQueries.value[tab]?.date === date) return
-  if (tab === 'hanprint') hpRecords.value = []
-  else ztRecords.value = []
-  void loadRecords()
-})
-
-function canRetryLog(log) {
-  return log.resubmittable && (platform.value === 'combined' || log.retryPlatforms?.includes(platform.value))
-}
-
-/** 失败重试限定在当前方式可操作且仍待处理的平台。 */
-async function doResubmit(log) {
-  if (workspaceBusy.value || !canRetryLog(log)) return
-  const mode = platform.value
-  const targets = mode === 'combined' ? log.retryPlatforms : [mode]
-  const options = targets.length === 1 ? { platform: targets[0] } : {}
-  try {
-    await ElMessageBox.confirm(
-      `重新提交 ${log.date} 的${targets.map((target) => PLATFORM_TITLES[target]).join('与')}？已有记录将按原提交内容更新。`,
-      '重新提交',
-      { type: 'warning', confirmButtonText: '提交', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  if (workspaceBusy.value || platform.value !== mode) return
-  resubmitting.value = log.at
-  state.fillReport.submitting = true
-  invalidateTasks()
-  try {
-    let r = await window.gitReport.fillResubmit(log.at, options)
-    if (!r.ok && r.code === 'leftovers' && Array.isArray(r.leftovers) && r.leftovers.length) {
-      if (!await confirmCleanupLeftovers(r.leftovers)) return
-      r = await window.gitReport.fillResubmit(log.at, { ...options, cleanupLeftovers: true })
-    }
-    if (!r.ok) {
-      ElMessage.error(r.error || '重新提交失败')
-      return
-    }
-    const draft = state.fillReport.plans.combined
-    if (showSubmitResult(r, '已重新提交')) {
-      const submittedAt = new Date().toTimeString().slice(0, 5)
-      if (draft?.failedLogAt === log.at) {
-        state.fillReport.plans.combined = { ...draft, partialFailure: false, failedLogAt: '', submittedAt }
-      }
-      // 联报中的汉印失败也可从汉印单报页重试，成功状态应回到原草稿。
-      const completed = log.retryPlatforms.every(target => targets.includes(target))
-      if (completed && manualPlan.value?.failedLogAt === log.at) {
-        markSubmitted(manualPlan.value, submittedAt)
-      } else {
-        const retryDraft = Object.values(state.fillReport.manualDrafts).find(item => item.failedLogAt === log.at)
-        if (completed && retryDraft) Object.assign(retryDraft, { edited: false, failedLogAt: '', partialFailure: false, submittedAt })
-        if (manualMode.value && log.date === fillDate.value) await loadTasks()
-      }
-    }
-  } catch (e) {
-    ElMessage.error(`重新提交失败：${e?.message || e}`)
-  } finally {
-    resubmitting.value = ''
-    state.fillReport.submitting = false
-    refreshRecordsIfActive(targets)
-    loadLogs()
-  }
-}
-
-/** 删除一条提交记录：只清本机留痕，平台上已写入的工时不受影响 */
-async function doDeleteLog(log) {
-  try {
-    await ElMessageBox.confirm(`删除 ${(log.at || '').slice(0, 19)} 这条提交记录？`, '删除记录', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  deleting.value = log.at
-  try {
-    const r = await window.gitReport.fillLogDelete(log.at)
-    if (!r.ok) {
-      ElMessage.error(r.error || '删除记录失败')
-      return
-    }
-    ElMessage.success('已删除这条提交记录')
-  } catch (e) {
-    ElMessage.error(`删除记录失败：${e?.message || e}`)
-  } finally {
-    deleting.value = ''
-    loadLogs()
-  }
 }
 
 /** 传给主进程的项目清单：全部可填报项目（生成阶段不再要求先勾选） */
@@ -1022,314 +699,14 @@ async function generate() {
   }
 }
 
-/** 复用当前草案里的平台任务，禅道任务列表缺失时可以单独刷新。 */
-async function openBind(projectId) {
-  if (workspaceBusy.value || !canBindTask.value) return
-  bindSearch.value = ''
-  bindStatus.value = 'all'
-  const project = state.projects.items.find((p) => p.id === projectId)
-  const bound = dayProjects.value.find((p) => p.projectId === projectId)
-  const boundTaskId = bound ? projectTask(bound) : null
-  bindDialog.value = {
-    visible: true,
-    projectId,
-    projectName: project?.name || projectId,
-    taskId: boundTaskId || (showsZentao.value ? plan.value?.suggested?.[projectId] : null),
-    boundTaskId,
-    options: hanprintOnly.value
-      ? plan.value.hpTaskOptions.map((task) => ({ ...task, id: task.taskKey, name: task.taskName }))
-      : plan.value?.ztTaskOptions || plan.value?.ztTasks || [],
-    loading: false,
-  }
-  if (showsZentao.value && !bindDialog.value.options.length) {
-    const requestDialog = bindDialog.value
-    requestDialog.loading = true
-    try {
-      const r = await window.gitReport.fillZtTasks()
-      if (bindDialog.value !== requestDialog) return
-      if (r.ok) requestDialog.options = r.tasks
-      else ElMessage.error(r.error || '禅道任务获取失败')
-    } catch (e) {
-      if (bindDialog.value === requestDialog) ElMessage.error(`禅道任务获取失败：${e?.message || e}`)
-    } finally {
-      requestDialog.loading = false
-    }
-  }
-}
-
-async function doBind() {
-  const { projectId } = bindDialog.value
-  const task = selectedBindTask.value
-  if (!projectId || !task || workspaceBusy.value) return
-  bindingSaving.value = true
-  try {
-    const r = await window.gitReport.fillBind(projectId, task.taskId ?? task.id, task.name, bindingPlatform.value, task.taskKey)
-    if (!r.ok) throw new Error(r.error || '保存失败')
-    bindingsByPlatform.value[bindingPlatform.value] = { ...bindings.value, [projectId]: r.binding }
-    bindDialog.value.visible = false
-    ElMessage.success(`已关联「${task.name}」`)
-  } catch (error) {
-    ElMessage.error(`任务关联失败 · ${error.message || error}`)
-    return
-  } finally {
-    bindingSaving.value = false
-  }
-  await updateDraftAfterBinding()
-}
-
-async function unbindProject(projectId) {
-  if (!projectId || workspaceBusy.value) return
-  const name = state.projects.items.find((p) => p.id === projectId)?.name || projectId
-  bindingSaving.value = true
-  try {
-    const r = await window.gitReport.fillUnbind(projectId, bindingPlatform.value)
-    if (!r?.ok) throw new Error(r?.error || '解除失败')
-    const next = { ...bindings.value }
-    delete next[projectId]
-    bindingsByPlatform.value[bindingPlatform.value] = next
-    bindDialog.value.visible = false
-    ElMessage.success(`已解除「${name}」的任务关联`)
-  } catch (e) {
-    ElMessage.error(`解除绑定失败：${e?.message || e}`)
-    return
-  } finally {
-    bindingSaving.value = false
-  }
-  await updateDraftAfterBinding()
-}
-
-function doUnbind() {
-  return unbindProject(bindDialog.value.projectId)
-}
-
-async function updateDraftAfterBinding() {
-  const mode = platform.value
-  if (showsZentao.value) {
-    state.fillReport.plans[mode === 'zentao' ? 'combined' : 'zentao'] = null
-    state.fillReport.plans.hanprint = null // 旧禅道绑定可作为汉印同源任务的默认建议
-  }
-  // 旧草案立即停止提交。刷新失败时也不会写入已解除或更换的任务。
-  if (!plan.value) return
-  const draft = { ...plan.value, bindingChanged: true }
-  state.fillReport.plans[mode] = draft
-  if (hanprintOnly.value) await recomputePlan()
-  else await generate()
-}
-
-/** 本次未包含的旧工时：平台 + 任务编号 + 计划里的项目名 + 条数/工时或占比 */
-function leftoverLines(leftovers) {
-  const dayProjects = plan.value?.dayProjects || []
-  return (leftovers || []).map((item) => {
-    const project = dayProjects.find((p) => item.taskKey ? p.taskKey === item.taskKey : String(p.taskId) === String(item.taskId))
-    const name = item.projectName || project?.projectName
-    const amount = item.platform === 'hanprint' ? `${item.count} 条 · ${item.percent}%` : `${item.count} 条 · ${item.hours}h`
-    const platform = item.platform === 'hanprint' ? '汉印' : '禅道'
-    return `${platform} #${item.taskId}${name ? ` ${name}` : ''} · ${amount}`
-  })
-}
-
-/** 确认清理本工具今日写入、本次未包含的旧工时（删除不可恢复，主进程只删内容/工时完全匹配的记录） */
-async function confirmCleanupLeftovers(leftovers) {
-  try {
-    await ElMessageBox.confirm(
-      `填报日期内已有本工具写入的记录\n${leftoverLines(leftovers).join('\n')}\n\n继续提交会先删除这些记录，再按本次分配写入。删除后无法恢复。`,
-      '清理旧工时',
-      { type: 'warning', confirmButtonText: '删除并提交', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', customClass: 'fill-cleanup-confirm' },
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function submitFill(preview) {
-  const p = activeDraft.value
-  if (!canSubmit.value || (!preview && (p.submittedAt || p.partialFailure))) return
-  const mode = platform.value
-  const tasks = !p.manual && showsZentao.value ? p.tasks.map((t) => ({ taskId: t.taskId, taskName: t.taskName, rows: t.rows })) : []
-  const hpItems = showsHanprint.value ? p.hpItems || [] : []
-  const ztCount = p.manual && showsZentao.value ? p.rows.length : tasks.length
-  const hpCount = p.manual && showsHanprint.value ? (mode === 'combined' ? p.hpShares.length : p.rows.length) : hpItems.length
-  const targets = []
-  if (ztCount) targets.push('zentao')
-  if (hpCount) targets.push('hanprint')
-  if (!preview) {
-    const destination = [
-      ztCount ? `禅道 ${ztCount} 个任务（${p.manual ? p.hours : totalHours.value} 小时）` : '',
-      hpCount ? `汉印 ${hpCount} 条工时（占比合计 ${p.manual ? p.total : hpPercentTotal.value}%）` : '',
-    ].filter(Boolean).join('、')
-    const existing = p.manual
-      ? p.rows.some((row) => row.existingPercent || row.existingHours)
-      : (tasks.length && ztExistingCount.value) || (hpItems.length && hpExistingCount.value)
-    const scope = mode === 'combined' && !hpCount ? '本次只提交禅道。' : ''
-    try {
-      await ElMessageBox.confirm(
-        `确认提交 ${p.date} 的${destination}？${existing ? '匹配的当日记录将更新。' : ''}${scope}`,
-        '确认提交',
-        { type: 'warning', confirmButtonText: '提交', cancelButtonText: '取消' },
-      )
-    } catch {
-      return
-    }
-  }
-  if (platform.value !== mode || p !== activeDraft.value || !canSubmit.value) return
-  state.fillReport.submitting = true
-  try {
-    const payload = { ...requestPlatform.value, date: p.date, dryRun: preview }
-    if (p.manual) {
-      payload.manual = true
-      if (ztCount) {
-        payload.zt = {
-          scope: p.ztScope, hours: Number(p.hours),
-          allocations: p.rows.map(row => ({
-            taskId: row.taskId, percent: row.amount, work: row.work.trim(),
-            ...(hpCount && { hpTaskKey: row.hpTaskKey }),
-          })),
-        }
-        if (hpCount) payload.hp = { scope: p.hpScope }
-      } else {
-        payload.hp = {
-          scope: p.hpScope,
-          allocations: p.rows.map((row) => ({ taskKey: row.taskKey, percent: row.amount })),
-        }
-      }
-    } else {
-      payload.workWindow = { startTime: p.rangeStart, endTime: p.rangeEnd, crossDay: !!p.crossDay, ...p.workConfig }
-    }
-    if (tasks.length) payload.tasks = tasks
-    if (hpItems.length) payload.hp = { items: hpItems }
-    let r = await window.gitReport.fillSubmit(toPlain(payload))
-    // 本次未包含但平台仍有本工具今日写入的旧工时：确认后删除这些记录再提交
-    if (!preview && !r.ok && r.code === 'leftovers' && Array.isArray(r.leftovers) && r.leftovers.length) {
-      if (!await confirmCleanupLeftovers(r.leftovers)) return
-      if (p !== activeDraft.value || mode !== platform.value || p.date !== fillDate.value) return
-      r = await window.gitReport.fillSubmit(toPlain({ ...payload, cleanupLeftovers: true }))
-    }
-    if (p.manual && !preview && r.logAt && (!r.ok || r.hp?.error)) {
-      state.fillReport.manualDrafts[p.draftKey].failedLogAt = r.logAt
-    }
-    if (!r.ok) {
-      ElMessage.error(r.error || '提交失败')
-      return
-    }
-    if (p.manual && ztCount && r.results?.length !== ztCount) {
-      ElMessage.error('禅道填报结果不完整，请核对平台工时记录')
-      return
-    }
-    if (p.manual && hpCount && !r.hp) {
-      ElMessage.error('未收到汉印填报结果，请核对平台工时记录')
-      return
-    }
-    if (preview) {
-      if (r.hp?.error) {
-        ElMessage.error(`汉印预览失败 · ${r.hp.error}`)
-        return
-      }
-      const sections = p.manual ? [manualReportText(p, r)] : [
-        tasks.length ? `【禅道工时】\n${JSON.stringify(r.results, null, 2)}` : '',
-        hpItems.length ? `【汉印工时】\n${JSON.stringify(r.hp?.json ?? hpItems, null, 2)}` : '',
-      ].filter(Boolean)
-      const cleanupNote = Array.isArray(r.leftovers) && r.leftovers.length
-        ? `\n\n【提交时将先删除的旧工时】\n${leftoverLines(r.leftovers).join('\n')}`
-        : ''
-      previewDialog.value = {
-        visible: true,
-        content: sections.join('\n\n') + cleanupNote,
-      }
-    } else {
-      if (showSubmitResult(r, '已提交')) {
-        const submittedAt = new Date().toTimeString().slice(0, 5)
-        if (p.manual) markSubmitted(p, submittedAt)
-        else state.fillReport.plans[mode] = { ...p, submittedAt }
-      } else if (r.results?.length) {
-        if (p.manual) state.fillReport.manualDrafts[p.draftKey].partialFailure = true
-        else state.fillReport.plans[mode] = { ...p, partialFailure: true, failedLogAt: r.logAt }
-        historyTab.value = 'logs'
-      }
-    }
-  } catch (e) {
-    ElMessage.error(`提交失败：${e?.message || e}`)
-  } finally {
-    state.fillReport.submitting = false
-    if (!preview) {
-      invalidateTasks()
-      refreshRecordsIfActive(targets)
-      loadLogs()
-    }
-  }
-}
-
-function showSubmitResult(result, verb) {
-  if (result.historyError) ElMessage.warning({ message: result.historyError, duration: 8000 })
-  const tasks = result.results || []
-  const hp = result.hp
-  if (hp?.error) {
-    const message = `汉印提交失败 · ${hp.error}`
-    if (tasks.length) ElMessage.warning({ message: `禅道已提交，${message}。可在提交记录中重试汉印。`, duration: 8000 })
-    else ElMessage.error(message)
-    return false
-  }
-  const updated = tasks.reduce((sum, task) => sum + (task.updated || 0), 0)
-  const appended = tasks.reduce((sum, task) => sum + (task.appended || 0), 0)
-  const changes = [
-    tasks.length ? `禅道 ${tasks.length} 个任务（更新 ${updated} 行 / 新增 ${appended} 行）` : '',
-    hp ? `汉印工时（更新 ${hp.updated || 0} 条 / 新增 ${hp.appended || 0} 条）` : '',
-  ].filter(Boolean)
-  ElMessage.success(changes.length ? `${verb} ${changes.join('、')}` : verb)
-  return true
-}
-
-function manualReportText(p, preview) {
-  const sections = []
-  if (p.mode !== 'hanprint') {
-    const lines = [`禅道工时 · ${p.date} · 合计 ${p.hours} 小时`]
-    for (const [i, row] of p.rows.entries()) {
-      const result = preview?.results[i]
-      const action = result ? (result.updated ? ' · 更新' : ' · 新增') : ''
-      lines.push(`#${row.taskId} ${result?.taskName || row.taskName}    ${result?.consumed ?? row.consumed}h（${row.amount}%）${action}`, row.work.trim())
-    }
-    sections.push(lines.join('\n'))
-  }
-  if (p.mode !== 'zentao') {
-    const rows = p.mode === 'combined' ? p.hpShares : p.rows
-    const lines = preview ? preview.hp.json.map(item => `${item.TaskName} · ${item.ProjectName}    ${item.Percent}%    ${item.Id ? '更新' : '新增'}`)
-      : rows.map(row => `${row.taskName} · ${row.projectName}  ${row.amount ?? row.percent}%`)
-    sections.push([`汉印工时 · ${p.date} · 合计 ${p.total}%`, ...lines].join('\n'))
-  }
-  return sections.join('\n\n')
-}
-
-function buildReportText() {
-  const p = activeDraft.value
-  if (p.manual) return manualReportText(p)
-  const lines = [`${platformTitle.value} · ${p.date}`, `${p.rangeStart}–${p.crossDay ? '次日 ' : ''}${p.rangeEnd} · 共 ${p.commitCount} 条提交 · ${p.planned.length} 个项目 · 合计 ${totalHours.value}h`, '']
-  if (p.timeAllocationError) lines.unshift('草案未通过工时校验 · ' + p.timeAllocationError, '')
-  for (const item of p.planned) {
-    lines.push(`${item.hours}h  [${item.projectName}]（${item.commitCount} 条提交）`)
-    lines.push(item.work)
-    lines.push('')
-  }
-  if (showsHanprint.value && p.hpItems?.length) {
-    lines.push('汉印占比分配')
-    for (const item of p.hpItems) lines.push(`${item.ProjectName} · ${item.TaskName}  ${item.Percent}%`)
-  }
-  if (showsZentao.value) {
-    lines.push('禅道任务汇总')
-    for (const t of p.tasks) {
-      lines.push(`#${t.taskId} ${t.taskName}  ${t.consumed}h${t.taskLeft !== null ? `（剩余 ${t.taskLeft}h → ${t.left}h）` : ''}`)
-    }
-  }
-  return lines.join('\n')
-}
-
-async function copyReport() {
-  try {
-    await window.gitReport.copyText(buildReportText())
-    ElMessage.success('已复制到剪贴板')
-  } catch (e) {
-    ElMessage.error('复制失败')
-  }
-}
+// ─── 活动报告文本 ───
+const { manualReportText, buildReportText, copyReport } = useFillReportText({ activeDraft, platformTitle, showsHanprint, showsZentao, totalHours })
+// ─── 提交与预览 ───
+const { previewDialog, submitFill } = useFillSubmit({
+  platform, showsZentao, showsHanprint, activeDraft, canSubmit, requestPlatform, fillDate, historyTab, totalHours,
+  hpPercentTotal, ztExistingCount, hpExistingCount, markSubmitted, invalidateTasks, refreshRecordsIfActive, loadLogs,
+  confirmCleanupLeftovers, showSubmitResult, manualReportText, leftoverLines,
+})
 </script>
 
 <style scoped>

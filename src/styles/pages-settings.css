@@ -1,0 +1,96 @@
+/* 设置页：身份管理、AI 模型配置、统计数字、表格与其他细节。由 styles.css 按序 @import，文件之间的先后即级联顺序，不要调换。 */
+/* ---------- 设置页 ---------- */
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  gap: 14px;
+}
+.settings-page > .card { flex-shrink: 0; }
+.settings-page > .settings-repo-card {
+  height: 360px;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+}
+.settings-repo-card > .el-card__header { flex-shrink: 0; }
+.settings-repo-card > .el-card__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.settings-repo-card .table-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.settings-repo-card .table-wrap .el-table { height: 100%; }
+.repo-added-tag { color: var(--brand-text-sub); font-size: 13px; }
+
+/* ---------- 身份管理 ---------- */
+.identity-manager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.identity-manager .el-input { max-width: 230px; }
+
+/* ---------- AI 模型配置 ---------- */
+.ai-manager { width: 100%; }
+.ai-form { display: flex; flex-direction: column; gap: 12px; }
+.ai-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* 控件宽度统一由这里给：原先各字段内联 240/400/440/260 四种宽度，同一列里参差不齐 */
+.ai-form .el-input, .ai-form .el-select { width: 400px; }
+.ai-label {
+  width: 84px;
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--brand-text);
+  text-align: right;
+}
+.ai-hint { font-size: 13px; color: var(--brand-text-sub); }
+.ai-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--surface-subtle);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ai-result {
+  font-size: 13px;
+  font-family: var(--brand-mono);
+  max-width: 560px;
+  word-break: break-all;
+}
+.ai-result.ok { color: var(--brand-accent); }
+.ai-result.err { color: var(--danger); }
+.ai-note { margin-top: 12px; line-height: 1.7; font-size: 13px; }
+
+/* ---------- 统计数字：等宽字体 + 更大（数据感） ---------- */
+.el-statistic__number {
+  font-family: inherit;
+  font-size: 24px !important;
+  font-weight: 600;
+  color: var(--brand-text);
+  font-variant-numeric: tabular-nums;
+}
+.el-statistic__head { color: var(--brand-text-sub); font-size: 12px; }
+
+/* ---------- 表格 ---------- */
+.el-table {
+  --el-table-header-bg-color: var(--surface-subtle);
+  --el-table-border-color: var(--line);
+  --el-table-row-hover-bg-color: var(--accent-soft);
+}
+.el-table th { color: var(--text-muted); font-weight: 600; }
+.el-table__inner-wrapper::before { display: none; }
+
+/* ---------- 其他细节 ---------- */
+.el-tag { border-radius: 6px; }
+.el-collapse-item__header { font-weight: 500; color: var(--brand-text); }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 5px; }
+::-webkit-scrollbar-track { background: transparent; }

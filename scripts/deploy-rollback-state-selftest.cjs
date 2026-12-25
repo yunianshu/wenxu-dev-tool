@@ -1,8 +1,8 @@
 /** SSH 替身验证连接期互斥、取消、失败结果及历史服务器脚本更新。 */
-const assert = require('assert/strict'), fs = require('fs'), path = require('path'), Module = require('module')
+const assert = require('assert/strict'), fs = require('fs'), path = require('path')
 const { EventEmitter } = require('events')
 const vm = require('vm')
-const filename = path.resolve(__dirname, '../electron/deploy/deploy-service.js')
+const { compileWithStubs, REAL } = require('./selftest-helpers/compile-with-stubs.cjs')
 const project = { id: 'fixture', name: '隔离项目', deployMode: 'script', targets: [{ id: 't', name: '测试', server: { host: 'fixture.invalid' }, remotePath: '/fixture', health: { enabled: false } }] }
 let connect, commands = [], uploaded = [], records = [], events = [], executionFailed = false
 const history = { writeLog: () => '隔离日志', add: record => records.push(structuredClone(record)) }
@@ -25,23 +25,22 @@ function connection() {
     return stream
   } }) }
 }
-const mod = new Module(filename, module)
-mod.filename = filename; mod.paths = Module._nodeModulePaths(path.dirname(filename))
-mod.require = name => {
+// 部署实现拆成了同目录的多个模块（deploy-service.js 只做聚合转发），替身要同样套到这些子模块上；
+// deploy-script / local-command 是入口没有直接引用的内部模块（deploy.sh 读取与输出协议、本机命令执行），需要点名
+const service = compileWithStubs('../electron/deploy/deploy-service.js', (name) => {
   if (name === './ssh-service') return ssh
   if (name === './deploy-projects') return { list: () => [project], getCredentials: () => ({}) }
   if (name === './history') return history
   if (name === './output-cleanup') return require('../electron/deploy/output-cleanup')
   if (name.startsWith('.')) return {}
-  return Module.prototype.require.call(mod, name)
-}
-mod._compile(fs.readFileSync(filename, 'utf8'), filename)
-const service = mod.exports
+  return REAL
+}, { implementation: ['./deploy-script', './local-command'] })
 service.setEmitter((channel, payload) => { if (channel === 'deploy:done') events.push(payload.record) })
 // 执行真实 IPC 注册函数，验证项目页与部署页都不能绕过正在运行的任务。
 const handlers = new Map(), writes = []
 const backend = new Proxy({}, { get: (_, name) => () => { writes.push(name); return { ok: true } } })
-const mainSource = fs.readFileSync(path.resolve(__dirname, '../electron/main.js'), 'utf8')
+// 运行期写入拦截的 IPC 处理段按功能拆在 electron/ipc/ 下（函数体逐字未变），仍按源码文本截取后单独求值
+const ipcSources = ['deploy-ipc', 'projects-ipc'].map((name) => fs.readFileSync(path.resolve(__dirname, `../electron/ipc/${name}.js`), 'utf8'))
 const context = { ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, deployService: service, deployProjects: backend, projectService: backend, aiDeploy: backend }
 const ipcCases = [
   ['projects:save', { id: 'fixture' }], ['projects:remove', 'fixture'],
@@ -49,10 +48,12 @@ const ipcCases = [
   ['deploy:ai:apply', { projectId: 'fixture', targetId: 't', plan: {} }],
 ]
 for (const [name] of ipcCases) {
-  const start = mainSource.indexOf(`ipcMain.handle('${name}'`)
+  const source = ipcSources.find((text) => text.includes(`ipcMain.handle('${name}'`))
+  assert(source, name)
+  const start = source.indexOf(`ipcMain.handle('${name}'`)
   assert(start >= 0, name)
-  const end = name === 'deploy:ai:apply' ? mainSource.indexOf('\n  })', start) + 5 : mainSource.indexOf('\n', start)
-  vm.runInNewContext(mainSource.slice(start, end), context)
+  const end = name === 'deploy:ai:apply' ? source.indexOf('\n  })', start) + 5 : source.indexOf('\n', start)
+  vm.runInNewContext(source.slice(start, end), context)
 }
 async function main() {
   let flight = service.rollback('fixture', 'target', 't')

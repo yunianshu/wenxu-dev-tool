@@ -26,7 +26,8 @@ async function main() {
   })
   const listeners = new Set()
   const sender = { send: (_channel, payload) => { for (const fn of listeners) fn(payload) } }
-  const source = fs.readFileSync(path.join(__dirname, '../electron/main.js'), 'utf8')
+  // AI 对话的 IPC 处理段在 electron/ipc/ai-ipc.js（函数体逐字未变），按源码文本截取后求值
+  const source = fs.readFileSync(path.join(__dirname, '../electron/ipc/ai-ipc.js'), 'utf8')
   const start = source.indexOf('  const aiControllers = new WeakMap()')
   const end = source.indexOf("  ipcMain.handle('ai:test'", start)
   assert(start >= 0 && end > start, '应加载实际 AI IPC 处理段')
