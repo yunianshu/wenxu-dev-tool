@@ -880,7 +880,7 @@ await test('全部未匹配时返回空', () => {
 console.log('汉印客户端请求构造:')
 function makeHpClient(handler) {
   const ff = fakeFetch(handler)
-  const client = new HanprintClient({ baseUrl: 'http://hp.example', clientId: '1', account: '21290', password: 'secret', fetchImpl: ff.impl })
+  const client = new HanprintClient({ baseUrl: 'http://hp.example', clientId: '1', account: 'hp-test-user', password: 'secret', fetchImpl: ff.impl })
   return { client, ff }
 }
 function jsonResp(obj, setCookies = []) {
@@ -890,7 +890,7 @@ function jsonResp(obj, setCookies = []) {
 await test('登录：getToken 参数与 token 保存', async () => {
   const { client, ff } = makeHpClient((url) => {
     if (url.includes('/login/getToken')) {
-      assert.ok(url.includes('clientId=1') && url.includes('userName=21290') && url.includes('pwd=secret'))
+      assert.ok(url.includes('clientId=1') && url.includes('userName=hp-test-user') && url.includes('pwd=secret'))
       return jsonResp({ code: 0, data: 'tok-1' })
     }
     return jsonResp({ code: 0, data: null })
@@ -1376,7 +1376,7 @@ await test('submit：dryRun 预览不留痕', async () => {
 })
 
 await test('getGroups：空结果不进 60s 缓存（重试必须真实重取）', async () => {
-  store.save({ hanprint: { baseUrl: 'http://hp-cache.example', clientId: '1', account: '21290', password: 'secret' } })
+  store.save({ hanprint: { baseUrl: 'http://hp-cache.example', clientId: '1', account: 'hp-test-user', password: 'secret' } })
   let dictHits = 0
   const realFetch = globalThis.fetch
   globalThis.fetch = async (url) => {
@@ -1692,7 +1692,7 @@ await test('全新配置（无 config.json）回落公司默认地址与公司 1
 })
 await test('历史配置里地址/公司留空 → 回落默认，不显示空值', () => {
   // 直接构造无 profiles 的旧配置；新版 save 会升级数据，不能用来生成历史样本。
-  fs.writeFileSync(path.join(tmpRoot, 'userdata', 'config.json'), JSON.stringify({ ai: { baseUrl: '' }, zentao: { baseUrl: '', account: 'wgl' }, hanprint: { baseUrl: '', clientId: '', account: '21290' } }))
+  fs.writeFileSync(path.join(tmpRoot, 'userdata', 'config.json'), JSON.stringify({ ai: { baseUrl: '' }, zentao: { baseUrl: '', account: 'wgl' }, hanprint: { baseUrl: '', clientId: '', account: 'hp-test-user' } }))
   const cfg = store.load()
   assert.strictEqual(cfg.ai.baseUrl, 'http://ai.sysapp.prttech.com:18080/v1')
   assert.strictEqual(cfg.zentao.baseUrl, 'http://10.11.34.2')
@@ -1703,7 +1703,7 @@ await test('用户填过其他地址/公司则原样保留（不被默认值覆�
   store.save({
     ai: { baseUrl: 'http://192.168.1.9:8080/v1' },
     zentao: { baseUrl: 'http://192.168.1.9:8080', account: 'wgl' },
-    hanprint: { baseUrl: 'http://192.168.1.9:5293', clientId: '2', account: '21290' },
+    hanprint: { baseUrl: 'http://192.168.1.9:5293', clientId: '2', account: 'hp-test-user' },
   })
   const cfg = store.load()
   assert.strictEqual(cfg.ai.baseUrl, 'http://192.168.1.9:8080/v1')
@@ -1874,7 +1874,7 @@ if (gitOk()) {
   store.save({
     roots: [],
     identities: [{ name: 'Me', email: 'me@corp.com' }],
-    hanprint: { baseUrl: 'http://hp.example', clientId: '1', account: '21290', password: 'secret' },
+    hanprint: { baseUrl: 'http://hp.example', clientId: '1', account: 'hp-test-user', password: 'secret' },
   })
 
   await test('汉印独立计划从本平台选任务，只有唯一的旧禅道绑定可作默认值', async () => {
@@ -2140,7 +2140,7 @@ if (gitOk()) {
     store.save({
       roots: [],
       identities: [{ name: 'Me', email: 'me@corp.com' }],
-      hanprint: { baseUrl: 'http://hp.example', clientId: '1', account: '21290', password: 'secret' },
+      hanprint: { baseUrl: 'http://hp.example', clientId: '1', account: 'hp-test-user', password: 'secret' },
       zentao: { baseUrl: 'http://zt.example', account: 'me', password: 'p@ss' },
     })
     const origZt = ztSvc.ensureClient
@@ -2201,7 +2201,7 @@ await test('ensureClient：并发首次调用共享同一次登录，调用方�
 })
 store.save({
   zentao: { baseUrl: 'http://zt-rec.example', account: 'wgl', password: 'p@ss' },
-  hanprint: { baseUrl: 'http://hp-rec.example', clientId: '1', account: '21290', password: 'secret' },
+  hanprint: { baseUrl: 'http://hp-rec.example', clientId: '1', account: 'hp-test-user', password: 'secret' },
 })
 
 /** 打桩两个平台客户端，并记录本次实际查询的任务与日期 */
@@ -2357,7 +2357,7 @@ await test('records：独立查询只访问指定平台', async () => {
 await test('records：平台未配置时只回报提示，不抛异常也不发起查询', async () => {
   store.save({
     zentao: { baseUrl: 'http://zt-rec.example', account: 'wgl', clearPwd: true },
-    hanprint: { baseUrl: 'http://hp-rec.example', clientId: '1', account: '21290', clearPwd: true },
+    hanprint: { baseUrl: 'http://hp-rec.example', clientId: '1', account: 'hp-test-user', clearPwd: true },
   })
   const { ztQueried, hpQueried } = stubRecordClients()
   const r = await fill.records({ date: '2026-10-14' })

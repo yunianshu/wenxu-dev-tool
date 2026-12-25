@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld('gitReport', {
   // 配置
   configLoad: () => ipcRenderer.invoke('config:load'),
   configSave: (cfg) => ipcRenderer.invoke('config:save', toPlain(cfg)),
+  // 仅允许前台设置页在用户操作后单独读取汉印密码，常规配置始终只返回掩码。
+  showHanprintPassword: () => {
+    if (!navigator.userActivation?.isActive || !document.hasFocus() ||
+        !document.activeElement?.matches('.settings-page button[data-hanprint-eye]')) {
+      return Promise.resolve({ ok: false, error: '请点击密码框右侧的眼睛查看' })
+    }
+    return ipcRenderer.invoke('config:showHanprintPassword')
+  },
   // 目录
   pickDirectory: () => ipcRenderer.invoke('dialog:pickDirectory'),
   // 文件（如 SSH 私钥）

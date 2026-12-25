@@ -55,7 +55,7 @@ const DEFAULTS = {
     lunchStart: '12:00',  // 午休区间（默认 1 小时，自动从工作分钟数中扣除）
     lunchEnd: '13:00',
   },
-  // 一键填报（汉印工时平台）：密码经 safeStorage 加密后以 pwdEnc 落盘，明文不出主进程
+  // 一键填报（汉印工时平台）：常规加载只返回掩码，设置页点击查看时单独读取。
   hanprint: {
     baseUrl: 'http://10.10.21.2:5293', // 公司内网汉印工时平台（默认地址，可按需改）
     clientId: '1',        // 1=厦门汉印 2=江西外协（默认 1）
@@ -283,7 +283,7 @@ function getZentaoPwd() {
   return zt ? decryptText(zt.pwdEnc) : ''
 }
 
-/** 主进程专用：返回汉印登录密码明文（绝不发往渲染层） */
+/** 用于汉印登录及主窗口的临时密码预览，不加入 config:load。 */
 function getHanprintPwd() {
   const hp = readStored().hanprint
   return hp ? decryptText(hp.pwdEnc) : ''

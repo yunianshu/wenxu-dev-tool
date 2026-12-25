@@ -4,6 +4,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, webContents, Tray, nativeImage } = require('electron')
 const path = require('path')
 const fs = require('fs')
+const { pathToFileURL } = require('node:url')
 const gitService = require('./git-client')
 const store = require('./store')
 const reportHistory = require('./report-history')
@@ -347,6 +348,23 @@ function registerIpc() {
 
   // 配置
   ipcMain.handle('config:load', () => store.load())
+  ipcMain.handle('config:showHanprintPassword', (event) => {
+    const denied = { ok: false, error: '请在主窗口查看汉印密码' }
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return denied
+    // Tauri 在宿主校验调用窗口，Electron 只接受本应用的主框架。
+    if (process.env.PLM_NODE_BACKEND !== '1') {
+      const expected = new URL(process.env.ELECTRON_RENDERER_URL || pathToFileURL(path.join(__dirname, '../dist/index.html')))
+      if (!mainWindow.isFocused() || event.senderFrame !== event.sender.mainFrame ||
+          event.senderFrame?.url.split(/[?#]/)[0] !== expected.href.split(/[?#]/)[0]) return denied
+    }
+    try {
+      const password = store.getHanprintPwd()
+      if (!password) return { ok: false, error: '未找到可用的汉印密码，请重新输入并保存' }
+      return { ok: true, password }
+    } catch {
+      return { ok: false, error: '无法显示已保存的汉印密码' }
+    }
+  })
   ipcMain.handle('config:save', (_e, cfg) => {
     // 变更判定必须在写盘之前取基线：save 之后两次 load 读到的是同一份盘上内容，永远判定为「未变化」
     const before = store.load()

@@ -23,6 +23,7 @@ async function main() {
   const errors = []
   let confirmation = deferred()
   const originalWindow = global.window
+  const originalDocument = global.document
   const originalRaf = global.requestAnimationFrame
   const element = {
     ElMessage: { error: (message) => errors.push(message), success() {}, warning() {}, info() {} },
@@ -264,6 +265,41 @@ async function main() {
     ]
     for (const item of credentials) item.input.value = item.value
     await settings.setup.saveConfig()
+    const settingsWindow = global.window
+    global.window = Object.assign(new EventTarget(), settingsWindow)
+    global.document = new EventTarget()
+    const hp = vue.reactive({ account: state.config.hanprint, modelValue: '' })
+    const input = mount('src/components/HanprintPasswordInput.vue', hp)
+    const toggle = () => input.setup.toggle({ currentTarget: { focus() {} } })
+    const response = { ok: true, password: store.getHanprintPwd() }
+    const delayed = deferred()
+    let reads = 0
+    api.showHanprintPassword = () => ++reads === 1 ? delayed.promise : Promise.resolve(response)
+    const pendingReveal = toggle()
+    window.dispatchEvent(new Event('blur'))
+    delayed.resolve(response)
+    await pendingReveal
+    assert.equal(input.setup.preview.value, '', '失焦后迟到的密码不能显示')
+    await toggle()
+    assert.equal(input.setup.preview.value, response.password)
+    assert.equal(input.emits.length, 0, '只读预览不能回填新密码')
+    assert(!Object.hasOwn(state.config.hanprint, 'password'))
+    await settings.setup.saveConfig()
+    assert.equal(store.getHanprintPwd(), response.password, '查看后保存不能覆盖密码')
+    await toggle()
+    assert.equal(input.setup.preview.value, '')
+    hp.modelValue = '测试新输入'
+    await toggle()
+    assert.equal(input.setup.showDraft.value, true)
+    assert.equal(reads, 2, '有新输入时只切换显示，不读取保存的密码')
+    hp.modelValue = ''
+    assert.equal(input.setup.visible.value, false)
+    await toggle()
+    input.unmount()
+    global.window = settingsWindow
+    global.document = originalDocument
+    assert.equal(input.setup.preview.value, '', '离开设置时清除预览')
+    console.log('  ✓ 汉印密码只读预览、失焦取消、显示切换和输入隔离')
     for (const item of credentials) {
       assert.equal(item.read(), item.value)
       assert.equal(item.input.value, '')
@@ -572,6 +608,7 @@ async function main() {
   } finally {
     for (const app of apps) app.unmount()
     global.window = originalWindow
+    global.document = originalDocument
     global.requestAnimationFrame = originalRaf
     const resolved = path.resolve(root)
     assert(resolved.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(resolved).startsWith('ui-state-selftest-'))

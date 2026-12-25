@@ -226,7 +226,7 @@
           </div>
           <div class="wizard-field">
             <label>工号</label>
-            <el-input v-model="state.config.hanprint.account" placeholder="如 21290" autocomplete="off" />
+            <el-input v-model="state.config.hanprint.account" placeholder="请输入工号" autocomplete="off" />
           </div>
           <div class="wizard-field">
             <label>密码</label>

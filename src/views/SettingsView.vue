@@ -323,15 +323,14 @@
           </div>
           <div class="ai-row">
             <span class="ai-label">工号</span>
-            <el-input v-model="state.config.hanprint.account" placeholder="如 21290" style="width: 320px" autocomplete="off" />
+            <el-input v-model="state.config.hanprint.account" placeholder="请输入工号" style="width: 320px" autocomplete="off" />
           </div>
           <div class="ai-row">
             <span class="ai-label">密码</span>
-            <el-input
+            <HanprintPasswordInput
+              v-if="activeSection === 'fill'"
               v-model="hpPwdInput"
-              type="password"
-              show-password
-              :placeholder="state.config.hanprint.pwdConfigured ? `${state.config.hanprint.pwdMasked}（留空保持不变，输入新密码替换）` : '汉印平台密码（未配置）'"
+              :account="state.config.hanprint"
               style="width: 320px"
             />
             <el-button v-if="state.config.hanprint.pwdConfigured" size="small" text type="danger" @click="clearHpPwd">
@@ -477,6 +476,7 @@ import { toPlain } from '../utils/ipc'
 import { shortPath, pathKey } from '../utils/path'
 import TerminalFontSettings from '../components/TerminalFontSettings.vue'
 import SetupChecklist from '../components/SetupChecklist.vue'
+import HanprintPasswordInput from '../components/HanprintPasswordInput.vue'
 import { applyTheme } from '../utils/ui-prefs'
 
 const topbarReady = useTopbarReady()

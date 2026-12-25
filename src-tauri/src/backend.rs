@@ -408,10 +408,25 @@ fn host_window_op_win32_by_hwnd(
 
 #[tauri::command]
 pub async fn backend_call(
+    webview: tauri::Webview,
     state: tauri::State<'_, Backend>,
     channel: String,
     args: Value,
 ) -> Result<Value, String> {
+    if channel == "config:showHanprintPassword" {
+        let window = webview.window();
+        // Windows 的键盘焦点在 WebView2 子窗口上，按前台顶层窗口判断。
+        #[cfg(windows)]
+        let active = window.hwnd().is_ok_and(|hwnd| {
+            // SAFETY: GetForegroundWindow 只读取前台窗口句柄，不接收指针。
+            hwnd == unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }
+        });
+        #[cfg(not(windows))]
+        let active = window.is_focused().unwrap_or(false);
+        if !active || webview.label() != "main" || window.label() != "main" {
+            return Err("请在主窗口查看汉印密码".into());
+        }
+    }
     let id = state.sequence.fetch_add(1, Ordering::Relaxed) + 1;
     let (sender, receiver) = mpsc::channel();
     state
