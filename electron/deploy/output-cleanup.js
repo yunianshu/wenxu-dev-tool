@@ -7,6 +7,8 @@ const { SKIP, BUILD_DIRS, gitOptions, gitArgs, stamp, digest, check, copyInfo, t
 
 const OUTPUTS = new Set(['out', 'output', 'outputs', '.output', 'artifacts', 'artefacts', 'build', 'dist', 'target',
   'build-output', 'test-results', 'test-output', 'staging', 'release'])
+const RELEASE_ARCHIVE = 'release-archive'
+const RELEASE_COPY_NAME = /^release-\d[\w.-]*-[0-9a-f]{10}-[a-zA-Z0-9]{6}$/
 const LOCK = '.steward-output.lock'
 const LARGE = 100 * 1024 ** 2
 const READING = 0, STOP = 1, REMOVING = 2
@@ -57,12 +59,16 @@ function protectedVersions(rows, keep) {
   return [...pins]
 }
 
+function deploymentLock(name) {
+  return name === LOCK || name === '.deploy.lock' || name.startsWith('.steward-retention-') ||
+    ['.archive-stage.collect', '.archive-stage.publish', '.steward-releases.json'].includes(name)
+}
+
 function locked(entries, own = false) {
   return entries.some(e => {
     const name = e.name.toLowerCase()
     if ((own && name === LOCK) || /^(cargo|yarn|poetry|uv)\.lock$/.test(name)) return false
-    return name.endsWith('.lock') || name.startsWith('.steward-retention-') ||
-      ['.archive-stage.collect', '.archive-stage.publish', '.steward-releases.json', 'current', 'previous', 'rollback'].includes(name)
+    return deploymentLock(name) || name.endsWith('.lock') || ['current', 'previous', 'rollback'].includes(name)
   })
 }
 
@@ -97,6 +103,106 @@ function guard(root, item, protectedPaths, lockDir) {
   }
 }
 
+/** 项目显式启用后，先迁移发布记录，再清空本机的临时输出。 */
+function archiveReleaseOutput(ctx, localArtifact, apply) {
+  const { root, protectedPaths, stopped, report } = ctx
+  const output = path.join(root, 'output'), archive = path.join(root, RELEASE_ARCHIVE)
+  if (!fs.lstatSync(output, { throwIfNoEntry: false })) return localArtifact
+  check([output, archive].every(dir => !protectedPaths.some(p => inside(p, dir) || inside(dir, p))))
+  for (const name of ['output', RELEASE_ARCHIVE]) {
+    git(root, 'check-ignore', '--quiet', '--', name + '/')
+  }
+  const tracked = git(root, 'ls-files', '--cached', '--with-tree=HEAD', '-z', '--', '.').split('\0').filter(Boolean)
+  check(!tracked.some(file => [output, archive].some(dir => inside(dir, path.resolve(root, file)))))
+  const worktrees = git(root, 'worktree', 'list', '--porcelain', '-z').split('\0')
+  check(!worktrees.some(line => line.startsWith('worktree ') && inside(output, path.resolve(line.slice(9)))))
+
+  const device = stamp(root, true).dev
+  const localDirectory = dir => {
+    const saved = stamp(dir, true)
+    check(saved.dev === device && path.relative(dir, fs.realpathSync.native(dir)) === '')
+    return saved
+  }
+  const before = localDirectory(output)
+  check(!locked(fs.readdirSync(root, { withFileTypes: true })))
+  if (fs.lstatSync(archive, { throwIfNoEntry: false })) localDirectory(archive)
+  const ready = fs.readdirSync(output, { withFileTypes: true })
+  check(!locked(ready))
+  const releases = eligibleReleases(ready, output)
+  const releaseNames = new Set(releases.map(entry => entry.name))
+  const active = localArtifact && inside(output, localArtifact) ? path.relative(output, localArtifact) : ''
+  if (active) check(releaseNames.has(active.split(path.sep)[0]))
+  for (const { name } of releases) {
+    const dir = path.join(output, name)
+    localDirectory(dir)
+    check(!locked(fs.readdirSync(dir, { withFileTypes: true })))
+    check(!fs.lstatSync(path.join(archive, name), { throwIfNoEntry: false }))
+  }
+
+  const pending = ready.filter(entry => !releaseNames.has(entry.name)).map(entry => path.join(output, entry.name))
+  const outputItems = pending.length
+  let bytes = 0, files = 0
+  for (const file of pending) {
+    check(!stopped() && inside(output, file))
+    const stat = fs.lstatSync(file)
+    if (stat.isDirectory()) {
+      localDirectory(file)
+      const entries = fs.readdirSync(file, { withFileTypes: true })
+      // 浏览器测试资料也会留下 CURRENT 或普通 .lock 文件，只把部署锁当作活跃任务。
+      check(!entries.some(entry => deploymentLock(entry.name.toLowerCase())))
+      for (const entry of entries) pending.push(path.join(file, entry.name))
+    } else {
+      check(stat.isSymbolicLink() || (stat.isFile() && BigInt(stat.dev) === device))
+      if (stat.isFile()) bytes += stat.size
+      files++
+    }
+  }
+  if (!apply) return localArtifact
+
+  const lock = path.join(root, LOCK)
+  const fd = fs.openSync(lock, 'wx')
+  try {
+    check(!stopped() && localDirectory(output).key === before.key)
+    if (releases.length) fs.mkdirSync(archive, { recursive: true })
+    if (releases.length) localDirectory(archive)
+    for (const { name } of releases) {
+      const from = path.join(output, name), to = path.join(archive, name)
+      check(inside(output, from) && inside(archive, to) && !fs.lstatSync(to, { throwIfNoEntry: false }))
+      localDirectory(from)
+      fs.renameSync(from, to)
+      report.archived = (report.archived || 0) + 1
+    }
+    check(localDirectory(output).id === before.id)
+    const expected = new Set(pending.slice(0, outputItems))
+    check(fs.readdirSync(output).every(name => expected.has(path.join(output, name))))
+    fs.rmSync(output, { recursive: true, maxRetries: 2 })
+    fs.mkdirSync(output, { recursive: true })
+    report.outputCleared = true
+    report.outputItems = outputItems
+    report.removed += outputItems
+    report.bytes += bytes
+    report.files += files
+    return active ? path.join(archive, active) : localArtifact
+  } finally {
+    try {
+      if (fs.fstatSync(fd, { bigint: true }).ino === fs.lstatSync(lock, { bigint: true }).ino) fs.unlinkSync(lock)
+    } finally { fs.closeSync(fd) }
+  }
+}
+
+function eligibleReleases(entries, output) {
+  return entries.filter(entry => {
+    if (RELEASE_COPY_NAME.test(entry.name)) {
+      check(entry.isDirectory())
+      return true
+    }
+    if (!entry.isDirectory()) return false
+    const dir = path.join(output, entry.name)
+    return fs.existsSync(path.join(dir, 'manifest.json')) &&
+      (fs.existsSync(path.join(dir, 'build.log')) || fs.existsSync(path.join(dir, 'source/release-evidence.json')))
+  })
+}
+
 function packageInfo(dir, name) {
   const match = name.match(/^([\w.+-]+)-v([\w.+-]+)-(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\.tar\.gz$/)
   if (!match) return
@@ -107,10 +213,10 @@ function packageInfo(dir, name) {
 }
 
 /** 一次目录遍历。遇到发布或测试凭证便停止向内查找，避免反复走进整份源码副本。 */
-function discover(ctx) {
+function discover(ctx, directory = ctx.root) {
   const { root, protectedPaths, stopped, report } = ctx
   const groups = new Map(), tests = []
-  const pending = [{ dir: root, output: false, direct: false }]
+  const pending = fs.existsSync(directory) ? [{ dir: directory, output: directory !== root, direct: false }] : []
   const device = stamp(root, true).dev
   function add(item) {
     const group = JSON.stringify([item.file ? 'package' : 'copy', item.file ? item.dir : path.dirname(item.dir), item.project])
@@ -244,7 +350,13 @@ async function scan(options, apply = false) {
     }
     const protectedPaths = options.protectedPaths.map(p => path.resolve(root, p)).filter(p => inside(root, p))
     const ctx = { root, keep, cutoff, stopped, report, protectedPaths }
-    const { groups, tests } = discover(ctx)
+    let localArtifact = options.localArtifact && path.resolve(root, options.localArtifact)
+    if (options.archiveOutput && (!apply || !stop || Atomics.compareExchange(stop, 0, READING, REMOVING) === READING)) {
+      try { localArtifact = archiveReleaseOutput(ctx, localArtifact, apply) }
+      finally { if (stop && apply) Atomics.compareExchange(stop, 0, REMOVING, READING) }
+    }
+    if (localArtifact && inside(root, localArtifact)) protectedPaths.push(localArtifact)
+    const { groups, tests } = discover(ctx, options.archiveOutput ? path.join(root, RELEASE_ARCHIVE) : root)
     function candidate(item, proof, retained = []) {
       if (stopped()) return
       report.candidates++
@@ -291,10 +403,10 @@ async function scan(options, apply = false) {
   return report
 }
 
-function start(root, rows, protectedPaths) {
+function start(root, rows, protectedPaths, { archiveOutput = false, localArtifact } = {}) {
   const settings = policy(process.env)
   const stop = new Int32Array(new SharedArrayBuffer(4))
-  const options = { root, ...settings, pins: protectedVersions(rows, settings.keep), protectedPaths, stop }
+  const options = { root, ...settings, pins: protectedVersions(rows, settings.keep), protectedPaths, stop, archiveOutput, localArtifact }
   const done = new Promise((resolve, reject) => {
     const worker = new Worker(__filename, { workerData: { outputCleanup: options } })
     worker.once('message', resolve)
@@ -312,6 +424,8 @@ function summary(report, ms) {
   const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, bytes)) / 10))
   const size = `${(bytes / 1024 ** unit).toFixed(unit ? 2 : 0)} ${['B', 'KiB', 'MiB', 'GiB'][unit]}`
   let text = `本地历史产物${warning ? '检查未完成' : '检查完成'}，清理 ${removed} 组（${files} 个文件），释放空间 ${size}（按净删除文件大小统计），后台耗时 ${ms} 毫秒`
+  if (report.archived) text += `，归档 ${report.archived} 份发布记录到 ${RELEASE_ARCHIVE}/`
+  if (report.outputCleared) text += `，已清空 output/（移除 ${report.outputItems} 项临时产物）`
   if (skipped) text += `，跳过 ${skipped} 项（受保护、无法访问或校验未通过）`
   if (large) text += `，另保留 ${large} 个至少 100 MiB 的未核实文件`
   if (warning) text += '。' + warning
@@ -322,4 +436,4 @@ if (workerData?.outputCleanup) {
   scan(workerData.outputCleanup, true).then(report => parentPort.postMessage(report))
 }
 
-module.exports = { isNewRelease, start, summary, scan, policy, protectedVersions }
+module.exports = { RELEASE_ARCHIVE, isNewRelease, start, summary, scan, policy, protectedVersions }

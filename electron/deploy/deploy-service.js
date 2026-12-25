@@ -143,18 +143,19 @@ async function cleanAfterRelease({ dir, record, publish, localArtifact }) {
     if (record.historyError || !dir || [...activeRuns.values()].some(run => run.dir === dir)) {
       throw new Error('无法独占项目目录或核实发布历史')
     }
-    const configs = projects.list().map(p => ({ id: p.id, dir: workspaceKey(p.localPath), targets: p.targets }))
+    const configs = projects.list().map(p => ({ id: p.id, dir: workspaceKey(p.localPath), targets: p.targets, archiveOutput: p.deploy?.archiveOutput }))
     const shared = configs.filter(p => p.dir === dir)
     const ids = new Set(shared.map(p => p.id))
     if (!ids.has(record.projectId)) throw new Error('项目目录已变化')
     const protectedPaths = [
       ...configs.filter(p => !ids.has(p.id)).map(p => p.dir),
       ...shared.flatMap(p => p.targets.filter(t => t.dataSync?.enabled === true).map(t => t.dataSync.localDir)),
-      localArtifact,
     ].filter(Boolean)
     const rows = history.list().filter(r => ids.has(r.projectId))
     if (!rows.some(r => r.id === record.id)) throw new Error('发布记录已清除')
-    job = outputCleanup.start(dir, rows, protectedPaths)
+    job = outputCleanup.start(dir, rows, protectedPaths, {
+      localArtifact, archiveOutput: shared.every(p => p.archiveOutput === true),
+    })
     cleanups.set(dir, job)
     report = await job.done
   } catch {
@@ -252,7 +253,8 @@ async function withRun(projectId, targetId, type, execute, { version = '', reque
       await cleanup.stop()
     }
     if (record.status === 'running') await execute(operation)
-    clean = outputCleanup.isNewRelease(record)
+    clean = outputCleanup.isNewRelease(record) ||
+      (project.deploy?.archiveOutput === true && type === 'deploy' && record.status === 'success')
     if (clean) {
       operation.log('info', '本地历史产物将在后台检查，清理结果将追加到本次发布日志')
     }
@@ -924,7 +926,7 @@ function readEvidence(dir) {
 /**
  * 发现可用的发布副本（发布链 prepare 产出到 output/<发布目录>/source）：
  * 发布目录根已带匹配凭证（发布链 deploy.cjs 的调用形态）时无需查找；否则在
- * 各发布目录的 source 下取凭证版本等于发布版本的最新一份。返回 { dir, rel } 或 null。
+ * 临时输出和本机发布归档的 source 下取凭证版本等于发布版本的最新一份。返回 { dir, rel } 或 null。
  */
 function findReleaseCopy(project, ver) {
   if (!ver.version || project.docker?.requireReleaseEvidence !== true) return null
@@ -932,16 +934,22 @@ function findReleaseCopy(project, ver) {
   if (!root || !fs.existsSync(root)) return null
   const rootEvidence = readEvidence(root)
   if (rootEvidence && rootEvidence.version === ver.version) return null
-  const outputDir = path.join(root, 'output')
-  let names = []
-  try { names = fs.readdirSync(outputDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) } catch { return null }
   let best = null
-  for (const name of names) {
-    const dir = path.join(outputDir, name, 'source')
-    const evidence = readEvidence(dir)
-    if (!evidence || evidence.version !== ver.version) continue
-    const stamp = String(evidence.preparedAt || '')
-    if (!best || stamp > best.stamp) best = { dir, rel: `output/${name}/source`, stamp }
+  for (const folder of ['output', outputCleanup.RELEASE_ARCHIVE]) {
+    const base = path.join(root, folder)
+    let entries
+    try {
+      if (!fs.lstatSync(base).isDirectory()) continue
+      entries = fs.readdirSync(base, { withFileTypes: true })
+    } catch { continue }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const dir = path.join(base, entry.name, 'source')
+      const evidence = readEvidence(dir)
+      if (!evidence || evidence.version !== ver.version) continue
+      const stamp = String(evidence.preparedAt || '')
+      if (!best || stamp > best.stamp) best = { dir, rel: `${folder}/${entry.name}/source`, stamp }
+    }
   }
   return best ? { dir: best.dir, rel: best.rel } : null
 }

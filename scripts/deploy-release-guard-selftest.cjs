@@ -13,6 +13,7 @@ const service = require('../electron/deploy/deploy-service')
 
 const ssh = require('../electron/deploy/ssh-service')
 const remote = new Map(), connections = []
+let currentVersion = ''
 ssh.connect = async (config) => {
   connections.push({ host: config.host, port: config.port })
   return { sftp: (cb) => cb(null, { end() {}, createWriteStream(file, options) {
@@ -25,6 +26,7 @@ ssh.close = () => {}
 ssh.mkdirp = async () => {}
 ssh.upload = async (_, local, target) => { remote.set(target, fs.readFileSync(local)) }
 ssh.exec = async (_, command, onLine) => {
+  if (command.startsWith('readlink ') && currentVersion) return { code: 0, stdout: `releases/${currentVersion}\n` }
   if (command.startsWith('sha256sum')) {
     const file = command.match(/^sha256sum '([^']+)'/)[1]
     assert(remote.has(file), `校验的文件必须已上传: ${file}`)
@@ -181,7 +183,7 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
   // 发布改用 output 内的副本时，仍从原仓库检查顶层和模块的过期产物。
   const old = ['module/output/test-old', 'output/test-old'].map((dir) => path.join(wsMixed, dir))
   const protectedOutput = path.join(wsMixed, 'output', 'test-protected')
-  writeTree(wsMixed, { '.gitignore': 'output/\n' })
+  writeTree(wsMixed, { '.gitignore': 'output/\nrelease-archive/\n' })
   for (const dir of [...old, protectedOutput]) {
     writeTree(dir, {
       'build/old.js': 'demo',
@@ -226,6 +228,34 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
   assert(names.includes('from-copy.txt'), `ZIP 应来自发布副本: ${names.join(',')}`)
   assert(!names.includes('from-ws.txt'), '工作区独有文件不得进入发布包')
 
+  // 使用正常发布入口触发归档模式，再验证清空后仍能找到已归档的同版副本。
+  const archiveProject = projects.list().find(project => project.id === d)
+  archiveProject.deploy.archiveOutput = true
+  archiveProject.targets[1].dataSync.enabled = false
+  assert(projects.save(archiveProject).ok)
+  writeTree(path.join(wsMixed, 'output'), {
+    'old-design/preview.png': 'discard',
+    'rel-x/manifest.json': fs.readFileSync(path.join(wsMixed, 'output/rel-x/source/release-evidence.json')),
+    'rel-x/build.log': '保留发布日志',
+  })
+  const archived = Promise.withResolvers()
+  service.setEmitter((channel, event) => {
+    if (channel === 'deploy:history:updated' && event.cleanup && event.projectId === d) archived.resolve()
+  })
+  const archiveTimer = setTimeout(() => archived.reject(new Error('未收到归档清理日志')), 30000)
+  currentVersion = '2.0.0'
+  try {
+    const release = await service.run(d, targetOf(d).id)
+    assert.equal(release.status, 'success', release.message)
+    assert.equal(release.oldVersion, release.version, '同版发布成功也须归档')
+    await archived.promise
+    const latestLog = require('../electron/deploy/history').readLog(release.logFile)
+    assert(latestLog.includes('已清空 output/'), latestLog)
+  } finally { currentVersion = ''; clearTimeout(archiveTimer); service.setEmitter(null) }
+  assert.deepEqual(fs.readdirSync(path.join(wsMixed, 'output')), [])
+  assert.equal(fs.readFileSync(path.join(wsMixed, 'release-archive/rel-x/build.log'), 'utf8'), '保留发布日志')
+  assert.equal(service.findReleaseCopy(archiveProject, { version: '2.0.0' }).rel, 'release-archive/rel-x/source')
+
   // ── 集成：无副本但配置了准备命令 → 自动执行生成副本再发布（一键） ──
   const wsPrep = path.join(root, 'ws-prep')
   writeTree(wsPrep, { 'docker-compose.yml': COMPOSE, 'package.json': pkg('1.9.0') })
@@ -243,7 +273,7 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
   const e = seedProject('guard-prepare', wsPrep, { manual: '3.0.0', evidence: true, prepare: 'node make-release.cjs {version}' })
   record = await service.run(e, targetOf(e).id)
   assert.equal(record.status, 'success', record.message)
-  assert.equal(connections.length, 3)
+  assert.equal(connections.length, 4)
   {
     const zipKey = [...remote.keys()].find((k) => k.includes('/uploads/') && k.includes('guard-prepare') && k.endsWith('.zip'))
     assert(zipKey, '准备命令路径的发布包已上传')
@@ -267,7 +297,7 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
   record = await service.run(g, targetOf(g).id)
   assert.equal(record.status, 'failed')
   assert(record.message.includes('未生成版本 3.0.2 的发布副本'), record.message)
-  assert.equal(connections.length, 3, '准备命令失败路径不得连接服务器')
+  assert.equal(connections.length, 4, '准备命令失败路径不得连接服务器')
 
   // ── 归一化：docker.prepareCommand / prepareTimeoutSec ──
   assert.equal(projects.defaultProject().docker.prepareCommand, '')

@@ -226,6 +226,10 @@
           <el-checkbox v-model="form.deploy.deleteUploadAfterSuccess">成功后删除上传包</el-checkbox>
         </div>
         <div class="f-row">
+          <el-checkbox v-model="form.deploy.archiveOutput">发布成功后归档并清空本机 output</el-checkbox>
+          <span class="f-mini">发布记录移到 release-archive，其余 output 内容会删除</span>
+        </div>
+        <div class="f-row">
           <span class="f-label">保留数量</span>
           <span class="f-mini">最近</span>
           <el-input-number v-model="form.deploy.keepReleases" :min="1" :max="50" controls-position="right" style="width: 90px" />

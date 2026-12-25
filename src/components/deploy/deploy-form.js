@@ -48,6 +48,7 @@ export function emptyProject() {
     scriptMode: { artifactDir: 'release', upgradeScript: 'upgrade.sh', bootstrapJava: false, bootstrapPgdump: false, packageCommand: '', packageTimeoutSec: 900, autoBumpVersion: true, autoReleaseNotes: true },
     deploy: {
       backupCode: true, autoRollback: true, deleteUploadAfterSuccess: true,
+      archiveOutput: false,
       keepReleases: 10, keepBackups: 10,
     },
     targets: [t],

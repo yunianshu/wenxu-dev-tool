@@ -133,6 +133,7 @@ function defaultProject() {
       backupCode: true,
       autoRollback: true,
       deleteUploadAfterSuccess: true,
+      archiveOutput: false,
       keepReleases: 10,
       keepBackups: 10,
     },
@@ -157,6 +158,7 @@ function normalizeProject(p) {
     scriptMode: { ...defaults.scriptMode, ...(source.scriptMode || {}) },
     docker: { ...defaults.docker, ...(source.docker || {}) },
   }
+  c.deploy.archiveOutput = c.deploy.archiveOutput === true
   // 数据库备份配置原为项目级（deploy.backupDatabase/dbType/dbContainer/dbName/dbUser）：
   // 多环境下测试库与生产库是两个实例，现将该组配置改为按部署目标存放。
   // 此处取出旧值供下方迁移到各目标，并从项目级删除——两份真源并存会导致
