@@ -33,7 +33,7 @@
                     <span v-if="task.existingHours" class="meta-existing">已填 {{ task.existingHours }}h</span>
                     <span class="meta-tag" :class="task.finished ? 'is-done' : 'is-active'">{{ task.finished ? '已完成' : `剩余 ${task.left}h` }}</span>
                   </template>
-                  <template v-else>{{ taskOptionMeta(task) }}</template>
+                  <template v-else><span class="meta-text">{{ taskOptionMeta(task) }}</span></template>
                 </span>
               </span>
               <span class="option-icon" aria-hidden="true">
@@ -56,7 +56,7 @@
                     <span v-if="task.existingHours" class="meta-existing">已填 {{ task.existingHours }}h</span>
                     <span class="meta-tag" :class="task.finished ? 'is-done' : 'is-active'">{{ task.finished ? '已完成' : `剩余 ${task.left}h` }}</span>
                   </template>
-                  <template v-else>{{ taskOptionMeta(task) }}</template>
+                  <template v-else><span class="meta-text">{{ taskOptionMeta(task) }}</span></template>
                 </span>
               </span>
               <span class="option-icon" aria-hidden="true">
@@ -309,13 +309,14 @@ h2 > .el-icon { color: var(--accent-strong); font-size: 16px; }
 .task-label { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 4px; }
 .task-label strong { font-size: 13px; line-height: 1.4; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--brand-text); }
 .task-option.is-finished:not(.chosen) .task-label strong { color: var(--ink-soft); font-weight: 500; }
-.option-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; line-height: 1.3; color: var(--text-muted); }
-.option-meta > .meta-id { font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.meta-tag { display: inline-flex; align-items: center; padding: 0 6px; height: 18px; border-radius: 4px; font-size: 11px; }
+.option-meta { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; line-height: 1.3; color: var(--text-muted); }
+.meta-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option-meta > .meta-id { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.meta-tag { flex-shrink: 0; display: inline-flex; align-items: center; padding: 0 6px; height: 18px; border-radius: 4px; font-size: 11px; }
 .meta-tag.is-active { color: var(--accent-strong); background: color-mix(in srgb, var(--accent-strong) 11%, transparent); font-weight: 500; }
 .meta-tag.is-done { color: var(--text-muted); border: 1px solid var(--line); background: transparent; }
 .task-option.chosen .meta-tag.is-done { background: var(--surface-subtle); border-color: transparent; }
-.meta-existing { color: var(--warning); font-variant-numeric: tabular-nums; }
+.meta-existing { flex-shrink: 0; color: var(--warning); font-variant-numeric: tabular-nums; }
 .option-icon { width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); display: grid; place-items: center; flex-shrink: 0; color: var(--accent-strong); font-size: 13px; transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
 .task-option:hover:not(:disabled):not(.chosen) .option-icon { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--surface); }
 .task-option.chosen .option-icon { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--surface); font-size: 12px; }
