@@ -37,7 +37,7 @@
             </el-input>
           </template>
         </div>
-        <span v-if="manualMode && showsZentao" class="manual-hint">{{ showsHanprint ? '禅道填工时，汉印同步占比' : '按任务占比换算工时' }}</span>
+        <span v-if="manualMode" class="manual-hint">{{ showsZentao ? (showsHanprint ? '禅道填工时，汉印同步占比' : '按任务占比换算工时') : '汉印按占比填报，合计需为 100%' }}</span>
         <div v-if="!manualMode" class="fill-toolbar-end">
           <div class="fill-range-tip">
             <span>午休 {{ state.config.zentao?.lunchStart || '12:00' }}–{{ state.config.zentao?.lunchEnd || '13:00' }}</span>
@@ -1363,12 +1363,15 @@ async function copyReport() {
 .fill-platform-tabs { margin: 0 0 0 auto; flex-shrink: 0; -webkit-app-region: no-drag; }
 .fill-platform-tabs :deep(.el-tabs__header) { margin: 0; }
 .fill-platform-tabs :deep(.el-tabs__content) { display: none; }
-.fill-platform-tabs :deep(.el-tabs__item) { height: 63px; line-height: 63px; padding: 0 16px; }
-.fill-platform-tabs :deep(.el-tabs__item:first-of-type) { font-weight: 650; }
-.fill-platform-tabs :deep(.el-tabs__item.is-active) { color: var(--accent-strong); }
-.fill-platform-tabs :deep(.el-tabs__active-bar) { background-color: var(--accent-strong); transition: none; }
+.fill-platform-tabs :deep(.el-tabs__item) { height: 64px; line-height: 64px; padding: 0 14px; font-weight: 400; }
+.fill-platform-tabs :deep(.el-tabs__item:focus),
+.fill-platform-tabs :deep(.el-tabs__item:focus-visible) { outline: none; }
+.fill-platform-tabs :deep(.el-tabs__item:hover) { color: var(--accent-strong); }
+.fill-platform-tabs :deep(.el-tabs__item.is-active) { color: var(--accent-strong); font-weight: 600; }
+.fill-platform-tabs :deep(.el-tabs__active-bar) { height: 2.5px; background-color: var(--accent-strong); transition: none; }
 .fill-platform-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
-.fill-toolbar { display: flex; align-items: center; gap: 12px 20px; min-height: 66px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.fill-toolbar { display: flex; align-items: center; gap: 12px 20px; min-height: 64px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.fill-toolbar.is-manual { min-height: 54px; padding: 10px 16px; margin-bottom: 12px; }
 .manual-hint { margin-left: auto; color: var(--text-muted); font-size: 12px; }
 .manual-hours { width: 100px; }
 .manual-hours.invalid :deep(.el-input__wrapper) { box-shadow: inset 0 0 0 1px var(--danger); }
@@ -1460,8 +1463,8 @@ async function copyReport() {
 .hp-track > span { border-radius: inherit; background: var(--accent-strong); }
 .summary-empty { margin: 4px 0 0; }
 .submit-hint { margin: 12px 0 0; font-size: 12px; color: var(--el-color-warning); line-height: 1.6; }
-.fill-history { margin: 18px 0 16px; }
-.history-tabs :deep(.el-tabs__header) { margin-bottom: 0; }
+.fill-history { margin: 14px 0 16px; padding: 0 16px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.history-tabs :deep(.el-tabs__header) { margin-bottom: 4px; }
 .history-tabs :deep(.el-tabs__item) { height: 40px; font-size: 13px; }
 .history-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--line); }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
