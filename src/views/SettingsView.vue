@@ -1,500 +1,34 @@
 <template>
-  <div class="settings-page">
-    <!-- 页头上提到应用顶栏（全局配置页，与项目无关） -->
+  <div class="settings-x-host">
     <Teleport v-if="topbarReady" to="#app-topbar-slot">
-      <div class="topbar-page">
-        <h1 class="topbar-page-title">设置</h1>
-        <span class="topbar-context">{{ SETTING_SECTIONS.find(section => section.value === activeSection)?.label }}</span>
+      <div class="sx-topbar-inner">
+        <span class="sx-topbar-title">设置</span>
+        <div class="sx-skin-switch" role="tablist" aria-label="设置版式切换">
+          <button
+            v-for="s in SKINS"
+            :key="s.key"
+            type="button"
+            role="tab"
+            :aria-selected="skin === s.key"
+            :class="{ active: skin === s.key }"
+            :title="s.title"
+            @click="setSkin(s.key)"
+          >{{ s.label }}</button>
+        </div>
       </div>
     </Teleport>
-    <div class="settings-nav">
-      <div class="settings-sections" role="tablist" aria-label="设置分区">
-        <button v-for="section in SETTING_SECTIONS" :key="section.value" type="button" role="tab" :aria-selected="activeSection === section.value" :class="{ active: activeSection === section.value }" @click="activeSection = section.value">{{ section.label }}</button>
-      </div>
-    </div>
-    <el-alert
-      v-if="state.config.ai?.keyNeedsReentry || state.config.zentao?.pwdNeedsReentry || state.config.hanprint?.pwdNeedsReentry"
-      title="迁移到新桌面架构后，原 Electron 加密的凭据需要重新输入。旧密文仍保留在本机，填写新值并保存后会写入系统凭据库。"
-      type="warning" :closable="false" show-icon
-    />
-
-    <!-- 快速开始：新用户配置总览与常见问题 -->
-    <div v-show="activeSection === 'guide'" class="settings-guide">
-      <div class="guide-wizard-banner">
-        <div>
-          <strong>首次使用？可以用分步弹窗一步步完成配置</strong>
-          <span>直接填写目录、身份、填报账号与 AI 服务，不用逐个翻找设置页签。</span>
-        </div>
-        <el-button type="primary" @click="emit('open-wizard')">启动向导弹窗</el-button>
-      </div>
-      <SetupChecklist
-        title="配置设置引导"
-        subtitle="把工具发给同事或新电脑使用时，按下方清单逐项确认即可上手；标注「可选」的功能不用时可以跳过。"
-        @action="handleSetupAction"
-      />
-      <el-card shadow="never" class="card guide-faq-card">
-        <template #header>
-          <div class="card-header"><span>常见问题速查</span></div>
-        </template>
-        <dl class="guide-faq-list">
-          <div>
-            <dt>1. 刚打开看不到任何项目怎么办？</dt>
-            <dd>先到「Git 活动」添加存放代码的根目录（如 <code>D:\Projects</code>），扫描完成后点击仓库右侧「转换为项目」；也可以直接在侧栏「项目」新建。</dd>
-          </div>
-          <div>
-            <dt>2. 密钥和密码保存在哪里？安全吗？</dt>
-            <dd>所有项目资料、配置和凭据都保存在本机；API Key、禅道密码、汉印密码会写入系统凭据库，不会上传到任何第三方服务器。</dd>
-          </div>
-          <div>
-            <dt>3. 一键填报一定要同时配汉印和禅道吗？</dt>
-            <dd>不需要。平时用哪个平台就只配哪个；配好后点击「测试连接」确认登录成功，再去侧栏「一键填报」绑定对应任务即可。</dd>
-          </div>
-          <div>
-            <dt>4. 不确定 AI 接口地址或公司内网地址填什么？</dt>
-            <dd>AI 服务可直接从「服务商」下拉选择 DeepSeek、OpenAI、通义千问或本地 Ollama；内网平台地址、所属公司等信息可向团队负责人获取。</dd>
-          </div>
-        </dl>
-      </el-card>
-    </div>
-
-    <!-- Git 活动源：作为工作台入口的直接落点，优先于扫描配置展示 -->
-    <div v-show="activeSection === 'git'" class="guide-strip">
-      <strong>配置步骤：</strong>先在下方添加存放代码的根目录 → 自动扫描发现 Git 仓库 → 点击右侧「转换为项目」加入工作台。
-    </div>
-    <el-card v-show="activeSection === 'git'" shadow="never" class="card settings-repo-card">
-      <template #header>
-        <div class="card-header">
-          <span>Git 活动源（{{ state.discoveredRepos.length }}）</span>
-          <div class="header-actions">
-            <span v-if="scanning" class="progress-text">{{ progressText }}</span>
-            <el-button type="primary" plain :loading="scanning" @click="doScan">
-              <el-icon style="margin-right: 4px"><Refresh /></el-icon>重新扫描
-            </el-button>
-          </div>
-        </div>
-      </template>
-      <div class="table-wrap">
-        <el-table :data="state.discoveredRepos" height="100%" size="small">
-          <template #empty>
-            <div class="table-empty">
-              <el-icon><FolderOpened /></el-icon>
-              <p v-if="!state.config.roots.length">还没添加扫描根目录，添加后会自动发现本机 Git 仓库</p>
-              <p v-else>暂无活动源，请点击右上角「重新扫描」或检查排除目录</p>
-              <el-button v-if="!state.config.roots.length" type="primary" plain size="small" :loading="pickingDir" @click="browseRoot">
-                <el-icon style="margin-right: 4px"><Folder /></el-icon>选择代码目录
-              </el-button>
-            </div>
-          </template>
-          <el-table-column label="活动源" min-width="200" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.shortName }}</template>
-          </el-table-column>
-          <el-table-column label="路径" min-width="260" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.path }}</template>
-          </el-table-column>
-          <el-table-column label="远程仓库" min-width="170" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.info?.remote || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="分支" width="90">
-            <template #default="{ row }">{{ row.info?.branch || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="最近提交" min-width="190" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.info?.lastCommit || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
-            <template #default="{ row }">
-              <el-button
-                v-if="!isRepoAdded(row.path)"
-                text
-                size="small"
-                type="primary"
-                :loading="isRepoConverting(row.path)"
-                :disabled="isRepoConverting(row.path)"
-                @click="convertRepoToProject(row)"
-              >
-                转换为项目
-              </el-button>
-              <span v-else class="repo-added-tag">已转换</span>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-    </el-card>
-
-    <!-- 扫描根目录 -->
-    <el-card v-show="activeSection === 'git'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>Git 活动采集 · 扫描根目录</span></div>
-      </template>
-      <div class="root-manager">
-        <div class="root-ops">
-          <el-input
-            v-model="newRoot"
-            placeholder="输入目录路径，如 D:\AiProject，回车添加"
-            clearable
-            @keyup.enter="addRoot"
-          />
-          <el-button :loading="pickingDir" :disabled="pickingDir" @click="browseRoot"><el-icon><Folder /></el-icon>浏览</el-button>
-          <el-button type="primary" plain @click="addRoot">添加</el-button>
-        </div>
-        <div v-if="state.config.roots.length" class="root-list">
-          <div class="root-list-title">已添加 {{ state.config.roots.length }} 个根目录</div>
-          <el-tag
-            v-for="(r, i) in state.config.roots"
-            :key="r"
-            closable
-            type="info"
-            class="root-tag"
-            @close="removeRoot(i)"
-          >
-            <el-icon><FolderOpened /></el-icon>
-            <span :title="r">{{ r }}</span>
-          </el-tag>
-        </div>
-        <div v-else class="root-empty">尚未添加根目录，请输入路径或点击「浏览」选择文件夹</div>
-      </div>
-    </el-card>
-
-    <!-- 排除目录 -->
-    <el-card v-show="activeSection === 'git'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>排除目录</span></div>
-      </template>
-      <div class="exclude-manager">
-        <div v-for="group in EXCLUDE_GROUPS" :key="group.label" class="exclude-group">
-          <div class="exclude-group-label">{{ group.label }}</div>
-          <div class="exclude-group-items">
-            <el-checkbox
-              v-for="x in group.items"
-              :key="x"
-              v-model="state.config.excludes"
-              :value="x"
-              border
-              class="exclude-check"
-            >{{ x }}</el-checkbox>
-          </div>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 本人身份 -->
-    <el-card v-show="activeSection === 'identity'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header">
-          <span>本人身份</span>
-          <el-button size="small" plain :loading="readingLocalIdentity" @click="importLocalIdentity">
-            <el-icon style="margin-right: 4px"><User /></el-icon>读取本机 Git 身份
-          </el-button>
-        </div>
-      </template>
-      <p class="section-guide-note">
-        用于从 Git 提交记录中筛选出「你自己的提交」（生成日报、一键填报时用到）。建议填写与 <code>git config user.name / user.email</code> 一致的信息；若你在不同仓库使用多个邮箱，可全部添加。
-      </p>
-      <div class="identity-manager">
-        <el-tag
-          v-for="(id, i) in (state.config.identities || [])"
-          :key="i"
-          closable
-          type="success"
-          class="root-tag"
-          @close="removeIdentity(i)"
-        >
-          <el-icon><User /></el-icon>
-          <span>{{ id.name || '未命名' }} &lt;{{ id.email }}&gt;</span>
-        </el-tag>
-        <el-input v-model="newIdName" placeholder="账号名" style="width: 130px" />
-        <el-input v-model="newIdEmail" placeholder="账号邮箱" style="width: 220px" @keyup.enter="addIdentity" />
-        <el-button @click="addIdentity">添加账号</el-button>
-      </div>
-    </el-card>
-
-    <!-- AI 模型 -->
-    <el-card v-show="activeSection === 'ai'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>AI 服务</span></div>
-      </template>
-      <p class="section-guide-note">
-        <strong>配置步骤：</strong>1. 选择「服务商」（或自定义接口地址） → 2. 填写 API Key → 3. 点击「获取模型」 → 4. 点「测试连接」确认通过后「保存配置」。不使用 AI 能力时可留空跳过。
-      </p>
-      <div class="ai-manager" :inert="profileBusy">
-        <div class="ai-form">
-          <div class="ai-row">
-            <span class="ai-label">当前配置</span>
-            <el-select :model-value="state.config.ai.activeProfileId" :disabled="profileBusy || testing || loadingModels" @change="switchAiProfile">
-              <el-option v-for="p in state.config.ai.profiles || []" :key="p.id" :value="p.id" :label="`${p.name} · ${p.model || '未选择模型'}`" />
-            </el-select>
-            <el-button :disabled="profileBusy || testing || loadingModels" @click="addAiProfile">新增配置</el-button>
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">配置名称</span>
-            <el-input v-model="state.config.ai.name" placeholder="例如：日常开发、代码审查" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">服务商</span>
-            <el-select v-model="provider" @change="applyPreset">
-              <el-option v-for="(p, key) in AI_PRESETS" :key="key" :value="key" :label="p.label" />
-            </el-select>
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">接口地址</span>
-            <el-input v-model="state.config.ai.baseUrl" placeholder="http://ai.sysapp.prttech.com:18080/v1" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">API Key</span>
-            <el-input
-              v-model="apiKeyInput"
-              type="password"
-              show-password
-              :placeholder="state.config.ai.keyConfigured ? `${state.config.ai.keyMasked}（留空保持不变，输入新 Key 替换）` : 'sk-...（未配置）'"
-            />
-            <el-button v-if="state.config.ai.keyConfigured" size="small" text type="danger" @click="clearKey">
-              <el-icon><Delete /></el-icon>清除密钥
-            </el-button>
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">模型名称</span>
-            <el-select
-              v-model="state.config.ai.model"
-              filterable
-              allow-create
-              default-first-option
-              :loading="loadingModels"
-              placeholder="选择或输入模型名"
-            >
-              <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
-            </el-select>
-            <el-button size="small" :loading="loadingModels" :disabled="!canFetchModels" @click="fetchModels()">
-              <el-icon style="margin-right: 3px"><Refresh /></el-icon>获取模型
-            </el-button>
-            <span v-if="modelOptions.length" class="ai-hint">共 {{ modelOptions.length }} 个模型</span>
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">温度</span>
-            <el-slider v-model="state.config.ai.temperature" :min="0" :max="1" :step="0.1" style="width: 240px" />
-            <span class="ai-hint">{{ state.config.ai.temperature }}</span>
-          </div>
-        </div>
-        <div class="ai-actions">
-          <el-button type="primary" plain @click="saveConfig">
-            <el-icon style="margin-right: 4px"><Check /></el-icon>保存配置
-          </el-button>
-          <el-button :loading="testing" :disabled="!canTest" @click="testAi">
-            <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
-          </el-button>
-          <span v-if="testResult" :class="['ai-result', testResult.ok ? 'ok' : 'err']">
-            {{ testResult.ok ? `连接成功：${testResult.reply}` : `连接失败：${testResult.error}` }}
-          </span>
-        </div>
-      </div>
-    </el-card>
-
-    <div v-show="activeSection === 'fill'" class="guide-strip">
-      <strong>按需配置：</strong>使用哪个平台就填哪个账号，不确定平台地址或所属公司时联系团队负责人。填写后建议先点「测试连接」验证登录，再点击「保存配置」。配置完成后，前往侧栏「一键填报」关联项目与任务。
-    </div>
-    <section v-show="activeSection === 'fill'" class="workspace-panel default-fill-mode">
-      <strong>默认填报方式</strong>
-      <el-select :model-value="state.config.defaultFillMode" :disabled="savingFillMode" aria-label="默认填报方式" @change="saveDefaultFillMode">
-        <el-option value="hanprint" label="汉印工时 · 手动分配" />
-        <el-option value="hanprint-projects" label="汉印工时 · 按项目分配" />
-        <el-option value="zentao-manual" label="禅道工时 · 手动分配" />
-        <el-option value="zentao" label="禅道工时 · 按项目分配" />
-        <el-option value="combined-manual" label="双平台联报 · 手动分配" />
-        <el-option value="combined" label="双平台联报 · 按项目分配" />
-      </el-select>
-      <span class="ai-hint">每次打开「一键填报」时优先显示</span>
-    </section>
-
-    <!-- 一键填报 · 汉印工时账号 -->
-    <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>一键填报 · 汉印工时账号</span></div>
-      </template>
-      <div class="ai-manager">
-        <div class="ai-form">
-          <div class="ai-row">
-            <span class="ai-label">平台地址</span>
-            <el-input v-model="state.config.hanprint.baseUrl" placeholder="如 http://10.10.21.2:5293" style="width: 320px" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">所属公司</span>
-            <el-select v-model="state.config.hanprint.clientId" style="width: 160px">
-              <el-option value="1" label="1 · 厦门汉印" />
-              <el-option value="2" label="2 · 江西外协" />
-            </el-select>
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">工号</span>
-            <el-input v-model="state.config.hanprint.account" placeholder="请输入工号" style="width: 320px" autocomplete="off" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">密码</span>
-            <HanprintPasswordInput
-              v-if="activeSection === 'fill'"
-              v-model="hpPwdInput"
-              :account="state.config.hanprint"
-              style="width: 320px"
-            />
-            <el-button v-if="state.config.hanprint.pwdConfigured" size="small" text type="danger" @click="clearHpPwd">
-              <el-icon><Delete /></el-icon>清除密码
-            </el-button>
-          </div>
-        </div>
-        <div class="ai-actions">
-          <el-button type="primary" plain @click="saveConfig">
-            <el-icon style="margin-right: 4px"><Check /></el-icon>保存配置
-          </el-button>
-          <el-button :loading="hpTesting" :disabled="!state.config.hanprint.baseUrl || !state.config.hanprint.account || (!state.config.hanprint.pwdConfigured && !hpPwdInput)" @click="testHanprint">
-            <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
-          </el-button>
-          <span v-if="hpTestResult" :class="['ai-result', hpTestResult.ok ? 'ok' : 'err']">
-            {{ hpTestResult.ok ? '登录成功' : `登录失败：${hpTestResult.error}` }}
-          </span>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 一键填报（禅道工时） -->
-    <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>一键填报 · 禅道账号</span></div>
-      </template>
-      <div class="ai-manager">
-        <div class="ai-form">
-          <div class="ai-row">
-            <span class="ai-label">禅道地址</span>
-            <el-input v-model="state.config.zentao.baseUrl" placeholder="如 http://10.11.34.2" style="width: 320px" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">账号</span>
-            <el-input v-model="state.config.zentao.account" placeholder="禅道登录账号" style="width: 320px" autocomplete="off" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">密码</span>
-            <el-input
-              v-model="ztPwdInput"
-              type="password"
-              show-password
-              :placeholder="state.config.zentao.pwdConfigured ? `${state.config.zentao.pwdMasked}（留空保持不变，输入新密码替换）` : '禅道登录密码（未配置）'"
-              style="width: 320px"
-            />
-            <el-button v-if="state.config.zentao.pwdConfigured" size="small" text type="danger" @click="clearZtPwd">
-              <el-icon><Delete /></el-icon>清除密码
-            </el-button>
-          </div>
-        </div>
-        <div class="ai-actions">
-          <el-button type="primary" plain @click="saveConfig">
-            <el-icon style="margin-right: 4px"><Check /></el-icon>保存配置
-          </el-button>
-          <el-button :loading="ztTesting" :disabled="!state.config.zentao.baseUrl || !state.config.zentao.account || (!state.config.zentao.pwdConfigured && !ztPwdInput)" @click="testZentao">
-            <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
-          </el-button>
-          <span v-if="ztTestResult" :class="['ai-result', ztTestResult.ok ? 'ok' : 'err']">
-            {{ ztTestResult.ok ? '登录成功' : `登录失败：${ztTestResult.error}` }}
-          </span>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 一键填报 · 工时参数 -->
-    <el-card v-show="activeSection === 'fill'" shadow="never" class="card">
-      <template #header>
-        <div class="card-header"><span>一键填报 · 工时计算参数</span></div>
-      </template>
-      <div class="ai-manager">
-        <div class="ai-form">
-          <div class="ai-row">
-            <span class="ai-label">上班时间</span>
-            <el-time-select v-model="state.config.zentao.workStart" start="06:00" end="21:00" step="00:30" style="width: 120px" />
-          </div>
-          <div class="ai-row">
-            <span class="ai-label">午休时间</span>
-            <el-time-select v-model="state.config.zentao.lunchStart" start="11:00" end="14:00" step="00:30" style="width: 130px" />
-            <span class="ai-hint">至</span>
-            <el-time-select v-model="state.config.zentao.lunchEnd" start="11:30" end="14:30" step="00:30" style="width: 130px" />
-          </div>
-        </div>
-        <div class="ai-actions">
-          <el-button type="primary" plain @click="saveConfig">
-            <el-icon style="margin-right: 4px"><Check /></el-icon>保存配置
-          </el-button>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 界面：全局外观与行为偏好（与业务无关，不随项目变化） -->
-    <section v-show="activeSection === 'ui'" class="workspace-panel settings-ui">
-      <div class="settings-item">
-        <div class="settings-item-head">
-          <strong>外观主题</strong>
-          <span>立即应用到全部工作区，并自动保存。</span>
-        </div>
-        <el-radio-group :model-value="state.ui.theme" class="theme-options" aria-label="外观主题" @update:model-value="changeTheme">
-          <el-radio-button value="light"><el-icon><Sunny /></el-icon>浅色</el-radio-button>
-          <el-radio-button value="dark"><el-icon><Moon /></el-icon>黑色</el-radio-button>
-        </el-radio-group>
-        <p v-if="themeSaveError" class="theme-save-error" role="alert">{{ themeSaveError }} <el-button link type="primary" @click="changeTheme(state.ui.theme)">重试保存</el-button></p>
-      </div>
-      <div class="settings-item">
-        <div class="settings-item-head">
-          <strong>终端字体</strong>
-          <span>统一设置终端工作台的字体与字号，改完立即生效</span>
-        </div>
-        <TerminalFontSettings />
-      </div>
-
-      <div class="settings-item">
-        <div class="settings-item-head">
-          <strong>窗口关闭行为</strong>
-          <span>点击窗口右上角关闭按钮（×）时：</span>
-        </div>
-        <el-radio-group :model-value="closeAction" class="close-action-options" @update:model-value="saveCloseAction">
-          <el-radio v-for="option in CLOSE_ACTION_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</el-radio>
-        </el-radio-group>
-      </div>
-    </section>
-
-    <section v-show="activeSection === 'about'" class="workspace-panel settings-about">
-
-      <h2>Personnel PLM</h2>
-      <p>项目资料、报告记录和部署配置默认保存在本机。Git、AI 与部署都是按需启用的项目能力。</p>
-      <dl class="project-facts">
-        <div><dt>版本</dt><dd>{{ appVersion }}</dd></div>
-        <div><dt>平台</dt><dd>Windows / macOS / Linux</dd></div>
-        <div><dt>数据方式</dt><dd>本地优先</dd></div>
-      </dl>
-    </section>
+    <component :is="activeSkinComponent" />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { state } from '../store'
+import { computed, onBeforeUnmount, onMounted, provide, watch } from 'vue'
 import { useTopbarReady } from '../composables/useTopbarReady'
-import { useProjects } from '../composables/useProjects'
-import { toPlain } from '../utils/ipc'
-import TerminalFontSettings from '../components/TerminalFontSettings.vue'
-import SetupChecklist from '../components/SetupChecklist.vue'
-import HanprintPasswordInput from '../components/HanprintPasswordInput.vue'
-import { applyTheme } from '../utils/ui-prefs'
-import { useConfigSave } from '../composables/useConfigSave'
-import { useAiSettings } from '../composables/useAiSettings'
-import { useFillAccountTest } from '../composables/useFillAccountTest'
-import { useActivitySources } from '../composables/useActivitySources'
-import { useIdentities } from '../composables/useIdentities'
-
-const topbarReady = useTopbarReady()
-const themeSaveError = ref('')
-let themeSaveRequest = 0
-
-async function changeTheme(value) {
-  const request = ++themeSaveRequest
-  themeSaveError.value = ''
-  try { await applyTheme(value) }
-  catch (error) {
-    if (request === themeSaveRequest) themeSaveError.value = `主题已应用，但保存失败：${error.message || error}`
-  }
-}
+import { SKINS } from '../components/settings/themeModel'
+import { SETTINGS_CORE_KEY, createSettingsCore } from '../components/settings/useSettingsCore'
+import ThemeLedger from '../components/settings/ThemeLedger.vue'
+import ThemeStage from '../components/settings/ThemeStage.vue'
+import ThemeSignal from '../components/settings/ThemeSignal.vue'
 
 const emit = defineEmits(['navigate', 'open-wizard'])
 const props = defineProps({
@@ -504,144 +38,42 @@ const props = defineProps({
     validator: (value) => ['guide', 'ai', 'git', 'identity', 'fill', 'ui', 'about'].includes(value),
   },
 })
-const { loadProjects } = useProjects()
 
-/** 由 vite define 从 package.json 注入（见 vite.config.js） */
-const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '—'
+const topbarReady = useTopbarReady()
+const core = createSettingsCore({ emit })
+provide(SETTINGS_CORE_KEY, core)
 
-// ---------- 窗口关闭行为（主进程 close 拦截读取同一 closeAction 配置） ----------
-const CLOSE_ACTION_OPTIONS = [
-  { label: '每次询问', value: 'ask' },
-  { label: '最小化到托盘', value: 'minimize' },
-  { label: '直接退出', value: 'quit' },
-]
-const closeAction = computed(() =>
-  (['ask', 'minimize', 'quit'].includes(state.config.closeAction) ? state.config.closeAction : 'ask'))
-/** 立即保存关闭行为（独立于各节底部的「保存配置」按钮，改动即生效） */
-async function saveCloseAction(value) {
-  state.config.closeAction = value
-  try {
-    const r = await window.gitReport.configSave(toPlain(state.config))
-    if (r && r.ok === false) ElMessage.error(r.error || '关闭行为保存失败')
-    else ElMessage.success('关闭行为已保存')
-  } catch (e) {
-    ElMessage.error(`关闭行为保存失败：${(e && e.message) || e}`)
-  }
-}
+const { skin, setSkin } = core
+const {
+  apiKeyInput, ztPwdInput, hpPwdInput, saveConfig, saveClearConfig,
+  addAiProfile, switchAiProfile, clearKey, modelOptions, testResult, fetchModels,
+} = core
+const SKIN_COMPONENTS = { ledger: ThemeLedger, stage: ThemeStage, signal: ThemeSignal }
+const activeSkinComponent = computed(() => SKIN_COMPONENTS[skin.value] || ThemeLedger)
 
-const SETTING_SECTIONS = [
-  { label: '快速开始', value: 'guide' },
-  { label: 'AI 服务', value: 'ai' },
-  { label: 'Git 活动', value: 'git' },
-  { label: '个人身份', value: 'identity' },
-  { label: '一键填报', value: 'fill' },
-  { label: '界面', value: 'ui' },
-  { label: '应用信息', value: 'about' },
-]
-const activeSection = ref(props.initialSection)
 watch(() => props.initialSection, (val) => {
-  if (val) activeSection.value = val
+  if (val) core.applyLegacySection(val)
+}, { immediate: true })
+
+let contentEl = null
+onMounted(() => {
+  const doc = typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document : null
+  contentEl = doc ? (doc.querySelector('.shell-main .content-area') || doc.querySelector('.content-area')) : null
+  contentEl?.classList.add('sx-flush-area')
 })
-function handleSetupAction(item) {
-  if (item?.target?.section) {
-    activeSection.value = item.target.section
-  } else if (item?.target?.view) {
-    emit('navigate', item.target.view)
-  }
-}
-const savingFillMode = ref(false)
-
-async function saveDefaultFillMode(value) {
-  if (savingFillMode.value || value === state.config.defaultFillMode) return
-  savingFillMode.value = true
-  try {
-    // 只修改已落盘配置中的默认方式，避免顺带保存正在编辑的账号表单。
-    const saved = await window.gitReport.configLoad()
-    if (!saved) throw new Error('无法读取已保存的配置')
-    const result = await window.gitReport.configSave({ ...saved, defaultFillMode: value })
-    if (!result?.ok) throw new Error(result?.error || '配置保存失败')
-    state.config.defaultFillMode = value
-    ElMessage.success('默认填报方式已保存')
-  } catch (error) {
-    ElMessage.error(`默认填报方式保存失败 · ${error.message || error}`)
-  } finally {
-    savingFillMode.value = false
-  }
-}
-
-const EXCLUDE_GROUPS = [
-  { label: '依赖与构建缓存', items: ['node_modules', '.cache', 'fvm_cache', '.gradle', 'Pods'] },
-  { label: 'SDK / 运行时', items: ['FlutterSDK', 'android-sdk', 'androidsdk', 'jdk'] },
-  { label: 'IDE / 系统', items: ['.idea', '__MACOSX', 'Program Files'] },
-]
-
-// ---------- 配置保存、AI 服务、填报账号、Git 活动源与身份管理（书写顺序即依赖顺序） ----------
-const { apiKeyInput, ztPwdInput, hpPwdInput, saveConfig, saveClearConfig } = useConfigSave()
-const {
-  AI_PRESETS, provider, testing, testResult, modelOptions, loadingModels, profileBusy, canFetchModels, canTest,
-  activateAiProfile, switchAiProfile, addAiProfile, applyPreset, fetchModels, clearKey, testAi,
-} = useAiSettings({ apiKeyInput, saveConfig, saveClearConfig })
-const { ztTesting, ztTestResult, testZentao, clearZtPwd, hpTesting, hpTestResult, testHanprint, clearHpPwd } = useFillAccountTest({ ztPwdInput, hpPwdInput, saveClearConfig })
-const {
-  newRoot, pickingDir, scanning, progressText, convertingRepoKeys,
-  browseRoot, addRoot, addRootPath, removeRoot, isRepoAdded, isRepoConverting, convertRepoToProject, doScan,
-} = useActivitySources({ saveConfig, loadProjects, fetchModels })
-const { readingLocalIdentity, newIdName, newIdEmail, addIdentity, removeIdentity, importLocalIdentity } = useIdentities({ saveConfig })
+onBeforeUnmount(() => {
+  contentEl?.classList.remove('sx-flush-area')
+})
 </script>
 
-<style scoped>
-.default-fill-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 20px var(--page-gutter); border: 0; font-size: 13px; }
-.default-fill-mode .el-select { width: 216px; }
-.settings-guide { display: flex; flex-direction: column; gap: 16px; max-width: 920px; }
-.guide-wizard-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 14px 18px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 30%, var(--line));
-  background: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 8%, transparent);
-}
-.guide-wizard-banner strong { display: block; font-size: 13.5px; color: var(--brand-text); }
-.guide-wizard-banner span { display: block; margin-top: 3px; font-size: 12.5px; color: var(--text-muted); }
-.guide-strip {
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 26%, var(--line));
-  background: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 7%, transparent);
-  color: var(--brand-text);
-  font-size: 13px;
-  line-height: 1.55;
-}
-.section-guide-note {
-  margin: 0 0 14px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--text-muted);
-}
-.section-guide-note code,
-.guide-faq-list code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--el-fill-color);
-  font-size: 12px;
-}
-.guide-faq-list {
-  margin: 0;
-  display: grid;
-  gap: 14px;
-}
-.guide-faq-list dt {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--brand-text);
-  margin-bottom: 4px;
-}
-.guide-faq-list dd {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--text-muted);
-}
+<style>
+.content-area.sx-flush-area { padding: 0 !important; overflow: hidden !important; }
+.settings-x-host { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.settings-x-host > div { flex: 1; min-height: 0; }
+.sx-topbar-inner { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 16px; min-width: 0; }
+.sx-topbar-title { font-size: 17px; font-weight: 650; color: var(--brand-text, #18181b); flex-shrink: 0; }
+.sx-skin-switch { display: inline-flex; align-items: center; padding: 3px; border-radius: 9px; background: var(--surface-subtle, var(--el-fill-color-light, #f1f3f5)); border: 1px solid var(--line, #e5e7eb); gap: 2px; -webkit-app-region: no-drag; }
+.sx-skin-switch button { height: 30px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted, #5b6270); font-size: 13px; cursor: pointer; white-space: nowrap; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+.sx-skin-switch button:hover { color: var(--brand-text, #18181b); }
+.sx-skin-switch button.active { background: var(--surface, #ffffff); color: var(--brand-text, #18181b); font-weight: 650; box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
 </style>

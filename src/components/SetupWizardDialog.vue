@@ -43,7 +43,7 @@
       <!-- Step 0: 欢迎与总览 -->
       <div v-if="step === 0" class="wizard-pane">
         <p class="wizard-intro">
-          只需 1～2 分钟完成基础设置，就能直接开始使用。标注「可选」的功能平时不用可以跳过，之后随时可在「设置 → 快速开始」重新打开本引导。
+          只需 1～2 分钟完成基础设置，就能直接开始使用。标注「可选」的功能平时不用可以跳过，之后可在「设置」中随时重新打开本引导。
         </p>
         <ul class="wizard-overview-list">
           <li v-for="item in status.items" :key="item.id" class="wizard-overview-item">
@@ -278,7 +278,7 @@
         </div>
 
         <div v-else class="wizard-skip-note">
-          已选择暂不使用一键填报。后续如需启用，可随时在「设置 → 一键填报」填写账号。
+          已选择暂不使用一键填报。后续如需启用，可随时在「设置」的工时填报分区填写账号。
         </div>
       </div>
 
@@ -339,7 +339,7 @@
           <el-icon class="done-icon"><CircleCheckFilled /></el-icon>
           <div>
             <strong>配置已就绪</strong>
-            <p>所有配置与凭据都保存在本机；后续可在「设置 → 快速开始」随时调整或重新打开本引导。</p>
+            <p>所有配置与凭据都保存在本机；后续可在「设置」中随时调整或重新打开本引导。</p>
           </div>
         </div>
         <ul class="wizard-overview-list">
@@ -451,7 +451,7 @@ function markWizardDone() {
 function dismissForever() {
   markWizardDone()
   emit('update:modelValue', false)
-  ElMessage.info('已关闭引导，之后可在「设置 → 快速开始」随时重新打开')
+  ElMessage.info('已关闭引导，之后可在「设置」中随时重新打开')
 }
 
 function finish() {

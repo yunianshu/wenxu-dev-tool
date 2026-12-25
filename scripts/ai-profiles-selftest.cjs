@@ -96,11 +96,15 @@ try {
     let rejectProfileId = ''
     // 设置页的各块逻辑在 composable 里（函数体逐字未变）：这些模块同样去掉 import，与页面脚本放进同一个上下文求值
     const strip = source => source.replace(/^import .*\r?\n/gm, '').replace(/^export /gm, '')
-    const view = fs.readFileSync(path.resolve(__dirname, '../src/views/SettingsView.vue'), 'utf8').match(/<script setup>([\s\S]*?)<\/script>/)[1]
-    const script = [
+    const coreSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/settings/useSettingsCore.js'), 'utf8')
+    const files = [
       'utils/config-secrets.js', 'composables/useConfigSave.js', 'composables/useAiSettings.js',
       'composables/useFillAccountTest.js', 'composables/useActivitySources.js', 'composables/useIdentities.js',
-    ].map(file => strip(fs.readFileSync(path.resolve(__dirname, '../src', file), 'utf8'))).concat(strip(view)).join('\n')
+      'utils/ui-prefs.js', 'utils/setup-status.js',
+    ].map(file => strip(fs.readFileSync(path.resolve(__dirname, '../src', file), 'utf8')))
+    const modelSrc = strip(fs.readFileSync(path.resolve(__dirname, '../src/components/settings/themeModel.js'), 'utf8'))
+    const coreClean = strip(coreSrc)
+    const script = [modelSrc, ...files, coreClean, 'globalThis.createSettingsCore = createSettingsCore;'].join(String.fromCharCode(10))
     const sandbox = {
       state, console, crypto: require('node:crypto'), setTimeout, clearTimeout,
       ref: value => ({ value }), computed: get => ({ get value() { return get() } }),
@@ -111,7 +115,8 @@ try {
       window: { gitReport: { configSave: payload => failSave || payload.ai.activeProfileId === rejectProfileId ? false : store.save(payload), configLoad: () => store.load() } },
     }
     vm.createContext(sandbox)
-    vm.runInContext(script + '\n globalThis.ui = { addAiProfile, switchAiProfile, saveConfig, apiKeyInput, clearKey, modelOptions, testResult, fetchModels };', sandbox)
+    vm.runInContext(script, sandbox)
+    vm.runInContext('globalThis.ui = globalThis.createSettingsCore({ emit() {} });', sandbox)
     const ui = sandbox.ui
     state.config.ai.model = '界面修改模型'
     ui.apiKeyInput.value = '界面独立密钥'

@@ -59,7 +59,7 @@
           <el-button text @click="emit('navigate', 'fill-settings')">去设置<el-icon><ArrowRight /></el-icon></el-button>
         </el-alert>
         <el-alert v-else-if="showsZentao && plan?.ztError" type="error" :closable="false" show-icon :title="`禅道数据获取失败 · ${plan.ztError}`" />
-        <el-alert v-if="!manualMode && identitiesMissing" type="info" :closable="false" title="尚未配置本人身份，请到「设置 → 个人身份」添加 Git 账号。" />
+        <el-alert v-if="!manualMode && identitiesMissing" type="info" :closable="false" title="尚未配置本人身份，请到「设置 → 本人身份」添加 Git 账号。" />
         <el-alert v-if="manualMode && manualError" type="error" :closable="false" show-icon :title="manualError" />
         <el-alert v-if="plan && !samePlanDate" type="info" :closable="false" show-icon :title="`当前明细仍为 ${plan.date} 的计划，请重新生成 ${fillDate} 的报告。`" />
         <el-alert v-if="planAccountChanged" type="info" :closable="false" show-icon title="填报账号已变更，请重新生成报告。" />

@@ -7,7 +7,7 @@
       :type="visible ? 'text' : 'password'"
       autocomplete="new-password"
       aria-label="汉印密码"
-      :placeholder="account.pwdConfigured ? '••••••（留空保持不变，输入新密码替换）' : '汉印平台密码（未配置）'"
+      :placeholder="account.pwdConfigured ? '已设置，留空不变' : '输入密码'"
       @update:model-value="value => !preview && emit('update:modelValue', value)"
     >
       <template #suffix>

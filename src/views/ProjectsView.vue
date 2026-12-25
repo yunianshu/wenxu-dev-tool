@@ -124,7 +124,7 @@
 
           </el-tab-pane>
           <el-tab-pane :label="`Git 活动源 (${matchedRepos.length})`" name="sources">
-            <div class="project-sources-heading"><span>关联本地目录发现的仓库</span><span>扫描范围在「设置 → Git 活动」管理</span></div>
+            <div class="project-sources-heading"><span>关联本地目录发现的仓库</span><span>扫描范围在「设置」的代码源分区管理</span></div>
             <el-table :data="matchedRepos" empty-text="未发现关联仓库，可到设置中检查扫描根目录" class="project-source-table">
               <el-table-column label="活动源" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.shortName || row.path }}</template></el-table-column>
               <el-table-column prop="path" label="本地路径" min-width="200" show-overflow-tooltip />

@@ -4,10 +4,10 @@
  * 需求：把终端字号设置放进系统设置里。
  *
  * 验收标准（源自需求）：
- *   S1 设置页出现「界面」分区，可点入
+ *   S1 设置页「界面偏好」分区可展开
  *   S2 分区内可调终端字号：点 A＋ 后 state 与 ui-prefs.json 同步变化
  *   S3 「恢复默认」把字号复位为 13
- *   S4 「窗口关闭行为」已随迁至「界面」分区，不再留在「应用信息」里
+ *   S4 「窗口关闭行为」位于「界面偏好」分区内可见（旧「应用信息」页签已并入）
  *   S5 与终端工作台工具栏共用同一份状态（改一处，另一处立即一致）
  *
  * 用法：node scripts/settings-ui-section-e2e.cjs
@@ -43,26 +43,25 @@ function prepare() {
 const PROBE = `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const out = {}
-  const segItem = (label) => [...document.querySelectorAll('.settings-sections .el-segmented__item')]
-    .find((e) => e.textContent.trim() === label)
-  out.sections = [...document.querySelectorAll('.settings-sections .el-segmented__item')].map((e) => e.textContent.trim())
-  const uiTab = segItem('界面')
-  if (!uiTab) { out.error = '设置页没有「界面」分区'; return out }
-  uiTab.click()
-  await sleep(600)
-  out.uiSectionVisible = !!document.querySelector('.settings-ui') && document.querySelector('.settings-ui').offsetHeight > 0
-  // S4：「应用信息」里不应再有窗口关闭行为
-  const aboutTab = segItem('应用信息')
-  aboutTab.click()
-  await sleep(400)
-  out.closeBehaviorInAbout = !!document.querySelector('.settings-about .settings-item')
-  uiTab.click()
-  await sleep(400)
-  const ctrl = document.querySelector('.settings-ui .font-size-control')
+  const norm = (s) => String(s || '').trim()
+  const ledgerBtn = [...document.querySelectorAll('.sx-skin-switch button')].find((b) => norm(b.textContent) === '纸面清单')
+  if (ledgerBtn) ledgerBtn.click()
+  await sleep(350)
+  const heads = [...document.querySelectorAll('.l-acc-head')]
+  out.sections = heads.map((e) => norm(e.querySelector('.l-acc-name')?.textContent))
+  const uiHead = heads.find((h) => norm(h.textContent).includes('界面偏好'))
+  if (!uiHead) { out.error = '设置页没有「界面偏好」分区'; return out }
+  uiHead.click()
+  await sleep(500)
+  const openBody = document.querySelector('.l-acc.is-open .l-acc-body')
+  out.uiSectionVisible = !!openBody && openBody.offsetHeight > 0
+  out.closeBehaviorInUi = !!openBody && [...openBody.querySelectorAll('button')].some((b) => norm(b.textContent) === '最小化到托盘')
+  out.legacyTabBarPresent = !!document.querySelector('.settings-sections')
+  const ctrl = openBody && openBody.querySelector('.l-step')
   if (!ctrl) { out.error = '界面分区里没有字号控件'; return out }
-  const val = () => Number(ctrl.querySelector('.font-size-value').textContent)
+  const val = () => Number(ctrl.querySelector('span').textContent)
   const plus = [...ctrl.querySelectorAll('button')].find((b) => b.textContent.includes('＋'))
-  const reset = [...ctrl.querySelectorAll('button')].find((b) => b.textContent.includes('恢复默认'))
+  const reset = [...openBody.querySelectorAll('button')].find((b) => b.textContent.includes('恢复默认'))
   out.initial = val()
   plus.click()
   await sleep(500)
@@ -101,13 +100,13 @@ async function run() {
   await new Promise((resolve) => child.on('exit', resolve))
 
   const line = out.split('\n').find((l) => l.includes('[SMOKE][eval]'))
-  if (!line) { console.log('  FAIL  探针未返回'); return }
+  if (!line) { console.log('  FAIL  探针未返回'); console.log(out.split('\n').filter((l) => l.includes('[SMOKE]')).slice(-20).join('\n')); return }
   const r = JSON.parse(line.slice(line.indexOf('[SMOKE][eval]') + '[SMOKE][eval]'.length).trim())
   if (r.error) { console.log(`  FAIL  ${r.error}`); console.log(JSON.stringify(r)); failed += 1; return }
 
-  assert('S1 「界面」分区存在', r.sections.includes('界面'), JSON.stringify(r.sections))
-  assert('S1 可点入且内容可见', r.uiSectionVisible === true)
-  assert('S4 关闭行为已移出「应用信息」', r.closeBehaviorInAbout === false)
+  assert('S1 「界面偏好」分区存在', r.sections.includes('界面偏好'), JSON.stringify(r.sections))
+  assert('S1 可展开且内容可见', r.uiSectionVisible === true)
+  assert('S4 关闭行为位于界面偏好分区内', r.closeBehaviorInUi === true && r.legacyTabBarPresent === false, JSON.stringify(r))
   assert('S2 初值取自 ui-prefs（预置 16）', r.initial === 16, `实得 ${r.initial}`)
   assert('S2 点 A＋ 字号 +1', r.afterPlus === r.initial + 1, `${r.initial} → ${r.afterPlus}`)
   assert('S3 恢复默认回到 13', r.afterReset === 13, `实得 ${r.afterReset}`)

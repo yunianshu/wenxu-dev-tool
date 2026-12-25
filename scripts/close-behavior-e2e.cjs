@@ -11,7 +11,7 @@
  *   C3 选退出：进程真正退出（不等超时自杀）
  *   C4 偏好持久化：勾选「记住」后 closeAction 落盘 config.json；偏好为 minimize 时
  *      关闭直接隐藏不弹框；隐藏状态下 app.quit() 仍能正常退出（isQuitting 放行）
- *   C5 设置页「应用信息」可改关闭行为，改动即保存落盘
+ *   C5 设置页「界面偏好」可改关闭行为，改动即保存落盘
  *   C6 单实例：常驻实例存在时再次启动应唤起已有窗口而不是双开（第二实例立即退出）
  *
  * 前置：npm run build:renderer（驱动 dist/ 产物）
@@ -148,24 +148,23 @@ async function main() {
   assert('C7 隐藏状态下超时退出码为 0（isQuitting 放行 close）', r1.code === 0, `code=${r1.code}`)
 
   // ---------- 场景 2：设置页改关闭行为 → 落盘（C5）----------
-  console.log('\n— 场景 2：设置页「应用信息」改关闭行为并落盘 —')
+  console.log('\n— 场景 2：设置页「界面偏好」改关闭行为并落盘 —')
   seedConfig({ roots: [] })
   const EVAL2 = `(async () => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-    const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim()
-    const segItems = () => [...document.querySelectorAll('.el-segmented__item')]
-    // 进「应用信息」分节
-    const about = segItems().find((x) => norm(x.textContent) === '应用信息')
-    if (about) about.click()
+    const norm = (s) => String(s || '').trim()
+    const heads = [...document.querySelectorAll('.l-acc-head')]
+    const uiHead = heads.find((x) => norm(x.textContent).includes('界面偏好'))
+    if (!uiHead) return { fatal: '未找到界面偏好分区', heads: heads.map((x) => norm(x.textContent)) }
+    uiHead.click()
     await sleep(500)
-    // 关闭行为选择器在 .close-behavior 块内（与顶部分节同名组件，必须限定范围）
-    const opt = [...document.querySelectorAll('.close-behavior .el-segmented__item')]
-      .find((x) => norm(x.textContent) === '最小化到托盘')
-    if (!opt) return { fatal: '未找到关闭行为选项', sections: segItems().map((x) => norm(x.textContent)) }
+    const body = document.querySelector('.l-acc.is-open .l-acc-body')
+    const opt = body && [...body.querySelectorAll('button')].find((x) => norm(x.textContent) === '最小化到托盘')
+    if (!opt) return { fatal: '未找到关闭行为选项' }
     opt.click()
     await sleep(800)
-    const active = document.querySelector('.close-behavior .el-segmented__item.is-selected')
-    return { picked: norm(active && active.textContent), message: norm(document.querySelector('.el-message')?.textContent) }
+    const active = opt.closest('.l-seg').querySelector('button.on')
+    return { picked: norm(active && active.textContent), message: norm(document.querySelector('.el-message') ? document.querySelector('.el-message').textContent : '') }
   })()`
   const r2 = await runSync({
     PROJECT_MANAGER_USER_DATA: USER_DATA,

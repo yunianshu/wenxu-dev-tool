@@ -5,7 +5,7 @@ import { toPlain } from '../utils/ipc'
 import { shortPath, pathKey } from '../utils/path'
 
 /** Git 活动源：扫描根目录的增删、流式扫描事件接线、仓库详情并发加载池（带代际退出）、活动源转项目与手动重扫。 */
-export function useActivitySources({ saveConfig, loadProjects, fetchModels }) {
+export function useActivitySources({ saveConfig, loadProjects }) {
 
   const newRoot = ref('')
   const pickingDir = ref(false)
@@ -61,15 +61,18 @@ export function useActivitySources({ saveConfig, loadProjects, fetchModels }) {
       scanning.value = false
       progressText.value = ''
     })
-    // 启动预热已发现的仓库没有详情，进入列表时补充加载远程地址、分支和最近提交。
-    infoQueue = state.discoveredRepos.filter((row) => !row.info)
-    for (const row of infoQueue) infoQueued.add(pathKey(row.path))
-    if (infoQueue.length) ensureInfoWorkers()
-    // 已配置 AI 接口时静默拉取模型列表，填充下拉
-    if (state.config.ai?.keyConfigured && state.config.ai?.baseUrl) {
-      fetchModels(false)
-    }
   })
+
+  /** 按需补仓库详情：只在 Git 活动源列表真正挂载时调用，避免打开设置其他分区就预拉全部 repoInfo */
+  function activateSourceInfo() {
+    const queuedRows = new Set(infoQueue)
+    for (const row of state.discoveredRepos) {
+      if (row.info || queuedRows.has(row)) continue
+      infoQueue.push(row)
+      infoQueued.add(pathKey(row.path))
+    }
+    if (infoQueue.length) ensureInfoWorkers()
+  }
   onBeforeUnmount(() => {
     infoEpoch += 1 // 让仍在轮询的 worker 退出
     if (unsubProgress) unsubProgress()
@@ -183,5 +186,5 @@ export function useActivitySources({ saveConfig, loadProjects, fetchModels }) {
     }
   }
 
-  return { newRoot, pickingDir, scanning, progressText, convertingRepoKeys, browseRoot, addRoot, addRootPath, removeRoot, isRepoAdded, isRepoConverting, convertRepoToProject, doScan }
+  return { newRoot, pickingDir, scanning, progressText, convertingRepoKeys, browseRoot, addRoot, addRootPath, removeRoot, isRepoAdded, isRepoConverting, convertRepoToProject, doScan, activateSourceInfo }
 }
