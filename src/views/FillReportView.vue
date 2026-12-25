@@ -1333,7 +1333,7 @@ async function copyReport() {
 </script>
 
 <style scoped>
-.fill-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0 24px; color: var(--brand-text); background: var(--brand-bg); }
+.fill-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0; color: var(--brand-text); background: var(--brand-bg); }
 /* 任务配色（同一任务同一颜色）；深色主题用更亮的一档，保证表内文字可读 */
 .fill-page {
   --task-c1: #2f6bd8;
@@ -1359,7 +1359,7 @@ async function copyReport() {
 .sum-name .task-dot { margin-right: 8px; }
 .fill-page .topbar-page, .topbar-page { display: flex; align-items: center; gap: 16px; width: 100%; }
 .page-primary .el-icon, .fill-actions .el-button .el-icon, .bind-button .el-icon { margin-right: 8px; }
-.fill-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding-top: 14px; }
+.fill-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 14px 24px 0; }
 .fill-platform-tabs { margin: 0 0 0 auto; flex-shrink: 0; -webkit-app-region: no-drag; }
 .fill-platform-tabs :deep(.el-tabs__header) { margin: 0; }
 .fill-platform-tabs :deep(.el-tabs__content) { display: none; }
@@ -1493,7 +1493,7 @@ async function copyReport() {
 .log-status.is-error { color: var(--danger); }
 .log-status.is-success { color: var(--el-color-success); }
 .history-empty { padding: 20px 0; color: var(--text-muted); font-size: 12px; }
-.fill-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 62px; margin: 0 -24px; padding: 0 24px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 14px rgba(16, 24, 40, .04); }
+.fill-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 62px; margin: 0; padding: 0 24px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 14px rgba(16, 24, 40, .04); }
 .fill-actions .el-button + .el-button { margin-left: 0; }
 .action-hint { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); }
 .action-hint.is-warning { color: var(--el-color-warning); }
@@ -1523,8 +1523,8 @@ async function copyReport() {
 .collect-hint { padding: 24px 0; color: var(--text-muted); text-align: center; font-size: 12px; line-height: 1.6; }
 .preview-content { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--brand-mono, monospace); font-size: 12px; line-height: 1.7; color: var(--brand-text); max-height: 62vh; overflow: auto; background: var(--surface-subtle); border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 1280px) {
-  .fill-page { padding: 0 16px; }
-  .fill-actions { margin: 0 -16px; padding: 0 16px; }
+  .fill-scroll { padding-left: 16px; padding-right: 16px; }
+  .fill-actions { padding: 0 16px; }
   .fill-workspace { grid-template-columns: minmax(0, 1.16fr) minmax(240px, 0.84fr); gap: 12px; }
   .fill-toolbar { gap: 8px 16px; }
   .fill-range-tip { max-width: 320px; }
