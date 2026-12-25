@@ -1333,7 +1333,7 @@ async function copyReport() {
 </script>
 
 <style scoped>
-.fill-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0 24px; color: var(--brand-text); }
+.fill-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0 24px; color: var(--brand-text); background: var(--brand-bg); }
 /* 任务配色（同一任务同一颜色）；深色主题用更亮的一档，保证表内文字可读 */
 .fill-page {
   --task-c1: #2f6bd8;
@@ -1463,7 +1463,7 @@ async function copyReport() {
 .hp-track > span { border-radius: inherit; background: var(--accent-strong); }
 .summary-empty { margin: 4px 0 0; }
 .submit-hint { margin: 12px 0 0; font-size: 12px; color: var(--el-color-warning); line-height: 1.6; }
-.fill-history { margin: 14px 0 16px; padding: 0 16px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.fill-history { margin: 14px 0 16px; padding: 0 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 3px rgba(16, 24, 40, .03); }
 .history-tabs :deep(.el-tabs__header) { margin-bottom: 4px; }
 .history-tabs :deep(.el-tabs__item) { height: 40px; font-size: 13px; }
 .history-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--line); }
@@ -1493,7 +1493,7 @@ async function copyReport() {
 .log-status.is-error { color: var(--danger); }
 .log-status.is-success { color: var(--el-color-success); }
 .history-empty { padding: 20px 0; color: var(--text-muted); font-size: 12px; }
-.fill-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 62px; border-top: 1px solid var(--line); }
+.fill-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 62px; margin: 0 -24px; padding: 0 24px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 14px rgba(16, 24, 40, .04); }
 .fill-actions .el-button + .el-button { margin-left: 0; }
 .action-hint { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); }
 .action-hint.is-warning { color: var(--el-color-warning); }
@@ -1524,6 +1524,7 @@ async function copyReport() {
 .preview-content { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--brand-mono, monospace); font-size: 12px; line-height: 1.7; color: var(--brand-text); max-height: 62vh; overflow: auto; background: var(--surface-subtle); border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 1280px) {
   .fill-page { padding: 0 16px; }
+  .fill-actions { margin: 0 -16px; padding: 0 16px; }
   .fill-workspace { grid-template-columns: minmax(0, 1.16fr) minmax(240px, 0.84fr); gap: 12px; }
   .fill-toolbar { gap: 8px 16px; }
   .fill-range-tip { max-width: 320px; }
