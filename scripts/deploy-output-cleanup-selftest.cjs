@@ -77,6 +77,23 @@ async function main() {
   assert(!cleanup.isNewRelease(lateFailure))
   const rollback = cleanup.protectedVersions([{ type: 'rollback', status: 'success', version: 'v3-012345abcdef', oldVersion: 'app-v1.0.0-20250101010101' }], 3)
   assert(rollback.includes('3') && rollback.includes('1.0.0'))
+  const run = (targetId, version, oldVersion, rest = {}) =>
+    ({ projectId: 'a', targetId, version, oldVersion, type: 'deploy', status: 'success', ...rest })
+  assert.deepEqual(cleanup.archiveVersions([
+    run('prod', '1.0.6', '1.0.6'),
+    run('test', '1.0.4', '1.0.9', { type: 'rollback' }),
+    run('prod', '1.0.6', '1.0.1'),
+    run('test', '1.0.10', '1.0.4', { type: 'promote', deployed: false }),
+    run('test', '1.0.9', '1.0.8'),
+    run('prod', '1.0.5', '1.0.3'),
+    run('test', '1.0.8', '1.0.7'),
+    run('prod', '1.0.3', '1.0.1'),
+  ]).sort(), ['1.0.1', '1.0.4', '1.0.5', '1.0.6', '1.0.8', '1.0.9'])
+  assert.deepEqual(cleanup.archiveVersions([
+    run('test', '1.0.3', '1.0.2', { status: 'failed', deployed: true }),
+    run('test', '1.0.2', '1.0.1'),
+    run('test', '1.0.1'),
+  ]), ['1.0.3', '1.0.2', '1.0.1'])
 
   git('init', '--quiet')
   write('app.js', 'demo')
@@ -192,7 +209,9 @@ async function main() {
   write('output/old-design/leveldb/CURRENT', '浏览器测试产物')
   snapshot('output/release-active', 1, commit, false)
   snapshot('output/release-expired', 1, commit, false)
-  const archiveOptions = { ...options, pins, archiveOutput: true, localArtifact: file('output/release-active/source') }
+  snapshot('output/release-same-version', 6, commit, false)
+  const archiveOptions = { ...options, pins, archiveOutput: true, archiveVersions: ['1.0.6', '1.0.5', '1.0.4'],
+    localArtifact: file('output/release-active/source') }
   assert.equal((await cleanup.scan(archiveOptions)).warning, undefined)
   assert(exists('output/old-design/preview.png') && !exists('release-archive'))
   const syncConflict = await cleanup.scan({ ...archiveOptions, protectedPaths: ['output/business'] }, true)
@@ -210,9 +229,13 @@ async function main() {
   assert(exists('custom/business/build/entry.js'), '清空不能跟随目录链接')
   assert(exists('release-archive/release-active/source/app.js'), '本次使用的副本在迁移后仍受保护')
   assert(exists('release-archive/release-6/source/app.js'), '最新版本留在归档')
+  assert(!exists('release-archive/release-same-version/source'), '同一版本的重复源码应回收')
+  assert(exists('release-archive/release-same-version/source-release-evidence.json'))
   assert(!exists('release-archive/release-expired/source'))
   assert(exists('release-archive/release-expired/source-release-evidence.json'))
   assert(exists('release-archive/release-1/build.log') && exists('release-archive/release-1/manifest.json'))
+  const missing = await cleanup.scan({ ...archiveOptions, localArtifact: undefined, archiveVersions: ['1.0.6', '1.0.9'] }, true)
+  assert(missing.warning && exists('release-archive/release-active/source/app.js'))
   assert.equal((await cleanup.scan({ ...archiveOptions, localArtifact: undefined }, true)).archived, undefined)
   console.log('PASS 后台回收、跨环境保留、真实 Git 归档、临时构建、锁与越界保护、幂等和实际回收量')
 }

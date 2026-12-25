@@ -59,6 +59,33 @@ function protectedVersions(rows, keep) {
   return [...pins]
 }
 
+/** 归档按环境选当前、回退和另一份近期成功版本。共享同一版本时只留一份。 */
+function archiveVersions(rows) {
+  const targets = new Map()
+  for (const row of rows) {
+    if (!row.version || !['deploy', 'promote', 'rollback'].includes(row.type) ||
+        (row.type === 'promote' && !row.deployed) ||
+        (row.status !== 'success' && !row.deployed)) continue
+    const id = JSON.stringify([row.projectId, row.targetId])
+    if (!targets.has(id)) targets.set(id, [])
+    targets.get(id).push({
+      version: releaseVersion(row.version),
+      previous: releaseVersion(row.oldVersion),
+      successful: row.status === 'success',
+    })
+  }
+  const versions = new Set()
+  for (const history of targets.values()) {
+    const current = history[0].version
+    // 同版重发不会更换回退目标，沿着该版本的连续记录查找上一次切换。
+    const change = history.find(row => row.version !== current || (row.previous && row.previous !== current))
+    const rollback = change?.version === current ? change.previous : change?.version
+    const recent = history.find(row => row.successful && row.version !== current && row.version !== rollback)?.version
+    for (const version of [current, rollback, recent]) if (version) versions.add(version)
+  }
+  return [...versions]
+}
+
 function deploymentLock(name) {
   return name === LOCK || name === '.deploy.lock' || name.startsWith('.steward-retention-') ||
     ['.archive-stage.collect', '.archive-stage.publish', '.steward-releases.json'].includes(name)
@@ -331,6 +358,42 @@ function erase(ctx, item, proof, retained) {
   }
 }
 
+async function pruneArchivedCopies(ctx, copies, versions, candidate) {
+  const { root, protectedPaths, stopped, report } = ctx
+  const wanted = new Set(versions)
+  if (!wanted.size || !copies.length) return
+  const versionOf = item => releaseVersion(item.version)
+  const available = new Set(copies.map(versionOf))
+  if (copies.length === available.size && [...available].every(version => wanted.has(version))) return
+
+  const inUse = item => protectedPaths.some(p => inside(p, item.dir) || inside(item.dir, p))
+  copies.sort((a, b) => Number(inUse(b)) - Number(inUse(a)) || b.time - a.time || a.dir.localeCompare(b.dir))
+  const retained = new Map()
+  for (const item of copies) {
+    if (stopped()) return
+    const version = versionOf(item)
+    if (!wanted.has(version) || retained.has(version)) continue
+    try { retained.set(version, { item, proof: await prepared(root, item, stopped) }) }
+    catch { report.skipped++ }
+  }
+  if (retained.size !== wanted.size) {
+    report.warning = '应保留的版本缺少可核验的完整副本，本次保留其余源码'
+    return
+  }
+
+  const kept = [...retained.values()].map(entry => entry.proof)
+  for (const item of copies) {
+    if (stopped()) return
+    if (retained.get(versionOf(item))?.item === item || inUse(item)) continue
+    let proof
+    try {
+      guard(root, item, protectedPaths)
+      proof = await prepared(root, item, stopped)
+    } catch { report.skipped++; continue }
+    candidate(item, proof, kept)
+  }
+}
+
 async function scan(options, apply = false) {
   const { keep, cutoff, stop } = options
   const stopped = () => !!stop && Atomics.load(stop, 0) === STOP
@@ -364,8 +427,13 @@ async function scan(options, apply = false) {
       try { erase(ctx, item, proof, retained) }
       finally { if (stop) Atomics.compareExchange(stop, 0, REMOVING, READING) }
     }
+    if (options.archiveOutput) {
+      const copies = [...groups.values()].flat().filter(item => !item.file)
+      await pruneArchivedCopies(ctx, copies, options.archiveVersions, candidate)
+    }
     for (const items of groups.values()) {
       if (stopped()) break
+      if (options.archiveOutput && !items[0].file) continue
       items.sort((a, b) => b.time - a.time)
       // 没有超额或均在保护名单时不解包、不计算源码摘要。需要轮换时先核实留存链。
       if (!items.slice(keep).some(item => !pinned(item))) continue
@@ -406,7 +474,8 @@ async function scan(options, apply = false) {
 function start(root, rows, protectedPaths, { archiveOutput = false, localArtifact } = {}) {
   const settings = policy(process.env)
   const stop = new Int32Array(new SharedArrayBuffer(4))
-  const options = { root, ...settings, pins: protectedVersions(rows, settings.keep), protectedPaths, stop, archiveOutput, localArtifact }
+  const options = { root, ...settings, pins: protectedVersions(rows, settings.keep), protectedPaths, stop, archiveOutput, localArtifact,
+    archiveVersions: archiveOutput ? archiveVersions(rows) : [] }
   const done = new Promise((resolve, reject) => {
     const worker = new Worker(__filename, { workerData: { outputCleanup: options } })
     worker.once('message', resolve)
@@ -436,4 +505,4 @@ if (workerData?.outputCleanup) {
   scan(workerData.outputCleanup, true).then(report => parentPort.postMessage(report))
 }
 
-module.exports = { RELEASE_ARCHIVE, isNewRelease, start, summary, scan, policy, protectedVersions }
+module.exports = { RELEASE_ARCHIVE, isNewRelease, start, summary, scan, policy, protectedVersions, archiveVersions }
