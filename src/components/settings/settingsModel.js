@@ -1,10 +1,3 @@
-export const SKINS = [
-  { key: 'ledger', label: '纸面清单', title: '纸面清单：手风琴状态行 + 右侧实时验证台' },
-  { key: 'stage', label: '专注舞台', title: '专注舞台：大搜索直达 + 白纸场景舞台' },
-  { key: 'signal', label: '深色信号', title: '深色信号：就绪读数带 + 深色横带长页' },
-]
-export const SKIN_STORAGE_KEY = 'personnel-plm-settings-skin'
-
 export const SECTIONS = [
   { id: 'ai', label: 'AI 服务' },
   { id: 'fill', label: '工时填报' },

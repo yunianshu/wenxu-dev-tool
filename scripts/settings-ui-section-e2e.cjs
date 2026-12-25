@@ -44,9 +44,7 @@ const PROBE = `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const out = {}
   const norm = (s) => String(s || '').trim()
-  const ledgerBtn = [...document.querySelectorAll('.sx-skin-switch button')].find((b) => norm(b.textContent) === '纸面清单')
-  if (ledgerBtn) ledgerBtn.click()
-  await sleep(350)
+  await sleep(200)
   const heads = [...document.querySelectorAll('.l-acc-head')]
   out.sections = heads.map((e) => norm(e.querySelector('.l-acc-name')?.textContent))
   const uiHead = heads.find((h) => norm(h.textContent).includes('界面偏好'))

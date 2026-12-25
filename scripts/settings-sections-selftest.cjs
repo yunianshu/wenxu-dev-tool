@@ -4,7 +4,7 @@ const { pathToFileURL } = require('url')
 const { workMinutes, windowHours, hm } = require('../electron/fill-hours')
 
 async function main() {
-  const m = await import(pathToFileURL(path.join(__dirname, '../src/components/settings/themeModel.js')).href)
+  const m = await import(pathToFileURL(path.join(__dirname, '../src/components/settings/settingsModel.js')).href)
 
   // 1. 版式映射覆盖全部旧 initialSection 枚举
   const legacy = ['guide', 'ai', 'git', 'identity', 'fill', 'ui', 'about']
@@ -45,7 +45,7 @@ async function main() {
     assert.strictEqual(st.hours, Math.floor(workMinutes(hm(ws), hm(endHM) + (crossDay ? 1440 : 0), hm(ls), hm(le)) / 30) / 2)
   }
 
-  console.log('settings-themes-selftest OK (mapping, modes, time options, 1000 work-window formula cases)')
+  console.log('settings-sections-selftest OK (mapping, modes, time options, 1000 work-window formula cases)')
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

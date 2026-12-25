@@ -1,5 +1,5 @@
 <template>
-  <div class="ts-wrap" :class="{ 'is-dark': dark }">
+  <div class="ts-wrap">
     <canvas ref="cvRef" class="ts-canvas" aria-label="温度采样分布演示" />
     <div class="ts-foot">
       <span>0 严谨</span>
@@ -11,11 +11,10 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { state } from '../../../store'
 
 const props = defineProps({
   temp: { type: Number, default: 0.7 },
-  accent: { type: String, default: '#1D4ED8' },
-  dark: { type: Boolean, default: false },
 })
 
 const cvRef = ref(null)
@@ -26,6 +25,11 @@ let raf = 0
 let ro = null
 let falling = []
 const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+function token(name, fallback) {
+  const v = typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue(name).trim() : ''
+  return v || fallback
+}
 
 function sigmaOf(t) { return 0.04 + Math.min(1, Math.max(0, t)) * 0.23 }
 function peakRatioNow() { return 0.9 - Math.min(1, Math.max(0, props.temp)) * 0.3 }
@@ -47,7 +51,7 @@ function seedExpected() {
   bins = weights.map((w) => (w / sum) * total)
 }
 
-function draw(ts = 0) {
+function draw() {
   const cv = cvRef.value
   if (!cv) return
   const w = cv.clientWidth
@@ -62,40 +66,36 @@ function draw(ts = 0) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
 
+  const isDark = state.ui.theme === 'dark'
+  const accent = token(isDark ? '--accent-strong' : '--brand-accent', isDark ? '#72cbb9' : '#0e7a6d')
+  const axisColor = token('--line-strong', '#cdd1d8')
   const padX = 10, topY = 12, bottomY = h - 14
   const plotW = w - padX * 2
   const plotH = bottomY - topY
   const sigma = sigmaOf(props.temp)
   const peakRatio = peakRatioNow()
-  const maxP = Math.max(...Array.from({ length: BINS }, (_, i) => gaussN((i + 0.5) / BINS, sigma)))
-
-  // 直方图（与曲线同包络）
+  // 直方图柱（跟随曲线包络）
   const binW = plotW / BINS
-  ctx.fillStyle = props.accent
+  ctx.fillStyle = accent
   for (let i = 0; i < BINS; i++) {
-    const binCurveShare = gaussN((i + 0.5) / BINS, sigma) / maxP
-    const hRatio = total ? Math.min(1.05, (bins[i] / (total * (maxP / (BINS * 1.35)))) * peakRatio * 0.62) : 0
-    const idealRatio = binCurveShare * peakRatio
-    void hRatio
-    void idealRatio
-    // 用实际计数与期望均值混合，让柱形既稳定又跟手
+    const binCurveShare = gaussN((i + 0.5) / BINS, sigma)
     const expectedCount = total * (gaussN((i + 0.5) / BINS, sigma) / (sigma * Math.sqrt(2 * Math.PI))) * (1 / BINS)
     const scalePx = (binCurveShare * peakRatio * plotH) / Math.max(1, expectedCount)
     const bh = Math.min(plotH, bins[i] * scalePx)
-    ctx.globalAlpha = props.dark ? 0.34 : 0.2
+    ctx.globalAlpha = isDark ? 0.3 : 0.18
     ctx.fillRect(padX + i * binW + 2, bottomY - bh, binW - 4, bh)
   }
   ctx.globalAlpha = 1
 
   // 基线
-  ctx.strokeStyle = props.dark ? '#3a414d' : '#cbd5e1'
+  ctx.strokeStyle = axisColor
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.moveTo(padX, bottomY + 0.5)
   ctx.lineTo(w - padX, bottomY + 0.5)
   ctx.stroke()
 
-  // 曲线
+  // 分布曲线与浅填充
   ctx.beginPath()
   for (let px = 0; px <= plotW; px += 2) {
     const x = px / plotW
@@ -103,32 +103,31 @@ function draw(ts = 0) {
     if (px === 0) ctx.moveTo(padX + px, y)
     else ctx.lineTo(padX + px, y)
   }
-  ctx.strokeStyle = props.accent
-  ctx.lineWidth = 2.4
+  ctx.strokeStyle = accent
+  ctx.lineWidth = 2.3
   ctx.stroke()
   ctx.lineTo(padX + plotW, bottomY)
   ctx.lineTo(padX, bottomY)
   ctx.closePath()
-  ctx.globalAlpha = props.dark ? 0.14 : 0.09
+  ctx.globalAlpha = isDark ? 0.12 : 0.08
   ctx.fill()
   ctx.globalAlpha = 1
 
-  // 落点
-  ctx.fillStyle = props.accent
+  // 采样落点
+  ctx.fillStyle = accent
   for (const p of falling) {
     ctx.globalAlpha = Math.max(0, 1 - p.t * 0.7)
     ctx.beginPath()
-    ctx.arc(padX + p.x * plotW, p.y0 + (bottomY - p.y0) * p.t, 2.3, 0, Math.PI * 2)
+    ctx.arc(padX + p.x * plotW, p.y0 + (bottomY - p.y0) * p.t, 2.2, 0, Math.PI * 2)
     ctx.fill()
   }
   ctx.globalAlpha = 1
-  void ts
 }
 
 function tick() {
   const cv = cvRef.value
   if (!cv) return
-  const w = cv.clientWidth, h = cv.clientHeight
+  const h = cv.clientHeight
   const topY = 12, bottomY = h - 14
   const plotH = bottomY - topY
   const sigma = sigmaOf(props.temp)
@@ -151,18 +150,18 @@ function tick() {
 function renderStatic() {
   seedExpected()
   falling = []
-  draw(0)
+  draw()
 }
 
 onMounted(() => {
   seedExpected()
-  ro = new ResizeObserver(() => draw(performance.now()))
+  ro = new ResizeObserver(() => draw())
   if (cvRef.value) ro.observe(cvRef.value)
   if (reduced) renderStatic()
   else raf = requestAnimationFrame(tick)
 })
 
-watch(() => [props.temp, props.accent, props.dark], () => {
+watch(() => [props.temp, state.ui.theme], () => {
   falling = []
   if (reduced) renderStatic()
 })
@@ -176,8 +175,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .ts-wrap { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .ts-canvas { display: block; width: 100%; height: 156px; }
-.ts-foot { display: flex; justify-content: space-between; font-size: 12px; color: #4b5563; }
-.ts-mid { font-weight: 600; color: #1f2937; font-variant-numeric: tabular-nums; }
-.ts-wrap.is-dark .ts-foot { color: #aeb5c2; }
-.ts-wrap.is-dark .ts-mid { color: #eceef2; }
+.ts-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-muted); }
+.ts-mid { font-weight: 600; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 </style>

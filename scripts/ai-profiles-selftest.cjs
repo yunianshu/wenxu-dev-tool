@@ -102,7 +102,7 @@ try {
       'composables/useFillAccountTest.js', 'composables/useActivitySources.js', 'composables/useIdentities.js',
       'utils/ui-prefs.js', 'utils/setup-status.js',
     ].map(file => strip(fs.readFileSync(path.resolve(__dirname, '../src', file), 'utf8')))
-    const modelSrc = strip(fs.readFileSync(path.resolve(__dirname, '../src/components/settings/themeModel.js'), 'utf8'))
+    const modelSrc = strip(fs.readFileSync(path.resolve(__dirname, '../src/components/settings/settingsModel.js'), 'utf8'))
     const coreClean = strip(coreSrc)
     const script = [modelSrc, ...files, coreClean, 'globalThis.createSettingsCore = createSettingsCore;'].join(String.fromCharCode(10))
     const sandbox = {

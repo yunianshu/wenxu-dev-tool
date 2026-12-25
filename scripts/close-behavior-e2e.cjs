@@ -163,7 +163,7 @@ async function main() {
     if (!opt) return { fatal: '未找到关闭行为选项' }
     opt.click()
     await sleep(800)
-    const active = opt.closest('.l-seg').querySelector('button.on')
+    const active = opt.closest('.l-choice-row').querySelector('button.on')
     return { picked: norm(active && active.textContent), message: norm(document.querySelector('.el-message') ? document.querySelector('.el-message').textContent : '') }
   })()`
   const r2 = await runSync({

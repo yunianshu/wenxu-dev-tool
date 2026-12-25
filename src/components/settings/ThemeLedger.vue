@@ -154,13 +154,21 @@
 
             <!-- 界面偏好 -->
             <div v-else-if="item.key === 'ui'" class="l-form">
-              <div class="l-row"><span class="l-label">主题</span><div class="l-seg">
-                <button type="button" :class="{ on: state.ui.theme === 'light' }" @click="changeTheme('light')">浅色</button>
-                <button type="button" :class="{ on: state.ui.theme === 'dark' }" @click="changeTheme('dark')">黑色</button>
+              <div class="l-row l-theme-row"><span class="l-label">主题</span><div class="l-theme-picks">
+                <button v-for="t in [{ v: 'light', name: '浅色' }, { v: 'dark', name: '黑色' }]" :key="t.v" type="button" class="l-tpick" :class="{ on: state.ui.theme === t.v }" @click="changeTheme(t.v)">
+                  <span class="tp-thumb" :class="t.v"><i class="tp-bar" /><span class="tp-bd"><i class="tp-side" /><b class="tp-main" /></span></span>
+                  <span class="tp-name">{{ t.name }}</span>
+                  <svg class="tp-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" :style="{ visibility: state.ui.theme === t.v ? 'visible' : 'hidden' }"><path d="M5 12l4 4L19 6"/></svg>
+                </button>
               </div></div>
               <p v-if="themeSaveError" class="l-err-text">{{ themeSaveError }} <button type="button" class="l-btn sm" @click="changeTheme(state.ui.theme)">重试</button></p>
-              <div class="l-row"><span class="l-label">关闭窗口</span><div class="l-seg">
-                <button v-for="o in CLOSE_OPTIONS" :key="o.value" type="button" :class="{ on: closeAction === o.value }" @click="saveCloseAction(o.value)">{{ o.label }}</button>
+              <div class="l-row l-close-row"><span class="l-label">关闭窗口</span><div class="l-choice-row">
+                <button v-for="o in CLOSE_OPTIONS" :key="o.value" type="button" class="l-choice-btn" :class="{ on: closeAction === o.value }" @click="saveCloseAction(o.value)">
+                  <svg v-if="o.value === 'ask'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.8.7c0 1.7-2.4 1.9-2.4 3.4M12 16.8h.01"/></svg>
+                  <svg v-else-if="o.value === 'minimize'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 7.5v5M9.8 10.5L12 12.7l2.2-2.2M5 20h14"/></svg>
+                  <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9M15.5 8l4 4-4 4M8 12h11.5"/></svg>
+                  <span>{{ o.label }}</span>
+                </button>
               </div></div>
               <div class="l-row"><span class="l-label">终端字体</span><div class="l-ctl wrap">
                 <select class="l-input grow" style="min-width:170px" :value="fontSelectValue" @change="onFontSelectChange($event.target.value)">
@@ -200,7 +208,7 @@
         <template v-if="openKey === 'ai'">
           <div class="l-stage-card">
             <div class="l-mini-head"><span>温度采样分布</span><span class="l-mini-val">{{ Number(state.config.ai.temperature).toFixed(1) }}</span></div>
-            <TempSampler :temp="Number(state.config.ai.temperature)" accent="#1D4ED8" />
+            <TempSampler :temp="Number(state.config.ai.temperature)" />
             <div class="l-chip-row"><button v-for="t in [0, 0.3, 0.5, 0.7, 1]" :key="t" type="button" :class="{ on: Number(state.config.ai.temperature) === t }" @click="state.config.ai.temperature = t">{{ t.toFixed(1) }}</button></div>
           </div>
           <div class="l-stage-card reply-card">
@@ -218,7 +226,7 @@
         <template v-else-if="openKey === 'fill'">
           <div class="l-stage-card">
             <div class="l-mini-head"><span>今日工时窗口</span></div>
-            <WorkWindowBar accent="#1D4ED8" />
+            <WorkWindowBar />
           </div>
           <div class="l-stage-card">
             <div class="plat-status"><strong>汉印工时</strong><span class="l-dot" :class="hpReadyOf(state.config.hanprint) ? 'ok' : ''" /><span class="plat-val">{{ state.config.hanprint.account || '未填工号' }}</span><button type="button" class="l-btn sm" :disabled="hpTesting" @click="testHanprint">测试</button></div>
@@ -291,7 +299,7 @@ import TempSampler from './live/TempSampler.vue'
 import WorkWindowBar from './live/WorkWindowBar.vue'
 import { useSettingsCore } from './useSettingsCore'
 import { APP_ICON_URI } from './appIconData'
-import { FILL_MODES, FONT_OPTIONS, CLOSE_OPTIONS, WORK_START_OPTIONS, LUNCH_START_OPTIONS, LUNCH_END_OPTIONS, withCurrent, aiReadyOf, hpReadyOf, ztReadyOf } from './themeModel'
+import { FILL_MODES, FONT_OPTIONS, CLOSE_OPTIONS, WORK_START_OPTIONS, LUNCH_START_OPTIONS, LUNCH_END_OPTIONS, withCurrent, aiReadyOf, hpReadyOf, ztReadyOf } from './settingsModel'
 
 const core = useSettingsCore()
 const {
@@ -442,214 +450,4 @@ function msgClass(res) {
 }
 </script>
 
-<style scoped>
-.l-root { height: 100%; display: flex; flex-direction: column; background: #ffffff; color: #161a21; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 14px; }
-.l-root button, .l-root input, .l-root select { font-family: inherit; }
-.l-reentry { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 28px 0; padding: 10px 14px; background: #fffbeb; border-left: 3px solid #d97706; color: #78350f; font-size: 14px; }
-.l-reentry button { height: 32px; padding: 0 12px; border: 1px solid #d97706; background: transparent; color: #78350f; border-radius: 6px; cursor: pointer; font-size: 13px; }
-.l-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(330px, 0.9fr); }
-
-.l-list-col { overflow-y: auto; padding: 8px 28px 32px; border-right: 1px solid #e6e9ef; scrollbar-gutter: stable; }
-.l-acc { border-bottom: 1px solid #e6e9ef; }
-.l-acc-head { width: 100%; height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 4px; border: 0; background: transparent; cursor: pointer; text-align: left; }
-.l-acc-head:hover .l-acc-name { color: #1d4ed8; }
-.l-acc.is-open .l-acc-name { color: #1d4ed8; }
-.l-acc-name { font-size: 15px; font-weight: 650; color: #161a21; flex-shrink: 0; }
-.l-acc-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.l-acc-val { font-size: 13px; color: #4e5665; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 250px; }
-.l-chev { color: #64748b; transition: transform .18s ease; flex-shrink: 0; }
-.l-chev.open { transform: rotate(90deg); color: #1d4ed8; }
-.l-acc-body { padding: 4px 0 16px; animation: lFade .16s ease-out; }
-@keyframes lFade { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
-
-.l-dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; display: inline-block; flex-shrink: 0; }
-.l-dot.ok { background: #16a34a; } .l-dot.warn { background: #d97706; }
-.l-form { display: flex; flex-direction: column; gap: 9px; }
-.l-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 34px; }
-.l-label { font-size: 13px; color: #4e5665; white-space: nowrap; }
-.l-ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.l-ctl.wrap { flex-wrap: wrap; }
-.l-ctl.tight { flex-wrap: nowrap; }
-.grow { flex: 1; min-width: 0; }
-.l-input { height: 34px; border: 1px solid #cfd5df; border-radius: 8px; background: #fff; padding: 0 11px; font-size: 14px; color: #161a21; outline: none; min-width: 0; }
-.l-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29, 78, 216, .12); }
-select.l-input { width: auto; max-width: 100%; }
-.l-ctl > input.l-input:not(.w110):not(.w130), .l-ctl > select.l-input:not(.w110) { flex: 1; width: 100%; }
-.l-input::placeholder { color: #6b7280; }
-.l-input.w110 { width: 110px; flex: 0 0 auto; }
-.l-input.w130 { width: 128px; flex: 0 0 auto; }
-.l-mini-label { font-size: 13px; color: #4e5665; }
-.l-btn { height: 34px; font-size: 13.5px; padding: 0 14px; border: 1px solid #cfd5df; border-radius: 8px; background: #fff; color: #1f2937; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; flex-shrink: 0; }
-.l-btn:hover:not(:disabled) { border-color: #1d4ed8; color: #1d4ed8; background: #f8faff; }
-.l-btn:disabled { opacity: .5; cursor: not-allowed; }
-.l-btn.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-weight: 600; }
-.l-btn.primary:hover:not(:disabled) { background: #1e40af; color: #fff; }
-.l-btn.primary-ghost { border-color: #1d4ed8; color: #1d4ed8; background: #f5f8ff; }
-.l-btn.sm { height: 32px; font-size: 13px; padding: 0 10px; }
-.l-btn.text-btn, .l-btn.text-danger { border-color: transparent; background: transparent; padding: 0 6px; }
-.l-btn.text-danger { color: #b91c1c; }
-.l-btn.text-danger:hover:not(:disabled) { background: #fef2f2; color: #991b1b; }
-.l-btn.full { width: 100%; height: 42px; }
-.l-pwd { position: relative; display: flex; align-items: center; }
-.l-pwd input { width: 100%; flex: 1; padding-right: 36px; }
-.l-eye { position: absolute; right: 4px; width: 32px; height: 30px; border: 0; background: transparent; color: #4e5665; font-size: 13px; cursor: pointer; border-radius: 5px; }
-.l-eye:hover { color: #1d4ed8; background: #eff6ff; }
-.hp-input { flex: 1; min-width: 0; }
-.hp-input :deep(.el-input__wrapper) { height: 34px; border-radius: 8px; box-shadow: 0 0 0 1px #cfd5df inset; background: #fff; }
-.hp-input :deep(.el-input__inner) { font-size: 14px; color: #161a21; }
-.l-range { accent-color: #1d4ed8; height: 28px; }
-.l-num { font-size: 14px; font-weight: 600; min-width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
-.l-actions { display: flex; align-items: center; gap: 10px; padding-top: 10px; margin-top: 4px; border-top: 1px solid #eef0f4; }
-.l-seg { display: inline-flex; background: #f1f3f6; border-radius: 9px; padding: 3px; gap: 2px; }
-.l-seg button { height: 32px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: #4e5665; font-size: 13.5px; cursor: pointer; }
-.l-seg button.on { background: #fff; color: #1d4ed8; font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, .1); }
-
-.l-subhead { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 650; margin-top: 8px; color: #161a21; }
-.l-substate { font-size: 12.5px; font-weight: 400; color: #4e5665; }
-.l-push-right, .push-right { margin-left: auto; }
-.l-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
-.l-field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: #4e5665; min-width: 0; }
-.l-field .l-input { width: 100%; }
-.l-inline-actions { display: flex; align-items: center; gap: 10px; min-height: 30px; }
-.l-test-msg { font-size: 13px; color: #4e5665; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.is-ok { color: #15803d; } .is-err, .l-err-text { color: #b91c1c; }
-.l-err-text { font-size: 13px; margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-.l-roots { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.l-root-item { display: inline-flex; align-items: center; max-width: 100%; background: #f4f6f9; border-radius: 6px; padding-left: 10px; font-size: 12.5px; color: #1f2937; font-family: Consolas, monospace; }
-.l-root-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
-.l-root-item button { width: 26px; height: 28px; border: 0; background: transparent; color: #64748b; cursor: pointer; font-size: 14px; }
-.l-root-item button:hover { color: #b91c1c; }
-.l-empty-inline { margin: 4px 0; font-size: 13px; color: #4e5665; }
-.l-table { border: 1px solid #e6e9ef; border-radius: 8px; overflow: hidden; }
-.l-tbody { max-height: 270px; overflow-y: auto; }
-.l-tr { display: grid; grid-template-columns: minmax(0, 1fr) 76px 78px; align-items: center; gap: 10px; min-height: 52px; padding: 6px 12px; border-top: 1px solid #f0f2f5; }
-.l-tr:first-child { border-top: 0; }
-.l-td-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.l-td-main strong { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.l-td-main span { font-size: 12px; color: #4e5665; font-family: Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.l-branch { font-size: 12.5px; color: #334155; font-family: Consolas, monospace; overflow: hidden; text-overflow: ellipsis; }
-.l-td-act { display: flex; justify-content: flex-end; }
-.l-added { font-size: 12.5px; color: #15803d; }
-.l-tempty { padding: 20px 14px; text-align: center; color: #4e5665; font-size: 13.5px; }
-.l-tempty p { margin: 0 0 10px; }
-.l-fold { margin-top: 4px; }
-.l-fold-head { width: 100%; height: 38px; display: flex; align-items: center; justify-content: space-between; border: 0; background: transparent; color: #334155; font-size: 13px; cursor: pointer; padding: 0 2px; }
-.l-fold-head span { color: #1d4ed8; font-size: 12.5px; }
-.l-fold-body { padding: 8px 0 4px; display: flex; flex-direction: column; gap: 8px; }
-.l-ex-group { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; font-size: 12.5px; }
-.l-ex-label { color: #4e5665; }
-.l-ex-items { display: flex; flex-wrap: wrap; gap: 6px 12px; }
-.l-ex-items label { display: inline-flex; align-items: center; gap: 4px; color: #1f2937; font-family: Consolas, monospace; font-size: 12.5px; }
-.l-ex-items input { accent-color: #1d4ed8; }
-.l-id-list { display: flex; flex-direction: column; gap: 4px; }
-.l-id-row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 6px; border-bottom: 1px solid #f1f3f6; }
-.l-id-row strong { font-size: 14px; min-width: 90px; }
-.l-id-row span { flex: 1; font-size: 13px; color: #4e5665; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-rm { width: 28px; height: 28px; border: 0; background: transparent; color: #64748b; cursor: pointer; font-size: 16px; border-radius: 5px; }
-.l-rm:hover { color: #b91c1c; background: #fef2f2; }
-.l-step { display: inline-flex; align-items: center; height: 38px; border: 1px solid #cfd5df; border-radius: 8px; overflow: hidden; }
-.l-step button { width: 34px; height: 100%; border: 0; background: #fff; font-size: 15px; cursor: pointer; }
-.l-step button:disabled { color: #94a3b8; cursor: default; }
-.l-step span { width: 34px; text-align: center; font-size: 14px; }
-.l-about-row { display: flex; align-items: center; gap: 12px; }
-.l-app-icon { border-radius: 10px; }
-.l-app-name { display: block; font-size: 15px; }
-.l-app-ver { display: block; font-size: 13px; color: #4e5665; margin-top: 2px; }
-
-.l-stage { background: #f4f5f7; padding: 22px 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
-.l-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
-.l-stage-title { margin: 0; font-size: 18px; font-weight: 700; color: #161a21; }
-.l-stage-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #4e5665; }
-.l-stage-badge.ok { color: #15803d; }
-.l-stage-card { background: #ffffff; border: 1px solid #e6e9ef; border-radius: 12px; padding: 16px 18px; }
-.l-stage-card.grow-card { flex: 1; min-height: 160px; display: flex; flex-direction: column; }
-.l-mini-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 10px; }
-.l-mini-val { font-weight: 400; color: #4e5665; font-variant-numeric: tabular-nums; }
-.l-mini-val.ellip { max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-chip-row { display: flex; gap: 6px; margin-top: 10px; }
-.l-chip-row button { flex: 1; height: 30px; border: 1px solid #dbe1ea; background: #fff; border-radius: 6px; color: #334155; font-size: 12.5px; cursor: pointer; }
-.l-chip-row button.on { border-color: #1d4ed8; color: #1d4ed8; background: #eef4ff; font-weight: 600; }
-.l-reply-main { font-size: 28px; font-weight: 700; color: #1e293b; line-height: 1.3; min-height: 42px; margin: 6px 0 12px; word-break: break-all; }
-.reply-card { flex: 1; display: flex; flex-direction: column; }
-.reply-card .l-btn.full { margin-top: 0; }
-.l-reply-screen { flex: 1; min-height: 124px; background: #f8faff; border: 1px solid #e3ecff; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; justify-content: center; gap: 8px; margin-bottom: 12px; }
-.l-screen-tag { font-size: 12px; color: #4e5665; align-self: flex-start; background: #e9f0ff; border-radius: 4px; padding: 2px 8px; }
-.l-reply-screen.ok .l-screen-tag { color: #15803d; background: #dcfce7; }
-.l-reply-screen.err .l-screen-tag { color: #b91c1c; background: #fee2e2; }
-.reply-card .l-reply-main { margin: 0; min-height: 36px; }
-.l-reply-lines { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-.l-reply-lines div { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; color: #4e5665; }
-.l-reply-lines b { font-weight: 500; color: #1f2937; max-width: 76%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
-.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-reply-main.ok { color: #15803d; } .l-reply-main.err { font-size: 16px; color: #b91c1c; line-height: 1.5; }
-.l-scan-track { height: 3px; background: #edf0f5; border-radius: 2px; overflow: hidden; margin-bottom: 14px; }
-.l-scan-track i { display: block; width: 0; height: 100%; background: #1d4ed8; }
-.l-scan-track.running i { width: 45%; animation: lScan 1.1s ease-in-out infinite; }
-@keyframes lScan { 0% { transform: translateX(-100%); } 100% { transform: translateX(240%); } }
-.l-plat, .plat-status { display: flex; align-items: center; gap: 9px; }
-.plat-status strong { font-size: 14px; min-width: 64px; }
-.plat-val { flex: 1; font-size: 13px; color: #4e5665; }
-.l-sep { height: 1px; background: #eef0f4; margin: 12px 0; }
-.l-stage-msg { margin: 6px 0 0; font-size: 12.5px; color: #4e5665; }
-.l-stage-msg.is-ok { color: #15803d; } .l-stage-msg.is-err { color: #b91c1c; }
-.l-big-stats { display: flex; gap: 44px; }
-.l-big-stats div { display: flex; flex-direction: column; gap: 4px; }
-.l-big-stats strong { font-size: 34px; font-weight: 700; color: #1d4ed8; line-height: 1.1; }
-.l-big-stats span { font-size: 12.5px; color: #4e5665; }
-.l-bar-track { height: 8px; background: #edf0f5; border-radius: 4px; overflow: hidden; margin-top: 14px; }
-.l-bar-track i { display: block; height: 100%; background: #1d4ed8; border-radius: 4px; transition: width .3s ease; }
-.l-feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-.l-feed-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f1f3f6; font-size: 13px; }
-.l-feed-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-feed-row small { font-size: 12px; color: #4e5665; font-family: Consolas, monospace; flex-shrink: 0; }
-.l-id-count { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
-.l-id-count strong { font-size: 38px; color: #1d4ed8; line-height: 1; }
-.l-id-count span { font-size: 13px; color: #4e5665; }
-.l-id-stack { display: flex; flex-direction: column; gap: 10px; }
-.l-id-card { background: #f8faff; border-left: 3px solid #1d4ed8; border-radius: 0 8px 8px 0; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
-.l-id-card strong { font-size: 14px; }
-.l-id-card code { font-size: 12.5px; color: #4e5665; font-family: Consolas, monospace; }
-.l-term-preview { background: #171a21; color: #e5e7eb; border-radius: 8px; padding: 14px; overflow: hidden; }
-.l-term-lines { line-height: 1.7; overflow: hidden; }
-.l-tl { font-family: inherit; font-size: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.l-term-ok { color: #86efac; }
-.l-theme-duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.l-miniwin { background: #fff; border: 1px solid #dbe1ea; border-radius: 12px; padding: 10px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
-.l-miniwin.on { border-color: #1d4ed8; box-shadow: 0 0 0 2px rgba(29, 78, 216, .15); }
-.l-miniwin em { font-style: normal; font-size: 13px; font-weight: 600; color: #334155; text-align: left; }
-.l-miniwin.dark em { color: #161a21; }
-.mw-bar { display: block; flex-shrink: 0; height: 12px; border-radius: 3px; background: #e2e8f0; }
-.mw-body { display: flex; height: 76px; gap: 5px; }
-.mw-side { width: 24%; border-radius: 3px; background: #f1f5f9; }
-.mw-main { flex: 1; border-radius: 3px; background: #f8fafc; border: 1px solid #e2e8f0; }
-.l-miniwin.dark { background: #1e222b; border-color: #2d3340; }
-.l-miniwin.dark .mw-bar { background: #2d3340; }
-.l-miniwin.dark .mw-side { background: #181b22; }
-.l-miniwin.dark .mw-main { background: #242934; border-color: #2d3340; }
-.l-miniwin.dark em { color: #e5e7eb; }
-.about-stage { text-align: center; padding: 28px 20px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.l-app-icon-lg { border-radius: 20px; }
-.about-stage h3 { margin: 4px 0 0; font-size: 18px; }
-.l-ver-big { margin: 0 0 10px; font-size: 24px; font-weight: 700; color: #1d4ed8; }
-
-@media (max-width: 1180px) {
-  .l-body { grid-template-columns: minmax(0, 1.15fr) minmax(290px, .85fr); }
-  .l-acc-val { max-width: 160px; }
-  .l-list-col { padding: 8px 20px 40px; }
-  .l-stage { padding: 18px 16px; }
-}
-@media (max-width: 820px) {
-  .l-root { overflow-y: auto; height: auto; min-height: 100%; }
-  .l-body { display: flex; flex-direction: column; }
-  .l-list-col { border-right: 0; overflow: visible; }
-  .l-stage { overflow: visible; }
-  .l-acc-val { max-width: 130px; }
-  .l-row { grid-template-columns: 1fr; gap: 5px; }
-  .l-grid2 { grid-template-columns: 1fr; }
-  .l-ex-group { grid-template-columns: 1fr; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .l-acc-body, .l-chev, .l-scan-track.running i { animation: none !important; transition: none !important; }
-}
-</style>
+<style scoped src="./ledger.css"></style>

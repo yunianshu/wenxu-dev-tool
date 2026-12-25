@@ -32,7 +32,7 @@
 - 官方 `design_lint.similar`（`--brand`，因桌面产品品牌与共享外壳约束）：
   - `ledger ↔ stage`：骨架相关 0.417；`ledger ↔ signal`：0.351；`stage ↔ signal`：0.287（均远低于 0.55 阈值），`hits` 均为空 → **三版骨架拉开**。
   - 非 `--brand` 普通模式：`ledger ↔ stage` 色板距离 0.014 仍报「色板相近」，原因是两版共享白色顶栏/侧栏/状态栏外壳且中央白纸区域面积较大，色板量化首色都是白色；按 skill 踩坑 S12「脚本报撞脸但眼睛看不同，以眼睛为准并在 polish-log 写明」，此处记录说明：两版肉眼骨架（手风琴+右验证台 vs 蓝灰垫板+搜索舞台）与色彩气质（纯白钴蓝 vs 蓝灰垫板衬线黑金）明显不同，骨架相关仅 0.417，`--brand` 模式通过，不为了消色板差值把白纸舞台改成怪颜色。
-- 首版与终稿并排对比（供核对）：见 `screenshots/compare-ledger-r1-final.png`、`compare-stage-r1-final.png`、`compare-signal-r1-final.png`（由 `x-shots-r1` 与终稿 `initial` 拼接）。
+- 首版与终稿并排对比（供核对）：纸面清单对比图见 `screenshots/compare-ledger-r1-final.png`（未选中的 stage/signal 两套对比图已随收敛清理，见历史提交 `98c3818`）；定稿浅色与黑色全分区截图见 `screenshots/light-*.png` 与 `screenshots/dark-*.png`。
 
 ## 性能优化结果（perf-100x 实施 + 同口径复测）
 详见同目录或回复中的前后对比；核心数据（同 fixture、1440×900 Electron、同数据快照）：
@@ -41,3 +41,11 @@
 - 切分区双 rAF 耗时：旧版 30.8–32.8ms → 三版约 **22.7–27.6ms**（含 60Hz vsync 量化，同口径下更快且未出现回归）。
 - 业务等价验证：新增 `scripts/settings-themes-selftest.cjs`（1000 组随机时间窗公式与 `electron/fill-hours.js` `windowHours`/`workMinutes` 精确相等、6 种默认填报方式枚举与主进程白名单一致、7 个旧 `initialSection` 映射完整、时间档位与 `el-time-select` 范围一致）并加入 `npm test` 聚合；`ai-profiles-selftest.cjs` 与 `ui-state-selftest.cjs` 适配后原断言全部保留通过；两个真实 Electron E2E 通过。
 - 未做的新增后端接口：零新增 IPC/后端改动，所有按钮全部走现有 `window.gitReport` 方法与 composables；`useActivitySources` 只把原本挂在 `onMounted` 的详情补载提取为幂等的 `activateSourceInfo()`（全项目仅设置页调用它，无其他调用方依赖原挂载副作用）。
+
+
+## 定稿收敛轮（用户选定纸面清单后）
+- 用户选定原话：「先按纸面清单处理，然后需要统一下颜色」「选项按钮需要重新设计下」。
+- 收敛与清理：删除 `ThemeStage.vue`、`ThemeSignal.vue`、顶栏切换器与 `skin` 本地持久化；`themeModel.js` 更名 `settingsModel.js`，`settings-themes-selftest.cjs` 更名 `settings-sections-selftest.cjs`。前端 bundle 减小（入口 JS 由 ~1,126KB 降至 ~1,074KB）。
+- 颜色统一：全组件样式抽到 `src/components/settings/ledger.css`，控件与表面颜色 100% 引用全局令牌（样式表中除主按钮白字、终端 ANSI 预览三色与微缩示意画色块外无写死色值）；`TempSampler` / `WorkWindowBar` 改为实时 `getComputedStyle` 读取令牌并 watch `state.ui.theme` 重绘。选中态文字统一用 `var(--brand-text)`，品牌浅底 `var(--accent-soft)` 上的大数字小时数改用 `--accent-strong`（修复暗色下 `--brand-accent` 文字对比度 3.34 的问题）。
+- 选项按钮重设计：主题色样卡 + 关闭图标选择卡 + 温度档位按钮统一选中态语言，去掉拉满整列的空灰分段槽。
+- 验证（`output/settings-review/verify-ledger-color.cjs`）：浅色 6 分区 + 黑色 6 分区 `small/bodySmall/lowContrast` 全部为 `[0,0,0]`；顶栏切换器不存在（`switcherPresent: false`）；打开设置 `repoInfo` 为 0 次、首屏 DOM 142；关闭选项按钮点「直接退出」高亮再点回「每次询问」正常、温度 `1.0` 按钮点击后数值与选中态同步；1080×700 无横向溢出；运行时 0 报错。两个真实 Electron 冒烟 E2E（界面字号/关闭行为落盘与关闭流程 C1–C7）全部通过。

@@ -10,7 +10,7 @@ import { useActivitySources } from '../../composables/useActivitySources'
 import { useIdentities } from '../../composables/useIdentities'
 import { useProjects } from '../../composables/useProjects'
 import { buildSetupStatus } from '../../utils/setup-status'
-import { SKINS, SKIN_STORAGE_KEY, FONT_OPTIONS, mapLegacySection } from './themeModel'
+import { FONT_OPTIONS, mapLegacySection } from './settingsModel'
 
 export const SETTINGS_CORE_KEY = 'personnel-plm-settings-core'
 
@@ -152,19 +152,7 @@ export function createSettingsCore({ emit }) {
   function stepFont(delta) { return saveFont(() => stepTerminalFontSize(delta)) }
   function resetFont() { return saveFont(() => resetTerminalFontPreferences()) }
 
-  // 版式与当前分区在切换皮肤时共享保留，未保存草稿不丢
-  let initialSkin = 'ledger'
-  try {
-    const savedSkin = window.localStorage?.getItem(SKIN_STORAGE_KEY)
-    if (SKINS.some((s) => s.key === savedSkin)) initialSkin = savedSkin
-  } catch {}
-  const skin = ref(initialSkin)
-  function setSkin(key) {
-    if (!SKINS.some((s) => s.key === key)) return
-    skin.value = key
-    try { window.localStorage?.setItem(SKIN_STORAGE_KEY, key) } catch {}
-  }
-
+  // 当前分区在组件内共享保留，切换分区/版式不丢未保存草稿
   const activeNav = ref('ai')
   const focusTarget = ref('')
   const navTick = ref(0)
@@ -188,7 +176,7 @@ export function createSettingsCore({ emit }) {
   return {
     state,
     appVersion,
-    skin, setSkin, activeNav, focusTarget, navTick, setNav, applyLegacySection,
+    activeNav, focusTarget, navTick, setNav, applyLegacySection,
     setupStatus, excludeGroups,
     apiKeyInput, ztPwdInput, hpPwdInput, saveConfig, saveClearConfig, saveFont,
     ...ai,

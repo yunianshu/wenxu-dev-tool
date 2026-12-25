@@ -18,5 +18,16 @@
 - 版式 3（内部 key `signal` · 深色信号）：`design/settings-redesign/screenshots/signal-initial.png`（其余横带截图见本机 `output/settings-review/x-shots-final/`）
 - 三套组件入口：`src/components/settings/ThemeLedger.vue`、`ThemeStage.vue`、`ThemeSignal.vue`；宿主与顶栏切换器：`src/views/SettingsView.vue`。
 
-## 后续待办（用户选定保留其一后执行）
-- 用户指定保留哪一套后，删除未选中的两套主题组件与顶栏版式切换器，清理本文件追加最终选定原话，并做一次精简版式下的自适应与对比度复查。
+## 最终选定与收敛结果（用户已定稿）
+用户原话（按时间顺序）：
+1. 「先按纸面清单处理，然后需要统一下颜色」
+2. 「选项按钮需要重新设计下」
+
+处理结果：
+- 选定保留 `ledger`（纸面清单）骨架与右侧验证台；`ThemeStage.vue`、`ThemeSignal.vue` 及顶栏三版切换器已删除，`SettingsView.vue` 直接挂载 `ThemeLedger`，localStorage 旧版式键清理。曾展示的三版对比图与另两套首屏图见提交 `98c3818`（本提交移除未选中两套的仓库内图片，保留纸面清单对比与最终浅色/深色实拍图）。
+- 颜色统一：全部改为 `desktop-v2.css` 全局令牌（`--surface` / `--brand-bg` / `--surface-subtle` / `--brand-text` / `--ink-soft` / `--text-muted` / `--line` / `--brand-accent` / `--accent-strong` / `--accent-soft` / `--warning` / `--danger`），按钮底色与 hover 与 `.el-button` / `.el-button--primary` 一致；浅色与黑色主题自动跟随，原生 select 的 `color-scheme` 同步切换，canvas 曲线与时间轴实时读取全局令牌颜色。原先独立信号蓝 `#1D4ED8` 及蓝调浅底全部清除。
+- 选项按钮重新设计：主题改为「微缩色样缩略 + 名称 + 选中勾」卡片（`.l-tpick`）；关闭窗口改为「几何小图标 + 文字」选项按钮（`.l-choice-btn`）；温度档位沿用同套选中态语言。选中态统一 `accent-soft` 浅底 + `accent-strong` 双层描边 + `brand-text` 字重 600，避免拉伸整条灰槽。样式收敛在独立文件 `src/components/settings/ledger.css`。
+- 定稿截图路径（fixture 数据，不含真实个人信息）：
+  - 浅色全分区：`design/settings-redesign/screenshots/light-{ai,fill,git,identity,ui,about}.png`
+  - 黑色全分区：`design/settings-redesign/screenshots/dark-{ai,fill,git,identity,ui,about}.png`
+  - 最小窗口 1080：`design/settings-redesign/screenshots/light-1080-{ai,ui}.png`
