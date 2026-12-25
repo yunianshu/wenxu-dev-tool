@@ -93,7 +93,7 @@ import { toPlain } from './utils/ipc'
 import { saveUiPrefs, getTerminalFontRevision, restoreTerminalFontPrefs, getThemeRevision, restoreThemePrefs } from './utils/ui-prefs'
 import { shortPath } from './utils/path'
 import { ITALENT_URL, ITALENT_LABEL } from './italent-url'
-import { buildSetupStatus } from './utils/setup-status'
+import { shouldAutoOpenWizard } from './utils/setup-status'
 
 const view = ref('dashboard')
 const leaveView = ref(null)
@@ -369,7 +369,7 @@ onMounted(async () => {
     }
     try {
       const dismissed = window.localStorage?.getItem('personnel-plm-setup-wizard-dismissed') === '1'
-      if (!dismissed && !buildSetupStatus(state).allRequiredDone) {
+      if (shouldAutoOpenWizard(state, dismissed)) {
         setupWizardVisible.value = true
       }
     } catch { /* localStorage 不可用时不自动弹出 */ }

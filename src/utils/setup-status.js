@@ -106,3 +106,11 @@ export function buildSetupStatus(state) {
     needsReentry,
   }
 }
+
+/** 启动时是否自动弹出首次引导：仅全新无项目且必填项未配齐时自动弹，已有项目后不再打扰。 */
+export function shouldAutoOpenWizard(state, dismissed) {
+  if (dismissed) return false
+  const projects = Array.isArray(state?.projects?.items) ? state.projects.items : []
+  if (projects.length) return false
+  return !buildSetupStatus(state).allRequiredDone
+}

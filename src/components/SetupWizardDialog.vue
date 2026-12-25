@@ -529,6 +529,7 @@ watch(() => props.modelValue, (open) => {
 })
 
 function onVisibleChange(val) {
+  if (!val) markWizardDone()
   emit('update:modelValue', val)
 }
 
