@@ -27,14 +27,22 @@ function receipt(rel, age = true) {
   write(rel + '/result-sha256.json', { temporary: true, success: true, directory: 'build', artifacts: [{ file: 'entry.js', sha256: hash('demo') }] }, age)
 }
 
-function snapshot(rel, version, commit) {
+const pluginArtifact = 'openclaw/plm-data-plugin/reply-runtime.js'
+const pluginReceipt = 'openclaw/plm-data-plugin/deploy-artifact-manifest.json'
+
+function snapshot(rel, version, commit, withArchive = true) {
   write(rel + '/source/app.js', 'demo')
+  write(rel + '/source/' + pluginArtifact, 'built')
+  const receipt = JSON.stringify({ artifact: { path: pluginArtifact, sha256: hash('built') } })
+  write(rel + '/source/' + pluginReceipt, receipt)
   write(rel + '/build.log', '保留原始日志')
-  git('archive', '--format=tar', '--output=' + file(rel + '/source.tar'), commit, '--', 'app.js')
-  const manifest = { version: '1.0.' + version, preparedAt: `2025-01-0${version}T01:00:00Z`, project: 'demo', commit, hashes: { 'app.js': hash('demo') } }
+  if (withArchive) git('archive', '--format=tar', '--output=' + file(rel + '/source.tar'), commit, '--', 'app.js', 'openclaw')
+  const manifest = { version: '1.0.' + version, preparedAt: new Date(Date.UTC(2025, 0, version + 1)).toISOString(),
+    project: 'demo', commit, imageTag: `demo:1.0.${version}-${commit.slice(0, 7)}`,
+    hashes: { 'app.js': hash('demo'), [pluginArtifact]: hash('built'), [pluginReceipt]: hash(receipt) } }
   write(rel + '/source/release-evidence.json', manifest)
   write(rel + '/manifest.json', manifest)
-  return fs.statSync(file(rel + '/source.tar')).size + fs.statSync(file(rel + '/source/release-evidence.json')).size + 4
+  return (withArchive ? fs.statSync(file(rel + '/source.tar')).size : 0) + 'demo'.length + 'built'.length
 }
 
 function archive(v) {
@@ -72,8 +80,9 @@ async function main() {
 
   git('init', '--quiet')
   write('app.js', 'demo')
+  write(pluginArtifact, 'built')
   write('.gitignore', '/output/\n/module/out/\n/module/dist/\n/custom/\n')
-  git('add', 'app.js', '.gitignore')
+  git('add', 'app.js', '.gitignore', pluginArtifact)
   git('-c', 'user.name=cleanup-test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
   const commit = git('rev-parse', 'HEAD')
   let expected = 0
@@ -97,6 +106,7 @@ async function main() {
   write('output/release-6/source/app.js', 'modified')
   assert.equal((await cleanup.scan({ ...options, pins }, true)).removed, 0)
   write('output/release-6/source/app.js', 'demo')
+  fs.unlinkSync(file('output/release-6/source.tar'))
   const protectedRun = await cleanup.scan({ ...options, pins, protectedPaths: ['output/release-1/source'] }, true)
   assert.equal(protectedRun.removed, 0)
   const report = await cleanup.scan({ ...options, pins }, true)
@@ -104,9 +114,34 @@ async function main() {
   assert.equal(report.bytes, expected)
   assert.equal(report.files, 3)
   assert(!exists('output/release-1/source.tar') && !exists('output/release-1/source'))
-  for (const rel of ['manifest.json', 'build.log', 'manual.md']) assert(exists('output/release-1/' + rel))
+  for (const rel of ['manifest.json', 'build.log', 'manual.md', 'source-release-evidence.json', 'openclaw-deploy-artifact-manifest.json']) {
+    assert(exists('output/release-1/' + rel))
+  }
+  assert.deepEqual(fs.readFileSync(file('output/release-1/source-release-evidence.json')), fs.readFileSync(file('output/release-1/manifest.json')))
+  assert.equal(fs.readFileSync(file('output/release-1/build.log'), 'utf8'), '保留原始日志')
   for (const v of [2, 3, 4, 5, 6]) assert(exists('output/release-' + v + '/source'))
   assert(exists('output/misc/old.zip'))
+
+  const archiveLess = 'output/release-without-tar'
+  const archiveLessBytes = snapshot(archiveLess, 1, commit, false)
+  const manifest = fs.readFileSync(file(archiveLess + '/source/release-evidence.json'))
+  const plugin = fs.readFileSync(file(archiveLess + '/source/' + pluginReceipt))
+  const changedCopy = 'output/release-changed-without-tar'
+  snapshot(changedCopy, 0, commit, false)
+  const changedManifest = JSON.parse(fs.readFileSync(file(changedCopy + '/manifest.json')))
+  changedManifest.hashes['app.js'] = hash('修改过')
+  write(changedCopy + '/source/app.js', '修改过')
+  write(changedCopy + '/manifest.json', changedManifest)
+  write(changedCopy + '/source/release-evidence.json', changedManifest)
+  const archiveLessReport = await cleanup.scan({ ...options, pins }, true)
+  assert.equal(archiveLessReport.removed, 1, JSON.stringify(archiveLessReport))
+  assert.equal(archiveLessReport.files, 2)
+  assert.equal(archiveLessReport.bytes, archiveLessBytes)
+  assert(!exists(archiveLess + '/source') && !exists(archiveLess + '/source.tar'))
+  assert.deepEqual(fs.readFileSync(file(archiveLess + '/source-release-evidence.json')), manifest)
+  assert.deepEqual(fs.readFileSync(file(archiveLess + '/openclaw-deploy-artifact-manifest.json')), plugin)
+  assert(exists(changedCopy + '/source/app.js'))
+  assert.equal((await cleanup.scan({ ...options, pins }, true)).removed, 0)
 
   const packages = [1, 2, 3, 4].map(archive)
   const archiveReport = await cleanup.scan({ ...options, pins }, true)

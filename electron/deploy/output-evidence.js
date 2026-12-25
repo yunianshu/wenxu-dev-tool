@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
+const { once } = require('node:events')
 const { isDeepStrictEqual } = require('node:util')
 const tar = require('tar')
 
@@ -131,29 +132,11 @@ function temporary(dir, cutoff, pinned, stopped) {
   return proof
 }
 
-/** 流式核对 Git 归档，无临时解包和网络拉取。 */
-async function checkArchive(root, commit, roots, archive, size, stopped) {
-  const child = spawn('git', [...gitArgs, 'archive', '--format=tar', commit + '^{commit}', '--', ...roots], {
-    ...gitOptions, cwd: root, stdio: ['ignore', 'pipe', 'ignore'],
-  })
-  const hash = crypto.createHash('sha256')
-  const ok = await new Promise(resolve => {
-    child.once('error', () => resolve(false))
-    child.stdout.on('data', chunk => {
-      size -= chunk.length
-      if (size < 0 || stopped()) child.kill()
-      else hash.update(chunk)
-    })
-    child.once('close', code => resolve(code === 0))
-  })
-  check(ok && size === 0 && hash.digest('hex') === digest(archive, stopped))
-}
-
 /** 仅读取归档条目和必要的元数据，拒绝重复路径、链接和损坏的压缩包。 */
-function tarFiles(file, stem, stopped) {
+function tarIndex(stem, stopped) {
   const files = new Map(), meta = new Map(), names = new Set()
   let valid = true
-  tar.t({ file, sync: true, strict: true, onentry(entry) {
+  function onentry(entry) {
     const name = entry.path.replace(/\/$/, '')
     if (stem && name === stem && entry.type === 'Directory') return
     check(!stopped() && (!stem || name.startsWith(stem + '/')) && names.size < 100000 && !names.has(name.toLowerCase()))
@@ -178,9 +161,47 @@ function tarFiles(file, stem, stopped) {
       files.set(rel, { sha256: hash.digest('hex'), size })
       if (save) meta.set(rel, Buffer.concat(chunks).toString('utf8'))
     })
-  } })
-  check(valid && files.size > 0)
-  return { files, meta }
+  }
+  return { onentry, result() {
+    check(valid && files.size > 0)
+    return { files, meta }
+  } }
+}
+
+function tarFiles(file, stem, stopped) {
+  const index = tarIndex(stem, stopped)
+  tar.t({ file, sync: true, strict: true, onentry: index.onentry })
+  return index.result()
+}
+
+/** 直接读取原提交的归档。若本地仍有 source.tar，必须与 Git 归档一致。 */
+async function gitArchiveFiles(root, commit, roots, archive, saved, stopped) {
+  check(!stopped())
+  const index = tarIndex('', stopped)
+  const parser = tar.t({ strict: true, onentry: index.onentry })
+  let invalid = false
+  parser.on('error', () => { invalid = true })
+  const hash = saved && crypto.createHash('sha256')
+  let size = 0
+  const child = spawn('git', [...gitArgs, 'archive', '--format=tar', commit + '^{commit}', '--', ...roots], {
+    ...gitOptions, cwd: root, stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  const exited = once(child, 'close').then(([code]) => code === 0, () => false)
+  try {
+    for await (const chunk of child.stdout) {
+      size += chunk.length
+      check(!stopped() && !invalid && (!saved || size <= saved.size))
+      hash?.update(chunk)
+      parser.write(chunk)
+    }
+    parser.end()
+    check(await exited && !invalid && !stopped())
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill()
+    await exited
+  }
+  if (saved) check(size === saved.size && hash.digest('hex') === digest(archive, stopped))
+  return index.result()
 }
 
 function copyInfo(dir, proof) {
@@ -239,10 +260,9 @@ async function prepared(root, item, stopped) {
     check(HASH.test(hash))
     roots.add(name.split('/')[0])
   }
-  const saved = stamp(archive)
-  check(roots.size <= 256 && saved.size > 0)
-  await checkArchive(root, data.commit, [...roots].sort(), archive, saved.size, stopped)
-  const { files, meta } = tarFiles(archive, '', stopped)
+  const saved = fs.lstatSync(archive, { throwIfNoEntry: false }) && stamp(archive)
+  check(roots.size <= 256 && (!saved || saved.size > 0))
+  const { files, meta } = await gitArchiveFiles(root, data.commit, [...roots].sort(), archive, saved, stopped)
   // 跨平台解包时非 ASCII 名称可能改变，仍要求摘要与归档内原件一致。
   const renamed = new Set([...files].filter(([name]) => !hashes.has(name)).map(([, f]) => f.sha256))
   hashes.set('release-evidence.json', digest(evidence, stopped))
@@ -251,8 +271,10 @@ async function prepared(root, item, stopped) {
     check(files.get(name)?.sha256 === hash || (!files.has(name) && renamed.has(hash) && !/(^|\/)\.env/i.test(name)) ||
       generated(name, data, meta, source))
   }
-  check(stamp(archive).key === saved.key)
-  proof.files.set(archive, saved)
+  if (saved) {
+    check(stamp(archive).key === saved.key)
+    proof.files.set(archive, saved)
+  }
   return proof
 }
 
@@ -299,4 +321,4 @@ function releasePackage(item, stopped) {
   return proof
 }
 
-module.exports = { SKIP, BUILD_DIRS, gitOptions, gitArgs, stamp, check, copyInfo, temporary, prepared, releasePackage }
+module.exports = { SKIP, BUILD_DIRS, gitOptions, gitArgs, stamp, digest, check, copyInfo, temporary, prepared, releasePackage }

@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { Worker, parentPort, workerData } = require('node:worker_threads')
-const { SKIP, BUILD_DIRS, gitOptions, gitArgs, stamp, check, copyInfo, temporary, prepared, releasePackage } = require('./output-evidence')
+const { SKIP, BUILD_DIRS, gitOptions, gitArgs, stamp, digest, check, copyInfo, temporary, prepared, releasePackage } = require('./output-evidence')
 
 const OUTPUTS = new Set(['out', 'output', 'outputs', '.output', 'artifacts', 'artefacts', 'build', 'dist', 'target',
   'build-output', 'test-results', 'test-output', 'staging', 'release'])
@@ -129,7 +129,7 @@ function discover(ctx) {
         continue
       }
       if (dir !== root && names.has('manifest.json') && (names.has('source.tar') || names.has('source'))) {
-        if (names.has('source.tar') && names.has('source')) {
+        if (names.has('source')) {
           const { project, version, time, commit } = copyInfo(dir)
           add({ dir, project, version, time, commit })
         }
@@ -162,6 +162,30 @@ function unchanged(proof, stopped) {
   for (const [file, saved] of proof.files) check(!stopped() && stamp(file).key === saved.key)
 }
 
+/** 保存已核验的凭证，使用与发布入口不同的文件名，避免把清理后的目录识别为可发布副本。 */
+function preserveReleaseReceipts(dir, proof, stopped) {
+  const copied = new Set()
+  for (const [relative, name] of [
+    ['source/release-evidence.json', 'source-release-evidence.json'],
+    ['source/openclaw/plm-data-plugin/deploy-artifact-manifest.json', 'openclaw-deploy-artifact-manifest.json'],
+  ]) {
+    const original = path.join(dir, relative)
+    const saved = proof.files.get(original)
+    if (!saved) continue
+    const receipt = path.join(dir, name)
+    check(!stopped() && stamp(original).key === saved.key)
+    const exists = fs.lstatSync(receipt, { throwIfNoEntry: false })
+    if (!exists) {
+      fs.copyFileSync(original, receipt, fs.constants.COPYFILE_EXCL)
+      copied.add(original)
+    }
+    const before = stamp(receipt)
+    check(before.size === saved.size && digest(receipt, stopped) === digest(original, stopped) &&
+      stamp(receipt).key === before.key && stamp(original).key === saved.key)
+  }
+  return copied
+}
+
 /** 仅删除已逐项核验的普通文件，空目录用 rmdir，决不递归删除整个输出目录。 */
 function erase(ctx, item, proof, retained) {
   const { root, protectedPaths, report, stopped } = ctx
@@ -174,12 +198,17 @@ function erase(ctx, item, proof, retained) {
     for (const saved of retained) unchanged(saved, stopped)
     unchanged(proof, stopped)
     check(!stopped())
+    const archive = !item.file && item.version ? path.join(item.dir, 'source.tar') : null
+    if (archive) check(!!fs.lstatSync(archive, { throwIfNoEntry: false }) === proof.files.has(archive))
+    const copied = archive ? preserveReleaseReceipts(item.dir, proof, stopped) : new Set()
     const remove = file => {
       const saved = proof.files.get(file)
       check(saved && inside(item.dir, file) && stamp(file).key === saved.key)
       fs.unlinkSync(file)
-      report.bytes += saved.size
-      report.files++
+      if (!copied.has(file)) {
+        report.bytes += saved.size
+        report.files++
+      }
     }
     for (const [dir, saved] of [...proof.dirs].reverse()) {
       check(inside(item.dir, dir) && path.relative(dir, fs.realpathSync.native(dir)) === '' && stamp(dir, true).id === saved.id)
@@ -187,7 +216,7 @@ function erase(ctx, item, proof, retained) {
       fs.rmdirSync(dir)
     }
     if (item.file) remove(item.file)
-    else if (item.version) remove(path.join(item.dir, 'source.tar'))
+    else if (archive && proof.files.has(archive)) remove(archive)
     report.removed++
   } finally {
     try {
@@ -282,7 +311,7 @@ function summary(report, ms) {
   const { bytes = 0, removed = 0, files = 0, skipped = 0, large = 0, warning } = report
   const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, bytes)) / 10))
   const size = `${(bytes / 1024 ** unit).toFixed(unit ? 2 : 0)} ${['B', 'KiB', 'MiB', 'GiB'][unit]}`
-  let text = `本地历史产物${warning ? '检查未完成' : '检查完成'}，清理 ${removed} 组（${files} 个文件），释放空间 ${size}（按已删除文件大小统计），后台耗时 ${ms} 毫秒`
+  let text = `本地历史产物${warning ? '检查未完成' : '检查完成'}，清理 ${removed} 组（${files} 个文件），释放空间 ${size}（按净删除文件大小统计），后台耗时 ${ms} 毫秒`
   if (skipped) text += `，跳过 ${skipped} 项（受保护、无法访问或校验未通过）`
   if (large) text += `，另保留 ${large} 个至少 100 MiB 的未核实文件`
   if (warning) text += '。' + warning

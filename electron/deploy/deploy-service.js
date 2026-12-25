@@ -149,7 +149,7 @@ async function cleanAfterRelease({ dir, record, publish, localArtifact }) {
     if (!ids.has(record.projectId)) throw new Error('项目目录已变化')
     const protectedPaths = [
       ...configs.filter(p => !ids.has(p.id)).map(p => p.dir),
-      ...shared.flatMap(p => p.targets.map(t => t.dataSync?.localDir)),
+      ...shared.flatMap(p => p.targets.filter(t => t.dataSync?.enabled === true).map(t => t.dataSync.localDir)),
       localArtifact,
     ].filter(Boolean)
     const rows = history.list().filter(r => ids.has(r.projectId))

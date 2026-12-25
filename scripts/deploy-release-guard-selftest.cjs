@@ -170,15 +170,26 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
     'from-copy.txt': 'copy',
   })
   const d = seedProject('guard-pickup', wsMixed, { manual: '2.0.0', evidence: true })
-  // 同一次发布改用 output 内的副本时，仍从原仓库识别其他模块过期产物。
-  const old = path.join(wsMixed, 'module', 'output', 'test-old')
-  writeTree(wsMixed, { '.gitignore': 'output/\n' })
-  writeTree(old, {
-    'build/old.js': 'demo',
-    'result-sha256.json': JSON.stringify({ success: true, temporary: true, directory: 'build',
-      artifacts: [{ file: 'old.js', sha256: crypto.createHash('sha256').update('demo').digest('hex') }] }),
+  const pickupProject = projects.list().find((project) => project.id === d)
+  const [pickupTarget] = pickupProject.targets
+  pickupTarget.dataSync = { enabled: false, localDir: 'output' }
+  pickupProject.targets.push({
+    ...pickupTarget, id: 'guard-pickup-sync', name: '同步环境',
+    dataSync: { enabled: true, localDir: 'output/test-protected' },
   })
-  for (const file of ['build/old.js', 'result-sha256.json']) fs.utimesSync(path.join(old, file), 1, 1)
+  assert(projects.save(pickupProject).ok)
+  // 发布改用 output 内的副本时，仍从原仓库检查顶层和模块的过期产物。
+  const old = ['module/output/test-old', 'output/test-old'].map((dir) => path.join(wsMixed, dir))
+  const protectedOutput = path.join(wsMixed, 'output', 'test-protected')
+  writeTree(wsMixed, { '.gitignore': 'output/\n' })
+  for (const dir of [...old, protectedOutput]) {
+    writeTree(dir, {
+      'build/old.js': 'demo',
+      'result-sha256.json': JSON.stringify({ success: true, temporary: true, directory: 'build',
+        artifacts: [{ file: 'old.js', sha256: crypto.createHash('sha256').update('demo').digest('hex') }] }),
+    })
+    for (const file of ['build/old.js', 'result-sha256.json']) fs.utimesSync(path.join(dir, file), 1, 1)
+  }
   const git = (...args) => execFileSync('git', args, { cwd: wsMixed, windowsHide: true })
   git('init', '--quiet')
   git('add', '.gitignore')
@@ -193,14 +204,17 @@ const targetOf = (id) => projects.list().find((p) => p.id === id).targets[0]
   record = await service.run(d, targetOf(d).id)
   assert.equal(record.status, 'success', record.message)
   assert.equal(service.isBusy(d), false)
-  assert(fs.existsSync(path.join(old, 'build')), '发布返回时无需等待后台检查')
+  assert(old.every(dir => fs.existsSync(path.join(dir, 'build'))), '发布返回时无需等待后台检查')
   const timer = setTimeout(() => completed.reject(new Error('未收到清理日志')), 30000)
   try { await completed.promise } finally { clearTimeout(timer); service.setEmitter(null) }
   assert.deepEqual(events.map(([channel]) => channel), ['deploy:done', 'deploy:log', 'deploy:history:updated'])
   assert(events.every(([, event]) => event.runId === record.id))
   const log = require('../electron/deploy/history').readLog(record.logFile)
-  assert(log.includes(events[1][1].text) && log.includes('释放空间 4 B'), events[1][1].text)
-  assert(!fs.existsSync(path.join(old, 'build')) && fs.existsSync(path.join(old, 'result-sha256.json')))
+  assert(log.includes(events[1][1].text) && log.includes('释放空间 8 B'), events[1][1].text)
+  for (const dir of old) {
+    assert(!fs.existsSync(path.join(dir, 'build')) && fs.existsSync(path.join(dir, 'result-sha256.json')))
+  }
+  assert(fs.existsSync(path.join(protectedOutput, 'build/old.js')), '另一环境已启用的同步目录必须受保护')
   assert.equal(connections.length, 2)
   // 上传的 ZIP 必须来自发布副本而非工作区（bsdtar 列包，System32 tar + cwd 避开盘符坑）
   const zipKey = [...remote.keys()].find((k) => k.includes('/uploads/') && k.includes('guard-pickup') && k.endsWith('.zip'))
