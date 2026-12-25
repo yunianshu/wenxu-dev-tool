@@ -54,10 +54,14 @@
     </section>
 
     <footer v-if="!state.ui.fullscreen" class="app-statusbar">
-      <span>
+      <span class="statusbar-version-group">
         Personnel PLM
         <button type="button" class="statusbar-version" title="查看版本更新日志" aria-haspopup="dialog"
           :aria-label="`v${appVersion}，查看版本更新日志`" @click="changelogVisible = true">v{{ appVersion }}</button>
+        <button v-if="updateHasBadge" type="button" class="statusbar-update-badge" :class="{ ready: updateState.phase === 'ready' }"
+          :title="updateState.phase === 'ready' ? '更新包已就绪，点击重启安装' : '查看新版本'" @click="updateCtl.openDialog()">
+          <i aria-hidden="true" />{{ updateBadgeText }}
+        </button>
       </span>
       <span v-if="backendDown" class="statusbar-error">后台连接中断</span>
       <span v-else-if="state.scan.scanning || state.scan.collecting">正在同步 Git 活动…</span>
@@ -65,16 +69,18 @@
     </footer>
 
     <ChangelogDialog v-model="changelogVisible" />
+    <UpdateDialog />
     <SetupWizardDialog v-model="setupWizardVisible" @navigate="navigate" />
     <ProjectEditor v-model:visible="editorVisible" :project="editingProject" :saving="editorSaving" @saved="saveEditorProject" />
   </div>
 </template>
 
 <script setup>
-import { ref, h, nextTick, onMounted, watch } from 'vue'
+import { ref, h, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElCheckbox } from 'element-plus'
 import AppSidebar from './components/AppSidebar.vue'
 import ChangelogDialog from './components/ChangelogDialog.vue'
+import UpdateDialog from './components/UpdateDialog.vue'
 import SetupWizardDialog from './components/SetupWizardDialog.vue'
 import AppTopbar from './components/AppTopbar.vue'
 import AppTitlebar from './components/AppTitlebar.vue'
@@ -94,6 +100,7 @@ import { saveUiPrefs, getTerminalFontRevision, restoreTerminalFontPrefs, getThem
 import { shortPath } from './utils/path'
 import { ITALENT_URL, ITALENT_LABEL } from './italent-url'
 import { shouldAutoOpenWizard } from './utils/setup-status'
+import { useAppUpdate } from './composables/useAppUpdate'
 
 const view = ref('dashboard')
 const leaveView = ref(null)
@@ -106,6 +113,9 @@ const changelogVisible = ref(false)
 const setupWizardVisible = ref(false)
 const settingsSection = ref('guide')
 const editorVisible = ref(false)
+const updateCtl = useAppUpdate({ shouldSuppressDialog: () => setupWizardVisible.value || editorVisible.value })
+const { state: updateState, hasBadge: updateHasBadge, badgeText: updateBadgeText } = updateCtl
+onBeforeUnmount(() => updateCtl.cleanup())
 const editorSaving = ref(false)
 const editingProject = ref(null)
 const { loadProjects, selectProject, saveProject } = useProjects()
@@ -290,6 +300,7 @@ function showCloseAsk() {
 }
 
 onMounted(async () => {
+  updateCtl.init()
   // 外壳已进文档：此后各视图投递页头到顶栏插槽才能找到目标（初始视图挂载时还在文档外）
   state.ui.shellMounted = true
   // 发布事件在读取启动配置前接线，保留首个任务的实时状态。

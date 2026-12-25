@@ -1,4 +1,5 @@
 mod backend;
+mod updater;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{TrayIconBuilder, TrayIconEvent},
@@ -31,10 +32,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::AppUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             backend::backend_call,
             backend::backend_host_response,
-            backend::eval_in_webview
+            backend::eval_in_webview,
+            updater::updater_check,
+            updater::updater_download,
+            updater::updater_install_and_restart
         ])
         .setup(|app| {
             // 后台起不来不等于要静默退出：窗口照常显示，由界面提示「后台服务未启动」，

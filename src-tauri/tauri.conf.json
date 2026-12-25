@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "resources": {
       "../backend/": "backend/",
       "../electron/": "electron/",
@@ -45,6 +46,17 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFBMDBGQTJDMDQ4RDYxQkUKUldTK1lZMEVMUG9BR25RQzREd1pTK3JsVEZEM0Nsd3oxeHhZRVg5bGt1U3BXNDkybnRpTURJOGcK",
+      "endpoints": [
+        "https://github.com/yunianshu/wenxu-dev-tool/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

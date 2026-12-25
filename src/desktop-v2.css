@@ -139,8 +139,15 @@ button, input, select, textarea { font-family: inherit; }
 .win-btn:hover { background: var(--pressed); }
 .win-btn-close:hover { color: #fff; background: #c42b32; }
 .app-statusbar { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding: 0 16px; border-top: 1px solid var(--line); background: var(--brand-bg); color: var(--text-muted); font-size: 11px; user-select: none; }
+.statusbar-version-group { display: inline-flex; align-items: center; gap: 0; min-width: 0; }
 .statusbar-version { margin-left: 8px; padding: 2px 0; border: 0; border-radius: 3px; font: inherit; background: transparent; color: inherit; cursor: pointer; }
 .statusbar-version:hover, .statusbar-version:focus-visible { color: var(--accent-strong); text-decoration: underline; outline-offset: 0; }
+.statusbar-update-badge { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--accent-strong) 35%, transparent); border-radius: 99px; background: var(--accent-soft); color: var(--accent-strong); font: inherit; font-weight: 600; cursor: pointer; }
+.statusbar-update-badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.statusbar-update-badge:hover { background: color-mix(in srgb, var(--accent-soft) 75%, var(--accent-strong)); color: #fff; }
+.statusbar-update-badge.ready { background: var(--accent-strong); color: #fff; border-color: var(--accent-strong); }
+:root[data-theme='dark'] .statusbar-update-badge.ready { color: var(--surface); }
+:root[data-theme='dark'] .statusbar-update-badge:hover { color: var(--brand-text); }
 .statusbar-error { color: var(--danger); }
 .app-shell.is-immersive { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .shell-main { overflow: hidden; background: var(--surface); }

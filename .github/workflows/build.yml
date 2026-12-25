@@ -51,10 +51,19 @@ jobs:
       - run: npm ci
       - run: npm run build:win
         if: matrix.name == 'windows'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - run: npm run build:mac
         if: matrix.name == 'mac'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - run: npx --no-install tauri build --bundles deb
         if: matrix.name == 'linux' && !inputs.appimage_release_tag
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - run: npx --no-install tauri build --no-bundle
         if: inputs.appimage_release_tag
       - uses: actions/upload-artifact@v4
@@ -63,7 +72,10 @@ jobs:
           name: personnel-plm-${{ matrix.name }}
           path: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
             src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
             src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
       # AppImage 使用独立打包器，失败时仍可发布已经验证的 deb 安装包。
@@ -73,13 +85,19 @@ jobs:
         continue-on-error: ${{ !inputs.appimage_release_tag }}
         env:
           NO_STRIP: 'true'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --no-install tauri bundle --bundles appimage --verbose
       - uses: actions/upload-artifact@v4
         if: steps.appimage.outcome == 'success'
         with:
           name: personnel-plm-appimage
-          path: src-tauri/target/release/bundle/appimage/*.AppImage
-          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz
+            src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz.sig
+          if-no-files-found: warn
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.appimage_release_tag
@@ -91,14 +109,32 @@ jobs:
           pattern: ${{ inputs.appimage_release_tag && 'personnel-plm-appimage' || 'personnel-plm-*' }}
           path: release-files
           merge-multiple: true
+      - uses: actions/checkout@v4
+        if: '!inputs.appimage_release_tag'
+      - name: 生成 updater latest.json
+        if: '!inputs.appimage_release_tag'
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/generate-updater-manifest.cjs \
+            --assets-dir release-files \
+            --version "${RELEASE_TAG#v}" \
+            --tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPO" \
+            --mac-arch aarch64 \
+            --out release-files/latest.json
       - uses: softprops/action-gh-release@v2
         if: '!inputs.appimage_release_tag'
         with:
           files: |
+            release-files/latest.json
             release-files/**/*-setup.exe
             release-files/**/*.dmg
+            release-files/**/*.app.tar.gz
             release-files/**/*.deb
             release-files/**/*.AppImage
+            release-files/**/*.AppImage.tar.gz
       - name: 补传 AppImage
         if: inputs.appimage_release_tag
         env:

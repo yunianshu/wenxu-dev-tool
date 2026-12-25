@@ -14,6 +14,10 @@ rust-version = "1.77.2"
 name = "personnel_plm_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[test]]
+name = "updater_local_server"
+path = "tests/updater_local_server.rs"
+
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
 
@@ -26,12 +30,16 @@ tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
 
 # 标题栏按钮修复：子 Webview 存在时 tauri 窗口 API 因主线程不泵消息而失效，
 # Windows 上改用 Win32 直调（见 backend.rs host_window_op_win32）
+[dev-dependencies]
+tauri = { version = "2.11.6", features = ["test"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Win32_Foundation",

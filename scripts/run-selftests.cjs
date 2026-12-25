@@ -84,6 +84,8 @@ const SUITES = [
   'ai-profiles-selftest.cjs',
   'ui-state-selftest.cjs',
   'setup-status-selftest.cjs',
+  'updater-manifest-selftest.cjs',
+  'app-update-selftest.cjs',
   'selftest-legacy-secret-migration.cjs',
   'selftest-legacy-deploy-migration.cjs',
   // Tauri 后台真实存储路径（凭据库读写、旧密文保留）：改 store.js 或 electron-compat 后必须跑到

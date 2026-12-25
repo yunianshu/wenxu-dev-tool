@@ -201,6 +201,12 @@ impl Backend {
         self.quitting.load(Ordering::Relaxed)
     }
 
+    /// 自动更新等外部安装场景：绕过关窗询问并停止 Node 后台，释放安装目录文件锁。
+    pub fn shutdown_for_quit(&self) {
+        self.allow_quit();
+        self.stop();
+    }
+
     fn allow_quit(&self) {
         self.quitting.store(true, Ordering::Relaxed);
     }

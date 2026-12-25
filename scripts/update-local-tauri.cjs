@@ -2,8 +2,8 @@
  * 一键打包并安装到本机（Tauri 通道）：`npm run update:local`
  *
  *   1. 补齐 cargo 的 PATH（本机实测 cargo 不在默认 PATH，直接跑 tauri build 会报
- *      `cargo metadata ... program not found`）
- *   2. npm run build:win —— tauri build --bundles nsis
+ *      `cargo metadata ... program not found`）；开启更新产物签名后，自动注入 ~/.tauri 下的本机私钥与密码
+ *   2. npm run build:win —— tauri build --bundles nsis（含 updater 签名 .sig）
  *   3. scripts/install-local-tauri.cjs —— 关闭应用、静默安装 /S、校验版本、清理旧包、启动
  *
  * 只想重装已有安装包时直接用 `npm run install:local`。
@@ -35,6 +35,20 @@ if (fs.existsSync(cargoExe)) {
     console.error('[update-local] 失败: 找不到 cargo（Rust 工具链），请先安装 rustup')
     process.exit(1)
   }
+}
+
+// createUpdaterArtifacts 开启后打包需私钥与密码签名；bundler 只读 TAURI_SIGNING_PRIVATE_KEY 内容
+// 本地缺密码时若未设 CI 会触发交互输入挂起，统一设 CI=true 让缺失配置直接报错
+env.CI = env.CI || 'true'
+const tauriKeyDir = path.join(os.homedir(), '.tauri')
+const defaultKeyFile = path.join(tauriKeyDir, 'personnel-plm-updater.key')
+const defaultPwdFile = path.join(tauriKeyDir, 'personnel-plm-updater.password')
+if (!env.TAURI_SIGNING_PRIVATE_KEY && fs.existsSync(defaultKeyFile)) {
+  env.TAURI_SIGNING_PRIVATE_KEY = fs.readFileSync(defaultKeyFile, 'utf8').trim()
+  console.log(`[update-local] 已从 ${defaultKeyFile} 注入本地更新签名私钥`)
+}
+if (!env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD && fs.existsSync(defaultPwdFile)) {
+  env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = fs.readFileSync(defaultPwdFile, 'utf8').trim()
 }
 
 /** npm 在 Windows 上是 npm.cmd，必须经 shell；命令固定在本脚本内，不拼接外部输入 */
