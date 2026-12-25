@@ -34,6 +34,7 @@
     "build:electron:mac": "npm run build:renderer && electron-builder --mac --publish=never",
     "build:electron:linux": "npm run build:renderer && electron-builder --linux --publish=never",
     "install:local": "node scripts/install-local-tauri.cjs",
+    "release:local-win": "node scripts/release-local-win.cjs",
     "install:local:electron": "node scripts/install-local.cjs",
     "gen:icons": "electron scripts/gen-icons.cjs && tauri icon build/icon.png --output src-tauri/icons",
     "verify:icons": "electron scripts/verify-icons.cjs"

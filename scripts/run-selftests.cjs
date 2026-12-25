@@ -85,6 +85,7 @@ const SUITES = [
   'ui-state-selftest.cjs',
   'setup-status-selftest.cjs',
   'updater-manifest-selftest.cjs',
+  'prebuilt-windows-selftest.cjs',
   'app-update-selftest.cjs',
   'selftest-legacy-secret-migration.cjs',
   'selftest-legacy-deploy-migration.cjs',
