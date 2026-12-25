@@ -176,21 +176,38 @@ async function main() {
   const ghExeName = githubAssetName(localExeName)
   const ghSigName = githubAssetName(localSig.split(/[\\/]/).pop())
   const existingAssets = await api.request('GET', `/releases/${release.id}/assets?per_page=100`)
-  for (const item of existingAssets || []) {
-    if (item.name === ghExeName || item.name === ghSigName) {
-      await api.request('DELETE', `/releases/assets/${item.id}`)
-    }
+  const remoteExe = (existingAssets || []).find((a) => a.name === ghExeName)
+  const remoteSig = (existingAssets || []).find((a) => a.name === ghSigName)
+
+  let canSkipUpload = false
+  if (remoteExe && remoteSig && remoteExe.size === exeBuf.length) {
+    // .sig 只有几百字节，比对签名原文一致即可证明远端安装包与本地签名产物一致
+    try {
+      const res = await fetch(remoteSig.url, { headers: { Authorization: `token ${token}`, Accept: 'application/octet-stream' } })
+      const text = res.ok ? (await res.text()).trim() : ''
+      if (text && text === sigBuf.toString('utf8').trim()) canSkipUpload = true
+    } catch { /* 比对失败则正常重传 */ }
   }
-  logLine(`[release-local-win] 上传 ${ghExeName}（${(exeBuf.length / 1048576).toFixed(1)} MB）与签名…`)
-  await api.uploadAsset(release.id, ghExeName, exeBuf)
-  await api.uploadAsset(release.id, ghSigName, sigBuf)
+
+  if (canSkipUpload) {
+    logLine(`[release-local-win] 草稿 Release 中已有与本地一致的 ${ghExeName} 及签名，跳过重复上传。`)
+  } else {
+    for (const item of existingAssets || []) {
+      if (item.name === ghExeName || item.name === ghSigName) {
+        await api.request('DELETE', `/releases/assets/${item.id}`)
+      }
+    }
+    logLine(`[release-local-win] 上传 ${ghExeName}（${(exeBuf.length / 1048576).toFixed(1)} MB）与签名…`)
+    await api.uploadAsset(release.id, ghExeName, exeBuf)
+    await api.uploadAsset(release.id, ghSigName, sigBuf)
+  }
 
   logLine(`[release-local-win] 触发 GitHub Actions 只构建 macOS / Linux 并汇总发布…`)
   const since = new Date(Date.now() - 5000).toISOString()
   await api.request('POST', '/actions/workflows/build.yml/dispatches', {
     jsonBody: {
-      ref: tag,
-      inputs: { skip_windows_build: 'true', appimage_release_tag: '' },
+      ref: branch,
+      inputs: { skip_windows_build: 'true', appimage_release_tag: '', release_tag: tag, build_ref: headSha },
     },
   })
 
@@ -198,7 +215,7 @@ async function main() {
   for (let i = 0; i < 10 && !run; i++) {
     await new Promise((r) => setTimeout(r, 3000))
     const runs = await api.request('GET', `/actions/runs?event=workflow_dispatch&per_page=10`)
-    run = (runs.workflow_runs || []).find((r) => r.head_branch === tag && r.created_at >= since)
+    run = (runs.workflow_runs || []).find((r) => r.head_branch === branch && r.event === 'workflow_dispatch' && r.created_at >= since)
   }
   if (!run) throw new Error('已触发 workflow_dispatch，但未在列表中找到新任务，请前往 Actions 页面查看')
   logLine(`[release-local-win] CI 任务已启动：${run.html_url}`)

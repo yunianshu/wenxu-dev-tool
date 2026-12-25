@@ -15,6 +15,14 @@ on:
         description: '跳过云端 Windows 打包，改用本地预传到该 tag 草稿 Release 的 Windows 安装包'
         type: boolean
         default: false
+      release_tag:
+        description: '要发布到的 Release tag（草稿 Release 未落盘 git tag 时，配合 skip_windows_build 指定）'
+        type: string
+        required: false
+      build_ref:
+        description: '指定 checkout 的分支或提交 SHA（混合发布锁定发布提交用）'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -29,6 +37,8 @@ jobs:
     runs-on: ${{ matrix.name == 'linux' && 'ubuntu-22.04' || matrix.name == 'mac' && 'macos-latest' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -105,13 +115,15 @@ jobs:
           if-no-files-found: warn
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.appimage_release_tag
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.appimage_release_tag || inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
     steps:
       # 必须先 checkout 再下载产物：checkout 会清空工作区，放在后面会删掉已下载的 release-files
       - uses: actions/checkout@v4
         if: '!inputs.appimage_release_tag'
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           pattern: ${{ inputs.appimage_release_tag && 'personnel-plm-appimage' || 'personnel-plm-*' }}
@@ -122,13 +134,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
         run: node scripts/fetch-prebuilt-windows.cjs --tag "$RELEASE_TAG" --out release-files
       - name: 生成 updater latest.json
         if: '!inputs.appimage_release_tag'
         env:
           GITHUB_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
         run: |
           node scripts/generate-updater-manifest.cjs \
             --assets-dir release-files \
@@ -140,6 +152,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: '!inputs.appimage_release_tag'
         with:
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
           files: |
             release-files/latest.json
             release-files/**/*-setup.exe
