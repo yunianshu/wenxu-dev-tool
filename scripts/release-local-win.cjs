@@ -38,14 +38,14 @@ function runGit(args) {
 }
 
 function getToken() {
-  const out = execSyncInput('git credential fill', 'protocol=https\nhost=github.com\n\n')
+  const out = execSyncInput()
   const line = out.split(/\r?\n/).find((l) => l.startsWith('password='))
   if (!line) throw new Error('无法从 git credential 获取 GitHub token')
   return line.slice('password='.length)
 }
 
-function execSyncInput(cmd, input) {
-  return execFileSync(cmd, { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+function execSyncInput() {
+  return execFileSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
 }
 
 function makeApi(repo, token) {
@@ -105,7 +105,8 @@ async function main() {
   const noBuild = flag('--no-build')
 
   const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'])
-  const headSha = runGit(['rev-parse', 'HEAD'])
+  const headSha = opt('--commit') || runGit(['rev-parse', 'HEAD'])
+  if (opt('--commit')) runGit(['merge-base', '--is-ancestor', headSha, 'HEAD'])
   const dirty = runGit(['status', '--porcelain', '--untracked-files=no'])
   if (dirty) throw new Error('工作区存在未提交的已跟踪文件改动，为保证本机包与云端包代码一致，请先提交后再运行。')
 
