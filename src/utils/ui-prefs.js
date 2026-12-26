@@ -74,13 +74,14 @@ export function restoreTerminalFontPrefs(saved, revision) {
  * 会把其余字段重置为默认值（比如调终端字号时把侧栏收起状态抹掉）。
  * 所有写入点统一走这里，从 store 取当前完整状态。
  */
-export function saveUiPrefs() {
+export function saveUiPrefs(workspace = state.ui.workspace) {
   return window.gitReport?.uiPrefsSave?.({
     theme: normalizeTheme(state.ui.theme),
     sidebarCollapsed: state.ui.sidebarCollapsed,
     terminalFontSize: state.ui.terminalFontSize,
     terminalFontFamily: state.ui.terminalFontFamily,
     lastProjectId: state.ui.lastProjectId,
+    ...(workspace && { workspace: { enabled: [...workspace.enabled], start: workspace.start } }),
   })
 }
 

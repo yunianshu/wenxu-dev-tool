@@ -69,6 +69,10 @@ let backgroundStarted = false
  */
 function startBackgroundTasks(source) {
   if (backgroundStarted) return
+  // 首次运行没有清单时，由渲染层判定是否有项目，按需调用 git:warmup。
+  // 窗口的兜底计时器只为明确启用项目的员工扫描仓库。
+  const workspace = require('./ui-prefs').load().workspace
+  if (!workspace?.enabled.includes('projects')) return
   backgroundStarted = true
   if (process.env.SMOKE_EXIT_MS) console.log(`[startup] 后台任务启动（${source}）`)
   warmupPipeline()
@@ -139,7 +143,7 @@ function registerGitIpc() {
   // 已发现仓库快照：渲染层接线晚于预热启动时，用它补齐错过的 git:scanRepoFound 事件
   ipcMain.handle('git:reposSnapshot', () => knownRepos)
 
-  // 渲染层首帧已绘制：据此启动后台任务（仓库预热 + 内置 Harness），见 startBackgroundTasks
+  // 渲染层按需通知预热，窗口计时器仅为启用项目的用户兜底。
   ipcMain.handle('app:uiReady', () => {
     startBackgroundTasks('渲染层首帧')
     return true

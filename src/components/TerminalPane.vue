@@ -1,15 +1,21 @@
 <template>
-  <div class="term-pane" :class="{ 'is-focused': focused, 'is-dead': pane.exited, 'is-drop-target': dropTarget }" @mousedown="emit('focus')">
+  <div class="term-pane" :class="{ 'is-focused': focused, 'is-dead': pane.exited, 'is-drop-target': dropTarget }" @mousedown="emit('focus')" @focusin="emit('focus')">
     <header class="term-pane-head">
       <span class="term-dot" :class="statusClass" />
-      <div class="term-pane-title">
+      <button type="button" class="term-pane-title" :class="{ movable }"
+        :aria-label="movable ? currentDirName + '，拖动或用方向键交换窗格' : currentDirName"
+        :title="movable ? displayCwd + ' · 拖动或用方向键交换窗格' : displayCwd"
+        @pointerdown="emit('move-start', $event)" @keydown="movable && emit('move-key', $event)" @click="term?.focus()">
         <strong>{{ currentDirName }}</strong>
-        <small :title="displayCwd">{{ shortCwd }}</small>
-      </div>
+        <small>{{ shortCwd }}</small>
+      </button>
       <div class="term-pane-actions">
-        <el-dropdown v-if="shellOptions.length > 1" trigger="click" size="small" popper-class="terminal-menu-popper" @command="restartWith">
-          <button type="button" class="term-mini" :title="`当前：${pane.shellLabel || '自动'}`">
-            {{ pane.shellLabel || '自动' }}<el-icon><ArrowDown /></el-icon>
+        <el-dropdown v-if="shellOptions.length > 1" trigger="click" size="small" @command="restartWith">
+          <button type="button" class="term-mini term-shell" :title="`切换终端，当前为 ${pane.shellLabel || '自动'}`">
+            <span>{{ pane.shellLabel || '自动' }}</span><el-icon><ArrowDown /></el-icon>
+            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5">
+              <path d="m2 3 5 5-5 5m6 0h6" />
+            </svg>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -64,6 +70,7 @@ import { applyTerminalUnicode } from '../utils/terminal-unicode'
 const props = defineProps({
   pane: { type: Object, required: true },        // { projectId, projectName, cwd, sessionCwd?, shellId, sessionId, shellLabel, exited, exitCode }
   focused: { type: Boolean, default: false },
+  movable: { type: Boolean, default: false },
   /** 拖入文件时悬停在本窗格：只做视觉提示，落点由父组件的 Tauri 拖放事件判定 */
   dropTarget: { type: Boolean, default: false },
   shellOptions: { type: Array, default: () => [] },
@@ -71,7 +78,7 @@ const props = defineProps({
   fontSize: { type: Number, default: 13 },
   fontFamily: { type: String, default: '' },
 })
-const emit = defineEmits(['focus', 'close', 'session', 'update:shell'])
+const emit = defineEmits(['focus', 'close', 'session', 'update:shell', 'move-start', 'move-key'])
 
 const hostRef = ref(null)
 const fitHostRef = ref(null)
@@ -343,7 +350,7 @@ async function ensureSession() {
       pendingReplay = false
       // sessionCwd 取会话当前目录：切页期间用户 cd 过的话，标题直接跟上
       reportSession({ sessionId: hit.id, sessionCwd: hit.cwd, shellLabel: hit.shellLabel, pid: hit.pid, exited: false, exitCode: null })
-      term.focus()
+      if (props.focused) term.focus()
       return
     }
     const res = await window.gitReport.terminalCreate({
@@ -369,7 +376,7 @@ async function ensureSession() {
       exited: false,
       exitCode: null,
     })
-    term.focus()
+    if (props.focused) term.focus()
   } catch (err) {
     error.value = (err && err.message) || String(err)
   }
@@ -486,26 +493,19 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 窗格标题与终端同属深色工作区，焦点通过细强调线提示。 */
 .term-pane {
+  container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #343e49;
-  border-radius: 7px;
   background: #12161d;
 }
 
-.term-pane.is-focused {
-  border-color: #4aa797;
+.term-pane.is-focused .term-pane-head {
   box-shadow: inset 0 2px 0 #4aa797;
 }
 
-/* 拖入文件悬停：只加一圈亮边和极淡底色，不遮挡终端内容 */
-.term-pane.is-drop-target {
-  border-color: #64cbb4;
-  box-shadow: inset 0 0 0 2px #64cbb4;
-}
-
+/* 拖入文件时只改变底色，不遮挡终端内容。 */
 .term-pane.is-drop-target::after {
   content: '';
   position: absolute;
@@ -522,7 +522,6 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   height: 38px;
   background: #1c232c;
-  border-bottom: 1px solid #303944;
 }
 
 .term-dot {
@@ -538,12 +537,33 @@ onBeforeUnmount(() => {
 .term-dot.is-error { background: #d9534f; }
 
 .term-pane-title {
+  height: 100%;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   min-width: 0;
   flex: 1;
   line-height: 1.25;
 }
+
+.term-pane-title.movable { cursor: grab; touch-action: none; user-select: none; }
+.term-pane-title:focus-visible { outline: 2px solid #64cbb4; outline-offset: -2px; }
+.term-pane.is-moving-source .term-pane-title { cursor: grabbing; }
+.term-pane.is-moving-source .term-pane-head { opacity: .55; }
+.term-pane.is-swap-target::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgb(60 191 166 / 12%);
+  pointer-events: none;
+}
+.term-pane.is-swap-target .term-pane-head { background: #214946; }
 
 .term-pane-title strong {
   font-size: 13px;
@@ -574,7 +594,7 @@ onBeforeUnmount(() => {
   gap: 2px;
   height: 24px;
   padding: 0 6px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: #9ba8b6;
@@ -582,12 +602,25 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.term-shell > svg { display: none; width: 14px; height: 14px; }
 .term-mini:hover {
-  border-color: #45515e;
   background: #2c3540;
   color: #fff;
 }
 .term-mini:focus-visible { outline: 2px solid #64cbb4; outline-offset: -2px; }
+
+/* 依据窗格本身切换标题密度，最窄时仍给拖动和每个操作保留命中区。 */
+@container (max-width: 364px) {
+  .term-pane-head { padding: 0 6px; gap: 4px; }
+  .term-pane-actions { gap: 2px; }
+  .term-mini { width: 24px; justify-content: center; padding: 0; }
+  .term-shell > span, .term-shell > .el-icon { display: none; }
+  .term-shell > svg { display: block; }
+}
+@container (max-width: 215px) {
+  .term-pane-title small { display: none; }
+  .term-pane-head { height: 32px; }
+}
 
 .term-host {
   flex: 1;
@@ -645,7 +678,7 @@ onBeforeUnmount(() => {
 .term-retry {
   height: 30px;
   padding: 0 14px;
-  border: 1px solid rgba(215, 221, 232, .35);
+  border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: #d7dde8;

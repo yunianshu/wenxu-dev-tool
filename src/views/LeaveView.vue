@@ -4,16 +4,6 @@
       <div class="topbar-page leave-topbar">
         <h1 class="topbar-page-title">一键请假</h1>
         <span class="page-scope">北森 · {{ plan?.staffName?.split('(')[0] || '本人出勤' }}</span>
-        <div class="leave-field">
-          <span class="leave-field-label">考勤日期</span>
-          <el-date-picker ref="rangePicker" v-model="range" type="daterange" value-format="YYYY-MM-DD" :clearable="false" :disabled="locked" :disabled-date="futureDate" :shortcuts="shortcuts" range-separator="至" start-placeholder="开始日期" end-placeholder="截止日期" aria-label="考勤日期范围" class="leave-range" @calendar-change="onCalendarRange" />
-        </div>
-        <div class="leave-field">
-          <span class="leave-field-label">工作时间</span>
-          <el-time-select v-model="options.workStart" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="上班时间" class="leave-time" />
-          <span class="leave-time-sep">至</span>
-          <el-time-select v-model="options.workEnd" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="下班时间" class="leave-time" />
-        </div>
         <div class="page-actions">
           <el-button :disabled="locked" @click="showBookmarklet">浏览器书签</el-button>
           <el-button :disabled="locked" @click="connect">连接北森</el-button>
@@ -23,6 +13,19 @@
         </div>
       </div>
     </Teleport>
+
+    <section class="leave-filters" aria-label="考勤范围">
+      <div class="leave-field">
+        <span class="leave-field-label">考勤日期</span>
+        <el-date-picker ref="rangePicker" v-model="range" type="daterange" value-format="YYYY-MM-DD" :clearable="false" :disabled="locked" :disabled-date="futureDate" :shortcuts="shortcuts" range-separator="至" start-placeholder="开始日期" end-placeholder="截止日期" aria-label="考勤日期范围" class="leave-range" @calendar-change="onCalendarRange" />
+      </div>
+      <div class="leave-field">
+        <span class="leave-field-label">工作时间</span>
+        <el-time-select v-model="options.workStart" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="上班时间" class="leave-time" />
+        <span class="leave-time-sep">至</span>
+        <el-time-select v-model="options.workEnd" start="00:00" end="23:30" step="00:30" :clearable="false" :disabled="locked" aria-label="下班时间" class="leave-time" />
+      </div>
+    </section>
 
     <div v-if="loginWaiting" class="leave-login" role="status">
       <el-icon class="is-loading"><Loading /></el-icon>
@@ -99,9 +102,9 @@
     <section class="leave-card leave-monthly-records">
       <div class="leave-detail-head">
         <div class="leave-detail-title">
-          <h2>月度请假申请记录</h2>
+          <h2>请假记录</h2>
           <el-date-picker v-model="recordMonth" type="month" format="YYYY-MM" value-format="YYYY-MM" aria-label="请假记录月份" class="leave-record-month" :clearable="false" :disabled-date="futureDate" />
-          <span v-if="!recordsLoading && !recordsError" class="leave-muted" aria-live="polite">{{ selectedRecordDay ? `${selectedRecordDay} · ` : '整月 · ' }}{{ visibleMonthlyRecords.length }} 笔</span>
+          <span v-if="!recordsLoading && !recordsError" class="leave-muted" aria-live="polite">{{ selectedRecordDay ? `${selectedRecordDay} · ` : '' }}{{ visibleMonthlyRecords.length }} 笔</span>
         </div>
         <div v-if="selectedRecordDay || plan" class="leave-record-actions">
           <el-button v-if="selectedRecordDay" @click="selectedRecordDay = ''">显示整月</el-button>
@@ -128,7 +131,7 @@
       </div>
     </section>
 
-    <section class="leave-card leave-detail">
+    <section v-if="plan" class="leave-card leave-detail">
       <div class="leave-detail-head">
         <div class="leave-detail-title">
           <h2>出勤与请假明细<el-icon v-if="replanning" class="is-loading leave-replan-spin"><Loading /></el-icon></h2>
@@ -136,7 +139,7 @@
         </div>
       </div>
       <!-- 列宽全部固定：重算方案时不因内容变化重排列，避免点击“计算迟到”时抖动。 -->
-      <el-table :data="plan?.rows || []" row-key="date" class="leave-table leave-table-fixed" :empty-text="plan ? '所选日期暂无出勤记录' : '生成请假方案后显示明细'">
+      <el-table :data="plan.rows" row-key="date" class="leave-table leave-table-fixed" empty-text="所选日期暂无出勤记录">
         <el-table-column prop="date" label="日期" width="106" />
         <el-table-column label="首打卡" width="170"><template #default="{ row }">{{ row.firstCard || '—' }}</template></el-table-column>
         <el-table-column label="迟到" width="88"><template #default="{ row }">{{ row.lateMinutes ? `${row.lateMinutes} 分钟` : '—' }}</template></el-table-column>
@@ -777,13 +780,13 @@ async function resolvePending() {
 </script>
 
 <style scoped>
-.leave-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px 24px 20px; }
-.leave-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 20px; }
-/* 工具栏不套卡片，但要与卡片内文字同一条对齐线（左右各 20px，接在页面 24px 内边距之上） */
+.leave-page { display: flex; flex-direction: column; gap: 24px; min-width: 0; padding: 8px var(--page-gutter) 28px; }
+.leave-card { min-width: 0; }
+.leave-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 30px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
 .leave-topbar { gap: 10px; }
 .topbar-slot > .leave-topbar { min-width: 0; }
 .leave-page > .leave-topbar { overflow-x: auto; }
-.leave-topbar .page-scope { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leave-topbar .page-scope { color: var(--text-muted); font-size: 13px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leave-topbar .page-actions { gap: 6px; }
 .leave-topbar .page-actions :deep(.el-button) { padding-inline: 11px; }
 .leave-topbar .page-actions :deep(.el-button + .el-button) { margin-left: 0; }
@@ -794,7 +797,7 @@ async function resolvePending() {
 .leave-field :deep(.leave-time .el-select__wrapper) { padding-inline: 8px; }
 .leave-field :deep(.leave-time .el-select__prefix) { display: none; }
 .leave-time-sep { color: var(--text-muted); }
-.leave-login { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border: 1px solid var(--accent-soft); border-radius: var(--radius-md); background: var(--accent-soft); color: var(--ink-soft); font-size: 13px; }
+.leave-login { display: flex; align-items: center; gap: 8px; padding: 9px 0; color: var(--ink-soft); font-size: 13px; }
 .leave-login > .el-icon { color: var(--brand-accent); }
 .leave-login-sep { color: var(--text-muted); }
 .leave-bookmarklet { color: var(--brand-accent); }
@@ -802,7 +805,7 @@ async function resolvePending() {
 .leave-muted { color: var(--text-muted); font-size: 13px; }
 .leave-phase { display: flex; align-items: center; gap: 8px; color: var(--brand-accent); }
 /* 卡片少时自动拉伸填满，不留空轨道；汇总条 basis 100% 固定换行。 */
-.leave-stats { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
+.leave-stats { display: flex; flex-wrap: wrap; gap: 8px; overflow: hidden; }
 /* 固定高度并截断副文本：数值变化不会撑高卡片导致页面抖动。 */
 .leave-stat { display: flex; flex-direction: column; gap: 6px; flex: 1 1 180px; min-width: 0; padding: 16px 20px; height: 124px; overflow: hidden; background: var(--surface); }
 /* 汇总条横向铺满一行：卡片数量变化时都不会剩灰色空轨道。 */
@@ -842,13 +845,13 @@ async function resolvePending() {
 .leave-unresolved-row .el-button { flex-shrink: 0; }
 .leave-confirm-missing { height: auto; align-items: flex-start; margin-top: 12px; }
 .leave-confirm-missing :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
-.leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.leave-detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
 .leave-detail-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .leave-monthly-records .leave-detail-title { align-items: center; }
 .leave-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .leave-record-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .leave-monthly-records :deep(.leave-record-month) { width: 132px; }
-.leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); grid-auto-rows: 292px; gap: 12px; }
+.leave-record-grid { display: grid; grid-template-columns: clamp(235px, 29%, 328px) minmax(0, 1fr); grid-auto-rows: 292px; gap: 24px; }
 .leave-record-state { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 8px; line-height: 1.5; }
 .leave-table { width: 100%; }
 .leave-allocation { line-height: 1.9; font-variant-numeric: tabular-nums; }
@@ -863,7 +866,7 @@ async function resolvePending() {
 .leave-row-status.is-unknown, .leave-row-status.is-blocked { color: var(--el-color-warning); }
 .leave-row-status.is-failed { color: var(--el-color-danger); }
 .leave-row-status.is-skipped { color: var(--text-muted); }
-.leave-review-table :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--line) inset; }
+
 .leave-review-body { position: relative; min-height: 220px; }
 .leave-review-error { color: var(--el-color-danger); font-size: 12px; line-height: 1.5; margin-top: 4px; }
 @media (max-width: 900px) {
@@ -876,6 +879,6 @@ async function resolvePending() {
   .leave-topbar .page-actions { gap: 4px; }
   .leave-topbar .page-actions :deep(.el-button) { padding-inline: 8px; }
   .leave-field .leave-time { width: 76px; }
-  .leave-topbar .page-scope, .leave-topbar .leave-field-label { display: none; }
+
 }
 </style>

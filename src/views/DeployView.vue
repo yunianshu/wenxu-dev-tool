@@ -33,8 +33,8 @@
     <DeployActiveReleases />
 
     <EmptyState
-      v-if="!currentProject" icon="Promotion" title="先选择一个项目"
-      description="部署始终作用于明确的项目。请到「项目」页选中一个项目，或先创建项目。"
+      v-if="!currentProject" icon="Promotion" title="还没有部署项目"
+      :description="hasPlugin('projects') ? '请在「项目」中新建项目' : '请先到插件中心添加「项目」'"
     />
 
     <template v-else>
@@ -127,7 +127,7 @@
 <script setup>
 import { reactive, ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { state, deployRunFor, setDeployOnlineVersion } from '../store'
+import { state, hasPlugin, deployRunFor, setDeployOnlineVersion } from '../store'
 import { useTopbarReady } from '../composables/useTopbarReady'
 import { useProjects } from '../composables/useProjects'
 import EmptyState from '../components/EmptyState.vue'
@@ -270,7 +270,7 @@ function fillForm(p, preferredTargetId = '', requestedTargetId = '') {
   const draft = state.deploy.configDrafts[p?.id]
   if (draft) Object.assign(form, JSON.parse(JSON.stringify(draft.form)))
   if (draft) preferredTargetId = draft.targetId
-  // 书架指向具体环境时只覆盖本次选择。保留配置草稿及项目的默认环境。
+  // 从发布详情进入时只覆盖本次选择。保留配置草稿及项目的默认环境。
   if (requestedTargetId) {
     if (form.targets.some(target => target.id === requestedTargetId)) preferredTargetId = requestedTargetId
     else ElMessage.warning('发布记录对应的环境已移除，请重新核对当前部署环境')

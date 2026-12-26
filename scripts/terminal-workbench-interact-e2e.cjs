@@ -16,8 +16,7 @@
  *   I6 竖向与横向分隔条都能拖动，分别改变列宽与行高比例
  *   I7 页头投递到顶栏：标题与工具栏出现在顶栏、内容区不再有页内标题栏、
  *      插槽不是窗口拖拽区（按钮能被真实鼠标点到）、内容区吃到了省下的高度
- *   I8 Harness 页同样投递（打包态跳过：首次进入会解包内置运行时，分钟级）；
- *      来回切页顶栏不残留、普通页面的「当前项目」选择器恢复
+ *   I8 真实切换插件中心、项目、填报时，顶栏不残留或重复
  *   I9 恢复时跳过的失效窗格不会被回写覆盖，且「上下」4 行布局能原样还原
  *   I10 关窗格后切页、紧接着退出应用，这一步改动不丢（切页时立即落盘）
  *
@@ -54,6 +53,9 @@ const PROJECTS = ['src', 'electron', 'scripts', 'dist'].map((dir, index) => ({
 
 fs.mkdirSync(USER_DATA, { recursive: true })
 fs.writeFileSync(path.join(USER_DATA, 'deploy-projects.json'), JSON.stringify({ projects: PROJECTS }, null, 2))
+fs.writeFileSync(path.join(USER_DATA, 'ui-prefs.json'), JSON.stringify({
+  workspace: { enabled: ['fillreport', 'projects', 'terminal'], start: 'terminal' },
+}))
 fs.writeFileSync(path.join(USER_DATA, 'terminal-layout.json'), JSON.stringify({
   version: 1,
   gridMode: '2x2',
@@ -169,7 +171,8 @@ function startApp(port = PORT) {
     ...process.env,
     PROJECT_MANAGER_USER_DATA: USER_DATA,
     SMOKE_EXIT_MS: '90000',
-    SMOKE_CLICK_MS: '800',        // 尽早切到终端工作台
+    SMOKE_HIDDEN: '1',
+    SMOKE_CLICK_MS: '90000',      // 由用户偏好的启动页进入，避免定时点击中断交互
     SMOKE_VIEW: '终端工作台',
     SMOKE_WIDTH: '1500',
     SMOKE_HEIGHT: '950',
@@ -265,6 +268,7 @@ async function main() {
     const wsUrl = await waitForPage()
     cdp = await Cdp.connect(wsUrl)
     await cdp.send('Runtime.enable')
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     // 渲染层错误收集（用于最后一条断言）
     await cdp.eval(`(() => {
       window.__e2eErrors = window.__e2eErrors || []
@@ -303,7 +307,7 @@ async function main() {
 
     console.log('\n[I2] 点击窗格 → 键盘焦点落在该窗格')
     const titles = hits.map((h) => h.title)
-    // 挑第 3 个窗格（右下角：修复前完全不可点）
+    // 挑右下角的第四个窗格，验证真实键盘输入。
     const targetIndex = 3
     const point = await cdp.eval(`(() => { ${HELPERS}; return __hitPoint(__panes()[${targetIndex}]) })()`)
     await click(cdp, point.x, point.y)
@@ -333,7 +337,7 @@ async function main() {
     check('回显落在右下窗格绑定的项目上', echoedProject === 'proj-4', `实际 ${echoedProject}`)
 
     console.log('\n[I4] 切换分屏方式：每个窗格都必须留在可视区内')
-    for (const mode of ['左右', '上下', '四宫格', '三宫格', '自动']) {
+    for (const mode of ['左右', '上下', '四宫格', '三宫格', '左侧主窗格', '右侧主窗格', '上方主窗格', '下方主窗格', '自动']) {
       const clicked = await cdp.eval(`(() => {
         // 分段控件已图标化（文字只留在 hover 提示与 aria-label 上），按 aria-label 找按钮
         const btn = [...document.querySelectorAll('.terminal-toolbar .el-radio-button')]
@@ -422,12 +426,10 @@ async function main() {
         slotTitle: slot?.querySelector('.topbar-page-title')?.textContent || '',
         slotHasToolbar: !!slot?.querySelector('.terminal-toolbar'),
         anyProjectSwitcher: !!document.querySelector('.app-topbar .project-select'),
-        // 插槽容器**故意保持可拖拽**（整条 no-drag 会让顶栏中间大片空白拖不动窗口），
-        // 需要退出拖拽区的是里面的控件：断言按钮而不是插槽本身
         addBtnRegion: slot?.querySelector('.terminal-toolbar .el-button')
           ? String(getComputedStyle(slot.querySelector('.terminal-toolbar .el-button')).webkitAppRegion) : '',
-        titleRegion: slot?.querySelector('.topbar-page-title')
-          ? String(getComputedStyle(slot.querySelector('.topbar-page-title')).webkitAppRegion) : '',
+        titleRegion: document.querySelector('.app-titlebar')
+          ? String(getComputedStyle(document.querySelector('.app-titlebar')).webkitAppRegion) : '',
         pageHeaderInContent: !!document.querySelector('.content-area .page-header'),
         gridTopOffset: g ? Math.round(g.top - a.top) : -1,
         gridHeight: g ? Math.round(g.height) : -1,
@@ -437,19 +439,18 @@ async function main() {
           left: Math.round(g.left - a.left), top: Math.round(g.top - a.top),
           right: Math.round(a.right - g.right), bottom: Math.round(a.bottom - g.bottom),
         } : null,
-        // 窗格之间的间隙：横向取第 1|2 格，纵向取第 1|3 格
+        // 窗格之间的间隙：横向取第 1|2 格，纵向取右侧第 2|3 格
         paneGapH: boxes[1] ? Math.round(boxes[1].left - boxes[0].right) : -1,
-        paneGapV: boxes[2] ? Math.round(boxes[2].top - boxes[0].bottom) : -1,
+        paneGapV: boxes[2] ? Math.round(boxes[2].top - boxes[1].bottom) : -1,
       }
     })()`)
     check('顶栏出现插槽容器', topbar.slotExists)
     check('插槽里是该页标题', topbar.slotTitle === '终端工作台', `实际「${topbar.slotTitle}」`)
     check('插槽里是终端工具栏', topbar.slotHasToolbar)
     check('工具页不再显示「当前项目」选择器', !topbar.anyProjectSwitcher)
-    // 顶栏整条是窗口拖拽区，只有控件退出拖拽区：按钮必须是 no-drag（点得动），
-    // 标题保持 drag/继承（顶栏空白与标题文字上都能拖动窗口）
+    // 窗口拖拽只在标题栏生效，工具栏按钮需要接收点击。
     check('插槽里的按钮退出拖拽区（点得动）', topbar.addBtnRegion === 'no-drag', `webkitAppRegion=${topbar.addBtnRegion}`)
-    check('插槽标题仍是窗口拖拽区（能拖动窗口）', topbar.titleRegion !== 'no-drag', `webkitAppRegion=${topbar.titleRegion}`)
+    check('标题栏保留窗口拖拽区', topbar.titleRegion === 'drag', `webkitAppRegion=${topbar.titleRegion}`)
     check('内容区不再有页内标题栏', !topbar.pageHeaderInContent)
     check('终端网格吃到了省下的高度',
       topbar.gridTopOffset >= 0 && topbar.gridTopOffset <= 24 && topbar.gridHeight >= topbar.areaHeight - 60,
@@ -460,7 +461,7 @@ async function main() {
       topbar.paneGapH > 0 && topbar.paneGapH === topbar.paneGapV,
       `横向 ${topbar.paneGapH}px / 纵向 ${topbar.paneGapV}px`)
 
-    // 真实点击顶栏里的「添加窗格」下拉：既验证按钮没被拖拽区吃掉，也验证弹层定位正常
+    // 真实点击顶栏里的「新建终端」下拉：既验证按钮没被拖拽区吃掉，也验证弹层定位正常
     const beforeAdd = await cdp.eval(`(() => { ${HELPERS}; return __panes().length })()`)
     const addBtn = await cdp.eval(`(() => {
       const btn = document.querySelector('#app-topbar-slot .terminal-toolbar .el-button')
@@ -468,21 +469,21 @@ async function main() {
       const r = btn.getBoundingClientRect()
       return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), disabled: !!btn.disabled }
     })()`)
-    check('顶栏里的「添加窗格」按钮可用', !!addBtn && !addBtn.disabled, addBtn ? `位置 ${addBtn.x},${addBtn.y}` : '未找到按钮')
+    check('顶栏里的「新建终端」按钮可用', !!addBtn && !addBtn.disabled, addBtn ? `位置 ${addBtn.x},${addBtn.y}` : '未找到按钮')
     if (addBtn) {
       await click(cdp, addBtn.x, addBtn.y)
-      await new Promise((r) => setTimeout(r, 800))
-      // 用 getBoundingClientRect 判可见：弹层是 fixed 定位，offsetParent 恒为 null
-      const menu = await cdp.eval(`(() => {
-        const items = [...document.querySelectorAll('.el-dropdown-menu__item')]
+      // 等待菜单定位完成，再点击实际项目。隐藏窗口的动画帧可能被延迟。
+      const menu = await waitFor(cdp, `(() => {
+        const items = [...document.querySelectorAll('.el-dropdown-menu [role="menuitem"]')]
           .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
-        const first = items[0]?.getBoundingClientRect()
-        return {
-          texts: items.map((el) => el.textContent.trim()),
-          point: first ? { x: Math.round(first.x + first.width / 2), y: Math.round(first.y + first.height / 2) } : null,
-        }
-      })()`)
-      check('点顶栏的「添加窗格」能弹出项目菜单', menu.texts.length > 0, `菜单：${menu.texts.join(' / ') || '（空）'}`)
+        const project = items.find(el => el.textContent.includes('自测项目 4'))
+        if (!project) return null
+        const r = project.getBoundingClientRect()
+        const point = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+        if (!project.contains(document.elementFromPoint(point.x, point.y))) return null
+        return { texts: items.map(el => el.textContent.trim()), point }
+      })()`, '新建终端菜单中的自测项目 4 可点', 6000)
+      check('点顶栏的「新建终端」能弹出项目菜单', menu.texts.length > 0, `菜单：${menu.texts.join(' / ') || '（空）'}`)
       if (menu.point) {
         await click(cdp, menu.point.x, menu.point.y)
         await new Promise((r) => setTimeout(r, 1800))
@@ -491,78 +492,33 @@ async function main() {
       check('选项目后真的新增了一个窗格', afterAdd === beforeAdd + 1, `${beforeAdd} → ${afterAdd}`)
     }
 
-    console.log('\n[I8] Harness 页同样投递；来回切页顶栏不残留')
+    console.log('\n[I8] 切换已添加的插件，检查顶栏和操作入口')
     const gotoMenu = (label) => cdp.eval(`(() => {
       const m = [...document.querySelectorAll('.app-menu .el-menu-item')].find((el) => el.textContent.includes('${label}'))
       if (m) m.click()
       return !!m
     })()`)
-    if (EXE) {
-      // 打包产物首次进入 Harness 会解包内置 dsh 运行时（tar.gz → runtime，分钟级），
-      // 期间渲染层被卡住会让 CDP 求值超时。该页的投递逻辑与终端页共用同一套
-      // 顶栏插槽机制，已在开发态验证；打包态这里只验证「离开工具页后插槽清空」。
-      console.log('  SKIP  Harness 切页断言（打包产物首次进入会解包内置运行时，分钟级）')
-    } else {
-      await gotoMenu('DeepSeek Harness')
-      await new Promise((r) => setTimeout(r, 2500))
-      const harnessBar = await cdp.eval(`(() => {
-        const slot = document.querySelector('#app-topbar-slot')
-        return {
-          title: slot?.querySelector('.topbar-page-title')?.textContent || '',
-          buttons: [...(slot?.querySelectorAll('.harness-actions .el-button') || [])].map((b) => b.textContent.trim()),
-          hasTerminalToolbar: !!slot?.querySelector('.terminal-toolbar'),
-          pageHeaderInContent: !!document.querySelector('.content-area .page-header'),
-        }
-      })()`)
-      check('Harness 页标题出现在顶栏', harnessBar.title === 'DeepSeek Harness', `实际「${harnessBar.title}」`)
-      check('Harness 的操作按钮出现在顶栏', harnessBar.buttons.length > 0, harnessBar.buttons.join(' / '))
-      check('顶栏不再残留终端页的工具栏', !harnessBar.hasTerminalToolbar)
-      check('Harness 页内容区也不再有页内标题栏', !harnessBar.pageHeaderInContent)
-    }
-
-    await gotoMenu('工作台')
-    // 等该页页头投递上来再断言（视图过渡是 out-in，固定延时偶尔会撞上中间态）
-    await waitFor(cdp, `(() => {
-      const t = document.querySelector('#app-topbar-slot .topbar-page-title')
-      return t && t.textContent.trim() === '工作台'
-    })()`, '工作台页头投递到顶栏')
-    const plainPage = await cdp.eval(`(() => {
+    await gotoMenu('插件中心')
+    await waitFor(cdp, `!!document.querySelector('.plugin-center')`, '插件中心')
+    check('插件中心使用自己的页头，不残留终端工具栏', await cdp.eval(`!document.querySelector('.app-topbar, .terminal-toolbar')`))
+    await gotoMenu('项目')
+    await waitFor(cdp, `!!document.querySelector('.projects-page')`, '项目页')
+    const projectPage = await cdp.eval(`(() => {
       const slot = document.querySelector('#app-topbar-slot')
       return {
-        slotTitle: slot?.querySelector('.topbar-page-title')?.textContent.trim() || '',
-        projectSwitcher: !!document.querySelector('.app-topbar .project-select'),
-        projectBlockText: (slot?.textContent || '').includes('当前项目'),
-        pageHeaderInContent: !!document.querySelector('.content-area .page-header'),
+        title: slot?.querySelector('.topbar-page-title')?.textContent.trim(),
+        create: slot?.querySelectorAll('.projects-create').length,
+        switcher: !!document.querySelector('.app-topbar .project-select'),
+        extraHeader: !!document.querySelector('.content-area .page-header'),
       }
     })()`)
-    check('离开工具页后顶栏换成该页自己的标题', plainPage.slotTitle === '工作台', `实际「${plainPage.slotTitle}」`)
-    check('顶栏不再有独立的「当前项目」块', !plainPage.projectSwitcher && !plainPage.projectBlockText)
-    check('普通页面的内容区也没有页内标题栏', !plainPage.pageHeaderInContent)
-
-    // 活动报告页同样把标题投递到顶栏（它按当前项目过滤，但顶栏不带项目控件）
-    await gotoMenu('活动报告')
-    await waitFor(cdp, `!!document.querySelector('.report-toolbar-card')`, '活动报告页渲染出工具条')
-    const reportPage = await cdp.eval(`(() => {
-      const card = document.querySelector('.report-toolbar-card')
-      const area = document.querySelector('.content-area')
-      const slot = document.querySelector('#app-topbar-slot')
-      const c = card ? card.getBoundingClientRect() : null
-      const a = area.getBoundingClientRect()
-      return {
-        slotTitle: slot?.querySelector('.topbar-page-title')?.textContent.trim() || '',
-        hasProjectPick: !!slot?.querySelector('.topbar-project-select'),
-        pageHeader: !!document.querySelector('.content-area .page-header'),
-        cardTopOffset: c ? Math.round(c.top - a.top) : -1,
-        cardLeftOffset: c ? Math.round(c.left - a.left) : -1,
-      }
-    })()`)
-    check('活动报告页的标题也在顶栏', reportPage.slotTitle === '活动报告', `实际「${reportPage.slotTitle}」`)
-    check('活动报告页不再有页内标题栏', !reportPage.pageHeader)
-    // 该页的卡片直接铺到内容区边缘，左右留白靠自己的 padding（上下由内容区提供）
-    check('活动报告的工具条不贴边',
-      reportPage.cardTopOffset >= 16 && reportPage.cardLeftOffset >= 24,
-      `距内容区 顶 ${reportPage.cardTopOffset}px / 左 ${reportPage.cardLeftOffset}px`)
-    check('活动报告页顶栏不带项目控件（按你选的「不需要」）', !reportPage.hasProjectPick)
+    check('项目标题和唯一新建入口位于顶栏', projectPage.title === '项目' && projectPage.create === 1)
+    check('没有重复的项目切换器或页头', !projectPage.switcher && !projectPage.extraHeader)
+    await gotoMenu('一键填报')
+    await waitFor(cdp, `!!document.querySelector('.fill-platform')`, '填报工具栏')
+    check('填报日期与标题正确切换，终端工具栏已卸载', await cdp.eval(`
+      !!document.querySelector('.app-topbar .fill-date') && !document.querySelector('.terminal-toolbar')
+    `))
 
     await gotoMenu('终端工作台')
     await waitFor(cdp, `(() => { ${HELPERS}; return __panes().length > 0 })()`, '切回终端工作台')
@@ -593,6 +549,7 @@ async function main() {
     const second = startApp(PORT + 1)
     const cdp2 = await Cdp.connect(await waitForPage(PORT + 1, second.child))
     await cdp2.send('Runtime.enable')
+    await cdp2.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     try {
       await waitFor(cdp2, `(() => { ${HELPERS}; return __panes().length === 4 })()`, '跳过失效窗格后恢复出 4 个窗格')
       await new Promise((r) => setTimeout(r, 2000)) // 超过 400ms 防抖窗口，观察是否会回写
@@ -610,7 +567,7 @@ async function main() {
           panes: __panes().map((p) => { const r = p.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) } }),
         }
       })()`)
-      const expectH = (boxes.grid.h - 3 * 6) / 4
+      const expectH = (boxes.grid.h - 3 * 7) / 4
       const stacked = boxes.panes.length === 4
         && boxes.panes.every((b) => b.w === boxes.grid.w && Math.abs(b.h - expectH) < 10)
       check('「上下」4 窗格重启后按 4 行竖排还原', stacked,
@@ -628,7 +585,7 @@ async function main() {
       const panesNow = await cdp2.eval(`(() => { ${HELPERS}; return __panes().length })()`)
       await new Promise((r) => setTimeout(r, 120)) // 让 watch 装好防抖定时器，但远不到 400ms
       await cdp2.eval(`(() => {
-        const m = [...document.querySelectorAll('.app-menu .el-menu-item')].find((el) => el.textContent.includes('工作台'))
+        const m = [...document.querySelectorAll('.app-menu .el-menu-item')].find((el) => el.textContent.includes('插件中心'))
         if (m) m.click()
         return !!m
       })()`)
@@ -646,6 +603,12 @@ async function main() {
     console.log(`沙箱：${SANDBOX}`)
   } catch (err) {
     console.error('\n终端工作台交互 E2E 异常：', (err && err.stack) || err)
+    if (cdp) console.error('新建终端菜单状态：', await cdp.eval(`(() => {
+      const btn = document.querySelector('.terminal-add-button')
+      const r = btn?.getBoundingClientRect()
+      return { expanded: btn?.getAttribute('aria-expanded'), hit: r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.className,
+        items: [...document.querySelectorAll('.el-dropdown-menu__item')].map(el => [el.textContent.trim(), el.getBoundingClientRect().width]) }
+    })()`).catch(() => null))
     console.error('应用日志尾部：')
     console.error(String(app.log()).split('\n').slice(-25).join('\n'))
     try { app.child.kill() } catch { /* noop */ }

@@ -9,21 +9,6 @@ const currentProject = computed(() =>
 )
 
 let loadingProjects = null
-/** 上次选中的项目：首次需要恢复选中时读一次偏好，之后由 rememberProject 维护 */
-let rememberedProjectId = null
-
-async function loadRememberedProjectId() {
-  if (rememberedProjectId !== null) return rememberedProjectId
-  try {
-    const saved = await window.gitReport.uiPrefsLoad?.()
-    rememberedProjectId = typeof saved?.lastProjectId === 'string' ? saved.lastProjectId : ''
-  } catch {
-    rememberedProjectId = ''
-  }
-  // 偏好回包晚于用户选择时以用户为准，不能把刚选的项目倒回磁盘上的旧值
-  if (!state.ui.lastProjectId) state.ui.lastProjectId = rememberedProjectId
-  return rememberedProjectId
-}
 
 /** 选中项目写回偏好：仅在记忆变化时落盘，重复刷新项目列表不产生额外 IO */
 function rememberProject(projectId) {
@@ -48,7 +33,8 @@ function loadProjects({ preserveSelection = true } = {}) {
         && state.projects.items.some((item) => item.id === state.projects.currentId)
       if (!keepCurrent) {
         // 没有可用选中时先回到上次选中的项目（部署页每次都从这里恢复），它已不在列表才取第一个
-        const remembered = await loadRememberedProjectId()
+        // 应用启动已恢复完整偏好，选中项目无需再次读盘。
+        const remembered = state.ui.lastProjectId
         state.projects.currentId = state.projects.items.some((item) => item.id === remembered)
           ? remembered
           : state.projects.items[0]?.id || ''

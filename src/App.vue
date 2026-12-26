@@ -3,39 +3,41 @@
     class="app-shell"
     :class="{
       'is-immersive': state.ui.fullscreen,
-      'is-work-overview': view === 'dashboard',
       'is-sidebar-collapsed': state.ui.sidebarCollapsed,
       'is-sidebar-animatable': sidebarAnimatable,
     }"
   >
-    <AppTitlebar v-if="!state.ui.fullscreen" />
+    <AppTitlebar v-if="!state.ui.fullscreen">
+      <span v-if="backendDown" class="statusbar-error">后台连接中断</span>
+      <span v-else-if="state.scan.scanning || state.scan.collecting">正在同步 Git 活动…</span>
+      <button v-if="updateHasBadge" type="button" class="statusbar-update-badge" :class="{ ready: updateState.phase === 'ready' }"
+        :title="updateState.phase === 'ready' ? '更新包已就绪，点击重启安装' : '查看新版本'" @click="updateCtl.openDialog()">
+        <i aria-hidden="true" />{{ updateBadgeText }}
+      </button>
+    </AppTitlebar>
     <AppSidebar
       v-if="!state.ui.fullscreen"
       :model-value="view"
-      @update:model-value="selectSidebarView"
+      @update:model-value="navigate"
       :collapsed="state.ui.sidebarCollapsed"
       @toggle-collapse="toggleSidebar"
-    />
+    >
+      <button type="button" class="statusbar-version" title="查看版本更新日志" aria-haspopup="dialog"
+        :aria-label="`v${appVersion}，查看版本更新日志`" @click="changelogVisible = true">
+        <el-icon v-if="state.ui.sidebarCollapsed"><InfoFilled /></el-icon>
+        <template v-else>v{{ appVersion }}</template>
+      </button>
+    </AppSidebar>
     <section class="shell-main">
       <!-- 各页面通过 Teleport 将页头投递到顶栏 -->
-      <AppTopbar
-        v-if="!state.ui.fullscreen && view !== 'dashboard'"
-        :terminal="view === 'terminal'"
-        :projects="state.projects.items"
-        :current-id="state.projects.currentId"
-        hide-project-switcher
-        @select-project="selectProject"
-      />
+      <header v-if="!state.ui.fullscreen && view && view !== 'plugins'" class="app-topbar">
+        <div id="app-topbar-slot" class="topbar-slot" />
+      </header>
       <main class="content-area" :class="{ 'content-area--flush': view === 'terminal', 'content-area--terminal': view === 'terminal' }">
         <transition name="view-fade" mode="out-in">
-          <WorkOverviewView v-if="view === 'dashboard'" key="dashboard" @navigate="navigate" @edit-project="openProjectEditor" @open-wizard="setupWizardVisible = true" />
-          <ProjectsView v-else-if="view === 'projects'" key="projects" @navigate="navigate" @create-project="openProjectEditor()" @edit-project="openProjectEditor" />
-          <TerminalWorkbenchView v-else-if="view === 'terminal'" key="terminal" />
-          <FillReportView v-else-if="view === 'fillreport'" key="fillreport" @navigate="navigate" />
-          <LeaveView v-else-if="view === 'leave'" ref="leaveView" key="leave" />
-          <DeployView v-else-if="view === 'deploy'" key="deploy" @navigate="navigate" />
-          <ChromeNavigationView v-else-if="view === 'navigation'" key="navigation" />
-          <SettingsView v-else key="settings" :initial-section="settingsSection" @navigate="navigate" @open-wizard="setupWizardVisible = true" />
+          <PluginCenterView v-if="view === 'plugins'" key="plugins" />
+          <SettingsView v-else-if="view === 'settings'" key="settings" :initial-section="settingsSection" @navigate="navigate" @open-wizard="setupWizardVisible = true" />
+          <component v-else-if="hasPlugin(view)" :is="pluginViews[view]" :key="view" ref="pluginView" v-on="pluginEvents[view] || {}" />
         </transition>
       </main>
       <!-- 后台不可用：所有数据操作都无法执行，必须给出可读原因与重试/退出入口，
@@ -53,21 +55,6 @@
       </div>
     </section>
 
-    <footer v-if="!state.ui.fullscreen" class="app-statusbar">
-      <span class="statusbar-version-group">
-        Personnel PLM
-        <button type="button" class="statusbar-version" title="查看版本更新日志" aria-haspopup="dialog"
-          :aria-label="`v${appVersion}，查看版本更新日志`" @click="changelogVisible = true">v{{ appVersion }}</button>
-        <button v-if="updateHasBadge" type="button" class="statusbar-update-badge" :class="{ ready: updateState.phase === 'ready' }"
-          :title="updateState.phase === 'ready' ? '更新包已就绪，点击重启安装' : '查看新版本'" @click="updateCtl.openDialog()">
-          <i aria-hidden="true" />{{ updateBadgeText }}
-        </button>
-      </span>
-      <span v-if="backendDown" class="statusbar-error">后台连接中断</span>
-      <span v-else-if="state.scan.scanning || state.scan.collecting">正在同步 Git 活动…</span>
-      <span v-else>所有数据保存在本机</span>
-    </footer>
-
     <ChangelogDialog v-model="changelogVisible" />
     <UpdateDialog />
     <SetupWizardDialog v-model="setupWizardVisible" @navigate="navigate" />
@@ -76,42 +63,37 @@
 </template>
 
 <script setup>
-import { ref, h, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { defineAsyncComponent, ref, h, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElCheckbox } from 'element-plus'
 import AppSidebar from './components/AppSidebar.vue'
 import ChangelogDialog from './components/ChangelogDialog.vue'
 import UpdateDialog from './components/UpdateDialog.vue'
 import SetupWizardDialog from './components/SetupWizardDialog.vue'
-import AppTopbar from './components/AppTopbar.vue'
 import AppTitlebar from './components/AppTitlebar.vue'
 import ProjectEditor from './components/ProjectEditor.vue'
-import WorkOverviewView from './views/WorkOverviewView.vue'
-import ProjectsView from './views/ProjectsView.vue'
-import TerminalWorkbenchView from './views/TerminalWorkbenchView.vue'
-import FillReportView from './views/FillReportView.vue'
-import LeaveView from './views/LeaveView.vue'
-import DeployView from './views/DeployView.vue'
-import ChromeNavigationView from './views/ChromeNavigationView.vue'
-import SettingsView from './views/SettingsView.vue'
-import { state, deployEventRun, finishDeployRun } from './store'
+import PluginCenterView from './views/PluginCenterView.vue'
+import { plugins, resolveWorkspace } from './utils/workspace'
+import { state, hasPlugin, hasSetting, deployEventRun, finishDeployRun } from './store'
 import { useProjects } from './composables/useProjects'
 import { toPlain } from './utils/ipc'
 import { saveUiPrefs, getTerminalFontRevision, restoreTerminalFontPrefs, getThemeRevision, restoreThemePrefs } from './utils/ui-prefs'
 import { shortPath } from './utils/path'
 import { ITALENT_URL, ITALENT_LABEL } from './italent-url'
-import { shouldAutoOpenWizard } from './utils/setup-status'
 import { useAppUpdate } from './composables/useAppUpdate'
 
-const view = ref('dashboard')
-const leaveView = ref(null)
-function selectSidebarView(target) {
-  if (target === 'leave' && view.value === target) leaveView.value?.checkAttendanceRange()
-  view.value = target
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
+const pluginViews = Object.fromEntries(plugins.map(item => [item.id, defineAsyncComponent(item.load)]))
+const pluginEvents = {
+  projects: { navigate, createProject: () => openProjectEditor(), editProject: openProjectEditor },
+  fillreport: { navigate },
+  deploy: { navigate },
 }
+const view = ref('')
+const pluginView = ref(null)
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''
 const changelogVisible = ref(false)
 const setupWizardVisible = ref(false)
-const settingsSection = ref('guide')
+const settingsSection = ref('ui')
 const editorVisible = ref(false)
 const updateCtl = useAppUpdate({ shouldSuppressDialog: () => setupWizardVisible.value || editorVisible.value })
 const { state: updateState, hasBadge: updateHasBadge, badgeText: updateBadgeText } = updateCtl
@@ -119,6 +101,12 @@ onBeforeUnmount(() => updateCtl.cleanup())
 const editorSaving = ref(false)
 const editingProject = ref(null)
 const { loadProjects, selectProject, saveProject } = useProjects()
+
+// 首次升级依据项目列表确定默认插件。已做选择的员工仅在需要项目数据时读取。
+const needsProjects = () => !state.ui.workspace || ['projects', 'terminal', 'deploy', 'fillreport'].some(hasPlugin)
+watch(needsProjects, needed => {
+  if (needed && view.value) loadProjects()
+})
 
 /** 首帧已绘制：连续两次 requestAnimationFrame 之后，浏览器已完成第一次绘制。
  *  窗口被遮挡/锁屏时 rAF 会被 Chromium 节流，因此加一个上限兜底，
@@ -146,9 +134,9 @@ const backendRetrying = ref(false)
 async function probeBackend(retries = 3) {
   for (let i = 0; i <= retries; i += 1) {
     try {
-      await window.gitReport.uiPrefsLoad()
+      const prefs = await window.gitReport.uiPrefsLoad()
       backendDown.value = false
-      return true
+      return prefs || {}
     } catch {
       // 冷启动时后台可能仍在拉起，退避重试后再判定
       await new Promise((resolve) => setTimeout(resolve, 1200))
@@ -160,7 +148,9 @@ async function probeBackend(retries = 3) {
 
 async function retryBackend() {
   backendRetrying.value = true
-  try { await probeBackend(1) } finally { backendRetrying.value = false }
+  try {
+    if (await probeBackend(1) && !view.value) window.location.reload()
+  } finally { backendRetrying.value = false }
 }
 
 /** 后台已停时不能走 IPC 关窗（同一条链路已断），直接调窗口 API */
@@ -175,18 +165,18 @@ async function closeApp() {
 
 /** 侧栏收起状态（外观偏好）：按上次退出时的状态恢复。
  *  恢复过程本身不加动画（见 sidebarAnimatable），避免每次启动都看到侧栏滑一次 */
-async function restoreSidebarPref() {
+async function restoreUiPrefs() {
   const fontRevision = getTerminalFontRevision()
   const themeRevision = getThemeRevision()
-  let saved = null
-  try {
-    saved = await window.gitReport.uiPrefsLoad?.()
-  } catch { /* 主进程未就绪：保持默认展开 */ }
+  const saved = await probeBackend()
+  if (!saved) return null
   // 主进程繁忙时这个回包可能晚于用户点击：用户已经点过就以用户为准，
   // 否则会把刚切换的状态倒回磁盘上的旧值（侧栏自己弹回去）
   if (!sidebarTouched) state.ui.sidebarCollapsed = saved?.sidebarCollapsed === true
   restoreTerminalFontPrefs(saved, fontRevision)
-  if (saved) restoreThemePrefs(saved, themeRevision)
+  restoreThemePrefs(saved, themeRevision)
+  state.ui.lastProjectId = saved?.lastProjectId || ''
+  return saved
 }
 
 /** 侧栏收起/展开：外观偏好即时生效并落盘，下次启动按收起状态恢复 */
@@ -200,48 +190,39 @@ function toggleSidebar() {
 
 /** 将页面导航意图集中映射；活动源列表复用设置页的 Git 活动分区。 */
 function navigate(target) {
+  if (target === 'leave' && view.value === target) pluginView.value?.checkAttendanceRange?.()
+  const id = typeof target === 'string' ? target : target?.target
+  const sections = { settings: 'ui', 'settings-ai': 'ai', 'settings-identity': 'identity', 'activity-sources': 'git', 'fill-settings': 'fill' }
+  if (Object.hasOwn(sections, id)) {
+    settingsSection.value = sections[id]
+    view.value = 'settings'
+    return
+  }
+  if (id !== 'plugins' && !hasPlugin(id)) {
+    view.value = 'plugins'
+    return
+  }
   state.deploy.pendingTarget = null
-  if (target && typeof target === 'object') {
+  if (target?.projectId) {
     const project = state.projects.items.find(row => row.id === target.projectId)
     if (!project) return
     selectProject(project.id)
-    if (target.target === 'deploy' && target.targetId) {
+    if (id === 'deploy' && target.targetId) {
       state.deploy.pendingTarget = { projectId: project.id, targetId: target.targetId }
     }
-    if (target.target === 'terminal') {
-      if (!project.localPath) return
-      state.terminal.pendingFocusProjectId = project.id
-    }
-    target = target.target
   }
-  if (target === 'settings') settingsSection.value = 'guide'
-  if (target === 'settings-ai') {
-    settingsSection.value = 'ai'
-    view.value = 'settings'
-    return
-  }
-  if (target === 'settings-identity') {
-    settingsSection.value = 'identity'
-    view.value = 'settings'
-    return
-  }
-  if (target === 'activity-sources') {
-    settingsSection.value = 'git'
-    view.value = 'settings'
-    return
-  }
-  if (target === 'fill-settings') {
-    settingsSection.value = 'fill'
-    view.value = 'settings'
-    return
-  }
-  view.value = target
+  view.value = id
 }
 
 function openProjectEditor(project = null) {
   editingProject.value = project ? JSON.parse(JSON.stringify(project)) : null
   editorVisible.value = true
 }
+
+watch(() => state.ui.workspace, () => {
+  // 移除写盘期间用户可能已经进入该页。
+  if (view.value && !['plugins', 'settings'].includes(view.value) && !hasPlugin(view.value)) view.value = 'plugins'
+})
 
 /** 切走全屏页面时恢复应用外壳 */
 watch(view, () => {
@@ -253,7 +234,7 @@ async function saveEditorProject(project) {
   try {
     await saveProject(project)
     editorVisible.value = false
-    view.value = 'projects'
+    navigate('projects')
     ElMessage.success(project.id ? '项目已更新' : '项目已创建')
   } catch (error) {
     ElMessage.error(error?.message || '保存项目失败')
@@ -330,17 +311,6 @@ onMounted(async () => {
     if (event.record?.historyError) ElMessage.warning({ message: event.record.historyError, duration: 8000 })
   })
 
-  // 预建隐藏的北森窗口：后台企微捕获登录的种子可直接注入，用户无感知。
-  if (typeof window.__TAURI_INTERNALS__ !== 'undefined') {
-    import('@tauri-apps/api/webviewWindow').then(async ({ WebviewWindow, getAllWebviewWindows }) => {
-      try {
-        if (!(await getAllWebviewWindows()).some((item) => item.label === ITALENT_LABEL)) {
-          const view = new WebviewWindow(ITALENT_LABEL, { url: ITALENT_URL, title: '北森 · 一键请假', width: 1180, height: 800, center: true, visible: false })
-          view.once('tauri://error', () => { /* 预建失败由「连接北森」兜底重建 */ })
-        }
-      } catch { /* 预建失败不影响主流程 */ }
-    }).catch(() => {})
-  }
   // 沉浸全屏：窗口全屏状态由主进程维护，渲染层只跟随（F11/Esc 等外部改变同样同步）
   window.gitReport.onWinFullscreen((value) => { state.ui.fullscreen = !!value })
   try { state.ui.fullscreen = !!(await window.gitReport.winIsFullScreen()) } catch { /* 主进程未就绪 */ }
@@ -353,12 +323,13 @@ onMounted(async () => {
       .then(({ listen }) => listen('backend-exit', () => { backendDown.value = true }))
       .catch(() => { /* 环境不支持时只靠下面的探测 */ })
   }
-  probeBackend()
 
-  // 侧栏偏好不阻塞启动（与项目加载无关），独立恢复
-  restoreSidebarPref()
-
-  await loadProjects()
+  // 先恢复整份偏好，避免项目选中写回时抹掉员工的插件选择。
+  const saved = await restoreUiPrefs()
+  if (!saved) return
+  if (saved.workspace) state.ui.workspace = resolveWorkspace(saved.workspace)
+  if (needsProjects()) await loadProjects()
+  state.ui.workspace ??= resolveWorkspace(null, state.projects.items.length > 0)
   try {
     const cfg = await window.gitReport.configLoad()
     if (cfg) {
@@ -368,7 +339,7 @@ onMounted(async () => {
         cfg.identities = [cfg.myIdentity]
         migrated = true
       }
-      if (!cfg.identities || !cfg.identities.length) {
+      if (hasSetting('git') && !cfg.identities?.length) {
         const identity = await window.gitReport.getIdentity()
         if (identity.name || identity.email) { cfg.identities = [identity]; migrated = true }
       }
@@ -378,13 +349,6 @@ onMounted(async () => {
       if (migrated) await window.gitReport.configSave(toPlain(cfg))
       state.config = { ...state.config, ...cfg }
     }
-    try {
-      const dismissed = window.localStorage?.getItem('personnel-plm-setup-wizard-dismissed') === '1'
-      if (shouldAutoOpenWizard(state, dismissed)) {
-        setupWizardVisible.value = true
-      }
-    } catch { /* localStorage 不可用时不自动弹出 */ }
-
     // ─── Git 扫描全局接线：预热与手动扫描的事件都实时反映到工作台 ───
     const pathKey = (p) => String(p || '').replace(/\\/g, '/').toLowerCase()
     /** 用权威仓库路径列表同步发现列表（保留已加载的 info，避免详情重复请求）。
@@ -417,30 +381,38 @@ onMounted(async () => {
         state.scan.collectTotal = progress.total
       }
     })
-    warmupActive = true
-    // 预热（仓库扫描 + 今日提交预收集）推迟到首帧绘制之后再发起：扫描与「每个仓库一个
-    // git 子进程」都会占用主进程（Windows 建进程是同步阻塞调用线程的），在首帧前发起会
-    // 拖慢「打开 → 主页可见」。首帧就绪后先通知主进程启动后台任务，再取快照与预热结果。
-    await afterFirstPaint()
-    window.gitReport.appUiReady?.()
-    // 预热早于本组件挂载启动时，接线前广播的发现事件已丢失：先用快照补齐，
-    // 否则收集期间的「Git 活动源」数量会小于「正在加载今日活动 x/y」的总数
-    window.gitReport.reposSnapshot().then(syncDiscoveredRepos).catch(() => {})
-    window.gitReport.warmup().then((repos) => {
-      warmupActive = false
-      state.scan.collecting = false
-      // 预热结果为权威列表：按路径合并（保留已有项的 info，补齐事件流可能漏掉的）
-      syncDiscoveredRepos(repos)
-      // 权威标记放列表替换之后：工作台据此发起今日提交收集，读到的必是完整列表
-      state.scan.warmupDone = true
-    }).catch(() => {
-      warmupActive = false
-      state.scan.collecting = false
-      // 失败同样放行：不让工作台的「今日提交」永远等在加载态
-      state.scan.warmupDone = true
-    })
+    watch(() => hasPlugin('leave') || hasPlugin('fillreport'), async needed => {
+      // 填报按项目分配也会读取北森首打卡。
+      if (!needed || !window.__TAURI_INTERNALS__) return
+      try {
+        const { WebviewWindow, getAllWebviewWindows } = await import('@tauri-apps/api/webviewWindow')
+        if (!(await getAllWebviewWindows()).some(item => item.label === ITALENT_LABEL)) {
+          const win = new WebviewWindow(ITALENT_LABEL, { url: ITALENT_URL, title: '北森 · 一键请假', width: 1180, height: 800, center: true, visible: false })
+          win.once('tauri://error', () => { /* 连接北森时可重建 */ })
+        }
+      } catch { /* 预建失败不影响主流程 */ }
+    }, { immediate: true })
+    const needsGit = () => hasPlugin('projects') || (hasSetting('git') && ['fillreport', 'settings'].includes(view.value))
+    watch(needsGit, async needed => {
+      if (!needed || warmupActive || state.scan.warmupDone) return
+      await afterFirstPaint()
+      if (!needsGit() || warmupActive || state.scan.warmupDone) return
+      warmupActive = true
+      window.gitReport.appUiReady?.()
+      window.gitReport.reposSnapshot().then(syncDiscoveredRepos).catch(() => {})
+      try {
+        syncDiscoveredRepos(await window.gitReport.warmup())
+      } catch { /* 仍允许手动扫描 */ }
+      finally {
+        warmupActive = false
+        state.scan.collecting = false
+        state.scan.warmupDone = true
+      }
+    }, { immediate: true })
   } catch (error) {
     console.error('初始化应用失败', error)
+  } finally {
+    view.value = state.ui.workspace.start
   }
 })
 </script>

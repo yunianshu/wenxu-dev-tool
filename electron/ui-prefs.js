@@ -6,7 +6,7 @@
  * 侧栏收起这类随时切换的界面状态混在里面，会被「保存设置」的旧快照覆盖
  * （与 terminal-layout.js 同一个理由）。
  *
- * 存什么：纯外观状态（主题、侧栏是否收起、终端字号与字体）与上次选中的项目 ID
+ * 存什么：外观、启用的内置插件、启动页与上次选中的项目 ID
  * （一个指针，不是项目数据）。不含任何业务数据与凭据。
  *
  * 注意：save() 是以整份偏好为单位写入的（normalize 会补齐缺失键），
@@ -48,6 +48,11 @@ function normalizeProjectId(value) {
 /** 只认已知键：脏值一律回落默认，不把不可信内容带回渲染层 */
 function normalize(raw) {
   const size = Number(raw?.terminalFontSize)
+  // 旧偏好没有 workspace，由工作台结合现有项目选择默认值。仅保存短标识，实际页面以渲染层注册表为准。
+  const selected = raw?.workspace?.enabled
+  const enabled = Array.isArray(selected)
+    ? [...new Set(selected.filter(id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(id)))].slice(0, 64)
+    : null
   return {
     theme: raw?.theme === 'dark' ? 'dark' : 'light',
     sidebarCollapsed: raw?.sidebarCollapsed === true,
@@ -56,6 +61,7 @@ function normalize(raw) {
       : FONT_SIZE_DEFAULT,
     terminalFontFamily: normalizeFontFamily(raw?.terminalFontFamily),
     lastProjectId: normalizeProjectId(raw?.lastProjectId),
+    ...(enabled && { workspace: { enabled, start: enabled.includes(raw.workspace.start) ? raw.workspace.start : 'plugins' } }),
   }
 }
 

@@ -14,7 +14,7 @@ function installSmokeHooks(mainWindow) {
     // Chromium 强制节流（最严 1 次/分钟），SMOKE_EVAL 的轮询断言会因此失真——
     // 冒烟运行禁用渲染节流，eval 期间保持窗口前台（仅冒烟模式，不影响正常使用）
     wc.setBackgroundThrottling(false)
-    if (process.env.SMOKE_EVAL) {
+    if (process.env.SMOKE_EVAL && process.env.SMOKE_HIDDEN !== '1') {
       mainWindow.show()
       mainWindow.focus()
     }
@@ -77,8 +77,10 @@ function installSmokeHooks(mainWindow) {
         try {
           const output = path.resolve(process.env.SMOKE_SCREENSHOT_PATH)
           fs.mkdirSync(path.dirname(output), { recursive: true })
-          mainWindow.show()
-          mainWindow.focus()
+          if (process.env.SMOKE_HIDDEN !== '1') {
+            mainWindow.show()
+            mainWindow.focus()
+          }
           const domInfo = await wc.executeJavaScript(`(() => {
             const root = document.querySelector('.content-area > *')
             // 页面标题：工具页（终端工作台 / Harness）把标题栏投递到了顶栏，一并查

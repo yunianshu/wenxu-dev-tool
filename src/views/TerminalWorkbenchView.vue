@@ -10,8 +10,9 @@
           <span class="terminal-pane-total">{{ panes.length }} 个窗格</span>
         </div>
         <div class="terminal-toolbar">
-          <el-dropdown trigger="click" popper-class="terminal-menu-popper" :disabled="!canAddPane" @command="addPane">
-            <el-button class="terminal-add-button" type="primary" :disabled="!canAddPane">
+          <el-dropdown trigger="click" :disabled="!canAddPane" @command="addPane">
+            <el-button class="terminal-add-button" type="primary" :disabled="!canAddPane"
+              :title="panes.length >= MAX_PANES ? '窗格已达上限，请先关闭不用的窗格' : undefined">
               <el-icon><Plus /></el-icon>新建终端
               <el-icon class="el-icon--right"><ArrowDown /></el-icon>
             </el-button>
@@ -34,30 +35,13 @@
             </template>
           </el-dropdown>
 
-          <!-- 分屏方式：图标化（方框 + 分割线示意怎么切格子），文字挪到 hover 提示。
-               五个文字分段并排会横向吃掉一大片，而这里表达的本来就适合图形化。
-               窗格多于一屏格子时行数会自动往下加，比例由 track 数对齐（见 layout） -->
-          <span class="terminal-toolbar-divider" aria-hidden="true" />
-          <span class="terminal-toolbar-label">布局</span>
-          <el-radio-group v-model="gridMode" class="terminal-layout-control">
-            <el-tooltip
-              v-for="opt in GRID_OPTIONS"
-              :key="opt.value"
-              :content="opt.label"
-              placement="bottom"
-              :show-after="200"
-            >
+          <el-radio-group v-if="options.length" :model-value="visibleMode" class="terminal-layout-control" aria-label="拼图布局"
+            @change="gridMode = $event">
+            <el-tooltip v-for="opt in options" :key="opt.value" :content="opt.label" placement="bottom" :show-after="250">
               <el-radio-button :value="opt.value" :aria-label="opt.label">
-                <svg class="grid-icon" viewBox="0 0 16 16" aria-hidden="true">
-                  <rect
-                    v-for="(cell, i) in opt.cells"
-                    :key="i"
-                    :x="cell[0]"
-                    :y="cell[1]"
-                    :width="cell[2]"
-                    :height="cell[3]"
-                    rx="1.5"
-                  />
+                <span v-if="opt.value === 'auto'">自动</span>
+                <svg v-else class="grid-icon" viewBox="0 0 30 22" aria-hidden="true">
+                  <rect v-for="(block, i) in opt.blocks" :key="i" v-bind="block" rx="1" />
                 </svg>
               </el-radio-button>
             </el-tooltip>
@@ -67,18 +51,22 @@
     </Teleport>
 
     <div v-if="!panes.length" class="terminal-empty">
-      <p>从右上角「新建终端」打开通用终端，或选择已关联本地目录的项目。</p>
-      <p class="terminal-empty-sub">同一个项目或默认目录都可以开多个窗格（例如一个跑 dev server、一个敲 git），上次的布局会自动记住。</p>
+      <p>在「新建终端」中选择默认目录或项目</p>
     </div>
 
-    <!-- 平铺网格：列/行之间可拖拽调整比例（比例随布局一起落盘） -->
-    <div v-else ref="gridRef" class="terminal-grid" :style="gridStyle">
+    <div v-else ref="gridRef" class="terminal-grid" :style="gridStyle" :class="{ 'is-moving': movingId }"
+      @pointermove="movePointer" @pointerup="finishPointer" @pointercancel="cancelPointer"
+      @lostpointercapture="cancelPointer" @keydown.esc="cancelPointer">
       <TerminalPane
         v-for="(pane, index) in panes"
         :key="pane.paneId"
         :ref="(el) => setPaneRef(pane.paneId, el)"
         :style="cellStyle(index)"
         :pane="pane"
+        :movable="panes.length > 1"
+        :class="{ 'is-moving-source': movingId === pane.paneId, 'is-swap-target': targetId === pane.paneId }"
+        @move-start="startSwap(pane.paneId, $event)"
+        @move-key="moveByKey(index, $event)"
         :data-pane-id="pane.paneId"
         :focused="index === activeIndex"
         :drop-target="dropPaneId === pane.paneId"
@@ -90,23 +78,16 @@
         @session="onSession"
         @update:shell="onShellChange"
       />
-      <!-- 竖向分隔条：每行内相邻两列之间 -->
       <div
-        v-for="sep in columnSeps"
-        :key="`v-${sep.index}`"
-        class="term-splitter term-splitter--v"
-        :style="splitterStyle(sep.index)"
-        title="拖动调整左右宽度"
-        @mousedown="startColumnDrag(sep.index, $event)"
-      />
-      <!-- 横向分隔条：两行之间 -->
-      <div
-        v-for="sep in rowSeps"
-        :key="`h-${sep.index}`"
-        class="term-splitter term-splitter--h"
-        :style="splitterStyle(sep.index, true)"
-        title="拖动调整上下高度"
-        @mousedown="startRowDrag(sep.index, $event)"
+        v-for="sep in dividers" :key="sep.key"
+        class="term-splitter" :class="'term-splitter--' + sep.axis"
+        :style="dividerStyle(sep)" role="separator" tabindex="0"
+        :aria-orientation="sep.axis === 'v' ? 'vertical' : 'horizontal'"
+        :aria-label="sep.axis === 'v' ? '调整窗格宽度' : '调整窗格高度'"
+        :aria-valuenow="dividerPercent(sep)" aria-valuemin="0" aria-valuemax="100"
+        title="拖动或按方向键调整，双击还原比例"
+        @pointerdown.prevent="startResize(sep, $event)" @keydown="resizeByKey(sep, $event)"
+        @dblclick="resetSizes"
       />
     </div>
   </div>
@@ -123,32 +104,13 @@
  * 全部写入 userData/terminal-layout.json，下次启动自动恢复同样排布。
  * 进程本身不跨应用重启（pty 随应用退出结束），恢复时按项目目录重新拉起会话。
  */
-import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Plus } from '@element-plus/icons-vue'
 import TerminalPane from '../components/TerminalPane.vue'
 import { state } from '../store'
 import { useTopbarReady } from '../composables/useTopbarReady'
-
-/** 网格预设：列 × 行 */
-const GRID_PRESETS = {
-  '1x2': { cols: 2, rows: 1 },
-  '2x1': { cols: 1, rows: 2 },
-  '2x2': { cols: 2, rows: 2 },
-  '3x1': { cols: 3, rows: 1 },
-}
-const MIN_SHARE = 0.15
-
-/** 分屏方式选项：图标用实心块直接画格子（cells 为 [x, y, w, h]），
- *  描边线条在 16px 下会被亚像素冲淡，实心块无论多小都清晰 */
-const GRID_OPTIONS = [
-  // 自动：单块满格，示意「一个容器、布局自行决定」
-  { value: 'auto', label: '自动', cells: [[0, 0, 16, 16]] },
-  { value: '1x2', label: '左右', cells: [[0, 0, 7, 16], [9, 0, 7, 16]] },
-  { value: '2x1', label: '上下', cells: [[0, 0, 16, 7], [0, 9, 16, 7]] },
-  { value: '2x2', label: '四宫格', cells: [[0, 0, 7, 7], [9, 0, 7, 7], [0, 9, 7, 7], [9, 9, 7, 7]] },
-  { value: '3x1', label: '三宫格', cells: [[0, 0, 4, 16], [6, 0, 4, 16], [12, 0, 4, 16]] },
-]
+import { MAX_PANES, terminalLayout, layoutOptions, layoutMode, fitShares, terminalDividers } from '../utils/terminal-layout'
 /** 无项目时的通用终端标识：传空 cwd 给后台，默认落到用户主目录 */
 const DEFAULT_PROJECT_ID = '__default__'
 const DEFAULT_PROJECT = Object.freeze({ id: DEFAULT_PROJECT_ID, name: '终端', localPath: '' })
@@ -164,9 +126,8 @@ const panes = computed({
   get: () => state.terminal.panes,
   set: (list) => { state.terminal.panes = list },
 })
-const gridMode = ref('auto')
+const { gridMode, columnWidths, rowHeights, activeIndex } = toRefs(state.terminal)
 const shellOptions = ref([])
-const activeIndex = ref(0)
 // ─── 系统文件拖放 ───
 // Tauri 在 Windows 上默认把文件拖放拦在原生层，页面收不到 HTML5 drop，
 // 必须订阅 Tauri 的拖放事件；落点按物理坐标反查 DOM，再把路径插进对应窗格。
@@ -207,91 +168,41 @@ async function setupFileDrop() {
     else unlistenFileDrop = unlisten
   } catch { /* 非 Tauri 宿主（浏览器预览）没有原生拖放事件 */ }
 }
-const columnWidths = ref([0.5, 0.5])
-const rowHeights = ref([0.5, 0.5])
 const gridRef = ref(null)
 /** 顶栏是否在位（沉浸全屏时整个顶栏被卸载，此时不投递标题栏） */
 const topbarReady = useTopbarReady()
 
-/**
- * 列数/行数。
- * auto：按窗格数选最接近方形的排布（1→1×1，2→1×2，3/4→2×2，再多就往下加行）。
- * 手动：预设给出要的列数与**最小**行数，窗格多于一屏格子时必须继续加行——
- *   多出来的窗格会落到隐式 auto 轨道上，把 fr 轨道挤到只剩几像素（窗格看着「消失」）。
- */
-const layout = computed(() => {
-  const count = Math.max(1, panes.value.length)
-  const preset = gridMode.value !== 'auto' ? GRID_PRESETS[gridMode.value] : null
-  if (preset) {
-    return { cols: preset.cols, rows: Math.max(preset.rows, Math.ceil(count / preset.cols)) }
-  }
-  if (count <= 1) return { cols: 1, rows: 1 }
-  return { cols: 2, rows: Math.ceil(count / 2) }
-})
+// 拼图只改网格位置。终端组件始终以 paneId 为键，换位不重建会话。
+const options = computed(() => layoutOptions(panes.value.length))
+const visibleMode = computed(() => layoutMode(gridMode.value, panes.value.length))
+const layout = computed(() => terminalLayout(panes.value.length, visibleMode.value))
+const dividers = computed(() => terminalDividers(layout.value))
 
-/**
- * 轨道比例数组的长度必须精确等于轨道数：少一个就会出现隐式 auto 轨道，
- * 而 auto 轨道优先按内容占位、会把 fr 轨道挤没。长度对不上时直接等分。
- */
-function fitShares(list, count) {
-  const n = Math.max(1, count)
-  if (list.length === n) return list
-  return Array.from({ length: n }, () => 1 / n)
+function resetSizes() {
+  columnWidths.value = [...layout.value.columns]
+  rowHeights.value = [...layout.value.rows]
 }
 
-// 分屏维度变化（切分屏方式、增删窗格）时把比例对齐到实际轨道数
-watch(
-  () => `${layout.value.cols}x${layout.value.rows}`,
-  () => {
-    columnWidths.value = fitShares(columnWidths.value, layout.value.cols)
-    rowHeights.value = fitShares(rowHeights.value, layout.value.rows)
-  },
-  { immediate: true },
-)
+watch([gridMode, () => panes.value.length], () => {
+  cancelPointer()
+  if (!restoring) resetSizes()
+})
 
 const gridStyle = computed(() => ({
-  gridTemplateColumns: columnWidths.value.map((w) => `${w}fr`).join(' '),
-  gridTemplateRows: rowHeights.value.map((h) => `${h}fr`).join(' '),
+  gridTemplateColumns: columnWidths.value.map(w => `minmax(160px, ${w}fr)`).join(' '),
+  gridTemplateRows: rowHeights.value.map(h => `minmax(96px, ${h}fr)`).join(' '),
 }))
 
 function cellStyle(index) {
-  const { cols } = layout.value
-  return { gridColumn: `${(index % cols) + 1}`, gridRow: `${Math.floor(index / cols) + 1}` }
+  const { x, y, w, h } = layout.value.cells[index]
+  return { gridColumn: `${x + 1} / span ${w}`, gridRow: `${y + 1} / span ${h}` }
 }
 
-/** 竖向分隔条：每个列交界一条（跨全部行）。
- *  按窗格索引生成会出现「同一列交界、上下两行各一条」的重叠元素，这里按列去重 */
-const columnSeps = computed(() => {
-  const { cols } = layout.value
-  const list = []
-  if (cols < 2) return list
-  for (let c = 0; c < cols - 1; c += 1) {
-    // 该列右侧确实还有窗格时才画（末行只剩一个窗格时不画右半段的空分隔条）
-    const hasNeighbor = panes.value.some((_, i) => i % cols === c && i + 1 < panes.value.length)
-    if (hasNeighbor) list.push({ index: c })
-  }
-  return list
-})
-
-/** 横向分隔条：仅下一行确实有窗格时才显示（窗格数不足整行时不画空分隔条） */
-const rowSeps = computed(() => {
-  const { cols, rows } = layout.value
-  const list = []
-  if (rows < 2) return list
-  for (let r = 1; r < rows; r += 1) {
-    if (panes.value.length > r * cols) list.push({ index: r })
-  }
-  return list
-})
-
-/**
- * 分隔条定位：先落在间隙左/上方的单元格里，再由 CSS 用负外边距溢到间隙上。
- * grid 没有「放在 gap 上」的写法；若直接占用相邻那一列/行，分隔条会铺满该单元格，
- * 把那个窗格（含标题栏按钮）的鼠标事件全部吞掉，只剩一个窗格能点。
- */
-function splitterStyle(index, horizontal = false) {
-  if (horizontal) return { gridColumn: `1 / span ${layout.value.cols}`, gridRow: `${index}` }
-  return { gridColumn: `${(index % layout.value.cols) + 1}`, gridRow: `1 / span ${layout.value.rows}` }
+function dividerStyle({ axis, index, from, to }) {
+  const tracks = `${from + 1} / ${to + 1}`
+  return axis === 'v'
+    ? { gridColumn: String(index + 1), gridRow: tracks }
+    : { gridColumn: tracks, gridRow: String(index + 1) }
 }
 
 /** 可添加的项目：只要关联了本地目录就能开窗格。
@@ -309,8 +220,7 @@ const openPaneCount = computed(() => {
  *  而恢复若被跳过（panes 非空），紧接着的防抖落盘会把磁盘布局永久覆盖成这一个窗格 */
 const restoreDone = ref(false)
 
-/** 还能不能再加：布局恢复完成后即可随时新增（支持无项目通用终端，不限制 4 窗格） */
-const canAddPane = computed(() => restoreDone.value)
+const canAddPane = computed(() => restoreDone.value && panes.value.length < MAX_PANES)
 
 /** 窗格标识：随窗格落盘，切页/重启后据它认回自己的 pty 会话 */
 function newPaneId() {
@@ -335,6 +245,10 @@ function resolvePaneTarget(projectId) {
 }
 
 function addPane(projectId) {
+  if (!canAddPane.value) {
+    if (restoreDone.value) ElMessage.warning('窗格已达上限，请先关闭不用的窗格')
+    return
+  }
   const project = resolvePaneTarget(projectId)
   if (!project) {
     ElMessage.warning('未找到对应项目，无法打开终端')
@@ -352,8 +266,12 @@ async function removePane(index) {
   const pane = panes.value[index]
   if (!pane) return
   if (pane.sessionId) await window.gitReport.terminalClose(pane.sessionId).catch(() => {})
-  panes.value.splice(index, 1)
-  activeIndex.value = Math.max(0, Math.min(activeIndex.value, panes.value.length - 1))
+  // 等待后台关闭期间可能已换位，按窗格标识删除。
+  const position = panes.value.findIndex(item => item.paneId === pane.paneId)
+  if (position < 0) return
+  const current = panes.value[activeIndex.value]
+  panes.value.splice(position, 1)
+  activeIndex.value = current === pane ? Math.max(0, Math.min(position, panes.value.length - 1)) : Math.max(0, panes.value.indexOf(current))
 }
 
 /** 子组件回传会话状态（含进程退出），落到对应窗格 */
@@ -369,53 +287,113 @@ function onShellChange({ paneId, shellId }) {
   if (pane) pane.shellId = shellId
 }
 
-// ─── 拖拽分隔条：调整列宽 / 行高比例（比例随布局落盘） ───
-/** 把位移量按比例分给相邻两列/行，各自保留最小份额（避免拖成 0 宽） */
-function applyDrag(target, start, index, delta) {
-  const sum = start[index] + start[index + 1]
-  const value = Math.min(Math.max(start[index] + delta, MIN_SHARE), sum - MIN_SHARE)
+// 标题与分隔条使用指针捕获，拖出窗格时仍可继续操作。文件拖放由宿主独立处理。
+let gesture = null
+const movingId = ref('')
+const targetId = ref('')
+
+function startSwap(id, event) {
+  if (panes.value.length < 2 || event.button !== 0 || !event.isPrimary) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  gesture = { pointer: event.pointerId, id, x: event.clientX, y: event.clientY }
+}
+
+function swapPanes(from, to) {
+  const list = [...panes.value]
+  if (from === to || !list[from] || !list[to]) return
+  const pane = list[from]
+  list[from] = list[to]
+  list[to] = pane
+  panes.value = list
+  activeIndex.value = to
+}
+
+function moveByKey(index, event) {
+  const key = event.key
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return
+  event.preventDefault()
+  const horizontal = key === 'ArrowLeft' || key === 'ArrowRight'
+  const reverse = key === 'ArrowLeft' || key === 'ArrowUp'
+  const { cells } = layout.value
+  const a = cells[index]
+  const to = cells.findIndex(b => horizontal
+    ? (reverse ? b.x + b.w === a.x : a.x + a.w === b.x) && a.y < b.y + b.h && b.y < a.y + a.h
+    : (reverse ? b.y + b.h === a.y : a.y + a.h === b.y) && a.x < b.x + b.w && b.x < a.x + a.w)
+  if (to === -1) return
+  const title = event.currentTarget
+  swapPanes(index, to)
+  nextTick(() => title.focus())
+}
+
+function dividerPercent({ axis, index }) {
+  const shares = axis === 'v' ? columnWidths.value : rowHeights.value
+  return Math.round(100 * shares.slice(0, index + 1).reduce((sum, value) => sum + value, 0))
+}
+
+function resizeInfo({ axis, index }) {
+  const vertical = axis === 'v'
+  const target = vertical ? columnWidths : rowHeights
+  // 小窗口下 minmax 可能已撑开某列，以实际像素为起点，避免首次拖动时跳变。
+  const style = getComputedStyle(gridRef.value)
+  const tracks = (vertical ? style.gridTemplateColumns : style.gridTemplateRows).split(' ').map(parseFloat)
+  const size = Math.max(1, tracks.reduce((sum, px) => sum + px, 0))
+  const start = tracks.map(px => px / size)
+  return { target, start, index, size, vertical }
+}
+
+function applyResize({ target, start, index, size, vertical }, delta) {
+  const pair = start[index] + start[index + 1]
+  const min = Math.min(pair / 2, (vertical ? 160 : 96) / size)
+  const value = Math.min(Math.max(start[index] + delta / size, min), pair - min)
   const next = [...start]
   next[index] = value
-  next[index + 1] = sum - value
+  next[index + 1] = pair - value
   target.value = next
 }
 
-/** 拖拽期间挂在 window 上的监听清理函数：视图卸载时也要调用，
- *  否则残留监听会继续闭包引用已卸载组件的比例数组，下次进入页面拖拽时叠加计算 */
-let endDrag = null
-
-function startColumnDrag(index, event) {
-  event.preventDefault()
-  const rect = gridRef.value?.getBoundingClientRect()
-  if (!rect?.width) return
-  const startX = event.clientX
-  const start = [...columnWidths.value]
-  const onMove = (e) => applyDrag(columnWidths, start, index, (e.clientX - startX) / rect.width)
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-    endDrag = null
-  }
-  endDrag = onUp
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
+function startResize(sep, event) {
+  if (event.button !== 0 || !event.isPrimary) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  gesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, ...resizeInfo(sep) }
 }
 
-function startRowDrag(index, event) {
+function resizeByKey(sep, event) {
+  const keys = sep.axis === 'v' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
+  if (!keys.includes(event.key)) return
   event.preventDefault()
-  const rect = gridRef.value?.getBoundingClientRect()
-  if (!rect?.height) return
-  const startY = event.clientY
-  const start = [...rowHeights.value]
-  const onMove = (e) => applyDrag(rowHeights, start, index - 1, (e.clientY - startY) / rect.height)
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-    endDrag = null
+  applyResize(resizeInfo(sep), event.key === keys[0] ? -16 : 16)
+}
+
+function movePointer(event) {
+  if (gesture?.pointer !== event.pointerId) return
+  const dx = event.clientX - gesture.x
+  const dy = event.clientY - gesture.y
+  if (!gesture.id) {
+    applyResize(gesture, gesture.vertical ? dx : dy)
+    return
   }
-  endDrag = onUp
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
+  if (!movingId.value && Math.hypot(dx, dy) < 5) return
+  movingId.value = gesture.id
+  const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('.term-pane')
+  const id = hit?.dataset.paneId
+  targetId.value = id && id !== gesture.id ? id : ''
+}
+
+function finishPointer(event) {
+  if (gesture?.pointer !== event.pointerId) return
+  if (movingId.value) {
+    movePointer(event)
+    const from = panes.value.findIndex(pane => pane.paneId === movingId.value)
+    const to = panes.value.findIndex(pane => pane.paneId === targetId.value)
+    swapPanes(from, to)
+  }
+  cancelPointer()
+}
+
+function cancelPointer() {
+  gesture = null
+  movingId.value = ''
+  targetId.value = ''
 }
 
 // ─── 布局持久化：任何结构性变化都落盘（项目、shell、分屏方式、列宽行高） ───
@@ -452,10 +430,7 @@ function writeLayout() {
 function scheduleSave() {
   if (restoring) return
   if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    saveTimer = null
-    window.gitReport.terminalLayoutSave(buildLayout()).catch(() => {})
-  }, 400)
+  saveTimer = setTimeout(writeLayout, 400)
 }
 
 watch(
@@ -470,20 +445,11 @@ watch(
   { deep: true },
 )
 
-/**
- * 磁盘上的轨道比例是否可用：长度 1~12、每个都是 (0,1] 的正数。
- * 长度随分屏方式变化（「上下」4 窗格存 4 个），不能按固定两位校验。
- */
-function isShareList(value) {
-  return Array.isArray(value) && value.length >= 1 && value.length <= 12
-    && value.every((n) => Number.isFinite(n) && n > 0 && n <= 1)
-}
-
 /** 启动恢复：读上次布局 → 只保留项目仍存在且有本地目录的窗格 */
 async function restoreLayout() {
   const res = await window.gitReport.terminalLayoutGet().catch(() => null)
   const saved = res?.layout
-  if (!saved?.panes?.length) return
+  if (dropDisposed || !saved?.panes?.length) return
   restoring = true
   try {
     const restored = []
@@ -504,12 +470,10 @@ async function restoreLayout() {
       if (item.shellId && shellOptions.value.some((o) => o.id === item.shellId)) pane.shellId = item.shellId
       restored.push(pane)
     }
-    if (saved.gridMode === 'auto' || GRID_PRESETS[saved.gridMode]) gridMode.value = saved.gridMode
+    gridMode.value = layoutMode(saved.gridMode)
     panes.value = restored
-    // 比例必须在窗格之后设置：此时轨道数才确定，长度匹配的值会被原样保留；
-    // 反过来先设比例，会被中间态的轨道数等分覆盖，用户拖好的比例就丢了
-    if (isShareList(saved.columnWidths)) columnWidths.value = saved.columnWidths
-    if (isShareList(saved.rowHeights)) rowHeights.value = saved.rowHeights
+    columnWidths.value = fitShares(saved.columnWidths, layout.value.columns)
+    rowHeights.value = fitShares(saved.rowHeights, layout.value.rows)
     if (missing) ElMessage.warning(`上次有 ${missing} 个窗格的项目已不可用，已跳过`)
   } finally {
     // 等 watch 回调跑完再解除抑制：恢复动作本身不落盘，避免把跳过的窗格写没
@@ -531,13 +495,15 @@ onBeforeMount(() => {
 
 onMounted(async () => {
   const opt = await window.gitReport.terminalShellOptions().catch(() => null)
+  if (dropDisposed) return
   shellOptions.value = opt?.options || []
   void setupFileDrop()
   // 首次进入才从磁盘恢复布局；切页回来直接复用内存里的窗格（id 不变才能认回会话）
   if (!panes.value.length) await restoreLayout()
+  if (dropDisposed) return
   restoreDone.value = true
   await nextTick()
-  activeIndex.value = 0
+  activeIndex.value = Math.max(0, Math.min(activeIndex.value, panes.value.length - 1))
   // 从项目页「在终端工作台打开」跳转过来：优先聚焦该项目
   const wantId = state.terminal.pendingFocusProjectId
   state.terminal.pendingFocusProjectId = ''
@@ -550,7 +516,7 @@ onBeforeUnmount(() => {
   dropDisposed = true
   dropPaneId.value = ''
   if (unlistenFileDrop) { unlistenFileDrop(); unlistenFileDrop = null }
-  if (endDrag) endDrag() // 拖拽中切页：摘掉 window 上的全局监听
+  cancelPointer()
   if (saveTimer) writeLayout()
 })
 
@@ -590,32 +556,17 @@ function focusProject(projectId) {
 </script>
 
 <style scoped>
-/* 与 Harness 页同样的满高布局：标题栏已投递到顶栏，这里只剩网格。
-   原先的留白由 PageHeader 提供，现在自补一份（四边一致，见 --tool-page-gap） */
+/* 工具栏交给顶栏，工作区铺满窗口，窗格之间只留可拖动的分隔线。 */
 .terminal-page {
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--tool-page-gap);
-  background: var(--brand-bg);
+  background: var(--surface);
 }
 
 .terminal-topbar-page { gap: 16px; justify-content: space-between; }
 .terminal-topbar-identity { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
-.terminal-topbar-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: #203b39;
-  color: #69d2b9;
-  font: 700 17px/1 var(--brand-mono);
-  letter-spacing: -.12em;
-  padding-right: 3px;
-}
 .terminal-topbar-identity .topbar-page-title { color: var(--brand-text); font-size: 22px; }
 .terminal-pane-total { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .terminal-toolbar {
@@ -624,8 +575,7 @@ function focusProject(projectId) {
   gap: 8px;
   flex-wrap: nowrap;
 }
-.terminal-toolbar-divider { width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
-.terminal-toolbar-label { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.terminal-grid.is-moving { user-select: none; cursor: grabbing; }
 .terminal-toolbar :deep(.el-button) { min-height: 32px; height: 32px; margin-left: 0; border-radius: 6px; }
 .terminal-toolbar :deep(.terminal-add-button) {
   --el-button-bg-color: #167c70;
@@ -638,11 +588,7 @@ function focusProject(projectId) {
   font-size: 12px;
   font-weight: 600;
 }
-.terminal-toolbar :deep(.el-radio-group) {
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  overflow: hidden;
-}
+.terminal-layout-control { margin-left: 10px; gap: 4px; flex-wrap: nowrap; }
 .terminal-toolbar :deep(.el-radio-button__inner) {
   display: inline-flex;
   align-items: center;
@@ -651,15 +597,12 @@ function focusProject(projectId) {
   padding: 0 7px;
   outline: none;
   border: 0;
-  border-radius: 0;
-  background: var(--surface);
+  border-radius: 5px;
+  background: transparent;
   color: var(--text-muted);
 }
-.terminal-toolbar :deep(.el-radio-button + .el-radio-button .el-radio-button__inner) {
-  box-shadow: inset 1px 0 0 var(--line);
-}
 .terminal-toolbar :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent-strong);
   box-shadow: none;
 }
@@ -676,10 +619,11 @@ function focusProject(projectId) {
   outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
 }
-/* 图标用实心块直接画格子：描边线条在这个尺寸下会被亚像素冲淡（横线尤其明显），
-   实心块无论多小都清晰——VS Code / Windows 的分屏图标也是这个做法 */
-.grid-icon { display: block; width: 16px; height: 16px; }
+.grid-icon { display: block; width: 24px; height: 18px; }
 .grid-icon rect { fill: currentColor; }
+.terminal-toolbar :deep(.el-radio-button.is-active .el-radio-button__inner) { color: var(--accent-strong); }
+.terminal-toolbar :deep(.el-radio-button.is-active .grid-icon rect:first-child) { fill: var(--accent-strong); }
+.terminal-toolbar :deep(.el-radio-button.is-active .grid-icon rect:not(:first-child)) { opacity: .65; }
 
 /* 下拉里标注该项目已开的窗格数（弹层被 teleport 到 body，但本组件模板里的节点
    仍带 scope id，样式照样命中） */
@@ -702,32 +646,32 @@ function focusProject(projectId) {
   text-align: center;
 }
 
-.terminal-empty-sub {
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
 /* 平铺网格：间隙由分隔条填充，分隔条本身可拖拽。
    --splitter-hit 同时决定间隙宽度与分隔条命中区，两者必须一致：
    分隔条只有正好压在间隙上，才不会侵占两侧窗格的鼠标事件。 */
 .terminal-grid {
-  --splitter-hit: 6px;
+  --splitter-hit: 7px;
+  overflow: auto;
   flex: 1;
   min-height: 0;
   display: grid;
   gap: var(--splitter-hit);
-  /* 兜底：万一轨道数算错，隐式轨道也等分剩余空间，
-     而不是让窗格落进 auto 轨道被挤成几像素高 */
-  grid-auto-rows: minmax(0, 1fr);
-  grid-auto-columns: minmax(0, 1fr);
+  background: #12161d;
+  grid-auto-rows: minmax(96px, 1fr);
+  grid-auto-columns: minmax(160px, 1fr);
 }
 
 /* 分隔条：只占间隙那一小条，hover 时高亮提示可拖动 */
 .term-splitter {
   position: relative;
+  touch-action: none;
   z-index: 2;
   background: transparent;
 }
+
+.term-splitter::before { content: ''; position: absolute; background: #303944; }
+.term-splitter--v::before { width: 1px; inset: 0 auto 0 50%; }
+.term-splitter--h::before { height: 1px; inset: 50% 0 auto; }
 
 /* 竖向：占左侧那一列，向右溢出一个间隙宽，正好压在两列之间 */
 .term-splitter--v {
@@ -767,7 +711,7 @@ function focusProject(projectId) {
   height: 2px;
 }
 
-.term-splitter:hover::after {
+.term-splitter:hover::after, .term-splitter:focus-visible::after {
   opacity: 1;
   background: var(--brand-accent);
 }

@@ -1,8 +1,6 @@
 <template>
   <header class="app-titlebar" data-tauri-drag-region>
-    <div class="titlebar-brand" data-tauri-drag-region>
-      <strong>Personnel PLM</strong><span class="titlebar-divider">/</span><span>项目工作台</span>
-    </div>
+    <div class="titlebar-status"><slot /></div>
     <div class="win-controls">
       <button class="win-btn" type="button" title="最小化" aria-label="最小化" @click="winMinimize">
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10" stroke="currentColor" stroke-width="1.2" /></svg>

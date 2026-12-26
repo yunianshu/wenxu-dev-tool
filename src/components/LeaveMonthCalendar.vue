@@ -16,7 +16,7 @@
         <span v-else class="leave-calendar-date" :aria-current="day.date === today ? 'date' : undefined">{{ day.number }}</span>
       </template>
     </div>
-    <p class="leave-calendar-legend">带圆点的日期有请假申请</p>
+    <p v-if="records.length" class="leave-calendar-legend">带圆点的日期有请假申请</p>
   </section>
 </template>
 
@@ -60,9 +60,6 @@ const days = computed(() => {
 .leave-calendar {
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--brand-bg);
 }
 .leave-calendar-grid {
   display: grid;
@@ -82,11 +79,11 @@ const days = computed(() => {
   display: grid;
   place-items: center;
   min-height: 34px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   color: var(--ink-soft);
 }
-.leave-calendar-date[aria-current='date'] { border-color: var(--line-strong); }
+.leave-calendar-date[aria-current='date'] { color: var(--accent-strong); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
 .leave-calendar-button {
   padding: 0 0 4px;
   cursor: pointer;
@@ -106,7 +103,7 @@ const days = computed(() => {
   background: currentColor;
 }
 .leave-calendar-button:hover,
-.leave-calendar-button[aria-pressed='true'] { border-color: var(--accent-strong); }
+.leave-calendar-button[aria-pressed='true'] { background: var(--brand-accent); color: white; }
 .leave-calendar-button[aria-pressed='true'] {
   background: var(--accent-strong);
   color: var(--surface);

@@ -42,9 +42,9 @@ function normalizePane(raw) {
 }
 
 /** 分屏方式白名单：与渲染层的预设保持一致，脏值一律回落 auto */
-const GRID_MODES = ['auto', '1x2', '2x1', '2x2', '3x1']
+const GRID_MODES = ['auto', '1x2', '2x1', '2x2', '3x1', 'left', 'right', 'top', 'bottom']
 
-/** 单个方向的轨道数上限（四宫格 2、竖排按窗格数最多 4，留些余量） */
+/** 单个方向最多记录的比例数，超过后渲染层按模板恢复。 */
 const MAX_TRACKS = 12
 
 /**

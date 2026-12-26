@@ -4,7 +4,7 @@
     <Teleport v-if="topbarReady" to="#app-topbar-slot">
       <div class="topbar-page">
         <h1 class="topbar-page-title">项目</h1>
-        <span class="projects-total">{{ state.projects.items.length }} 个项目</span>
+        <span class="projects-total">{{ filteredProjects.length }} 个项目</span>
         <el-button class="projects-create" type="primary" @click="$emit('create-project')"><el-icon><Plus /></el-icon>新建项目</el-button>
       </div>
     </Teleport>
@@ -41,7 +41,7 @@
             @click="selectProject(project.id)"
           >
             <el-icon class="project-folder"><Folder /></el-icon>
-            <span class="project-list-main"><strong>{{ project.name }}</strong><small>{{ project.description || '暂无项目说明' }}</small></span>
+            <span class="project-list-main"><strong>{{ project.name }}</strong><small v-if="project.description || project.localPath">{{ project.description || project.localPath }}</small></span>
             <el-icon v-if="project.id === selected?.id" class="project-selected-arrow"><ArrowRight /></el-icon>
             <span v-else-if="project.status !== 'active'" class="project-list-meta">{{ projectStatusLabel(project.status) }}</span>
           </button>
@@ -50,14 +50,22 @@
             <el-button text @click="query = ''; status = ''">清除筛选</el-button>
           </div>
         </div>
-        <div class="project-list-footer">{{ filteredProjects.length }} 个项目<span v-if="status"> · {{ projectStatusLabel(status) }}</span></div>
       </aside>
 
       <section v-if="selected" class="project-detail-panel">
         <div class="project-detail-head">
           <div>
-            <div class="project-title-line"><h2>{{ selected.name }}</h2><span class="project-status" :class="{ 'is-active': selected.status === 'active' }"><i />{{ projectStatusLabel(selected.status) }}</span></div>
-            <p>{{ selected.description || '尚未填写项目说明。' }}</p>
+            <div class="project-title-line">
+              <h2>{{ selected.name }}</h2>
+              <span class="project-status" :class="{ 'is-active': selected.status === 'active' }"><i />{{ projectStatusLabel(selected.status) }}</span>
+              <el-tag v-for="tag in selected.tags" :key="tag" type="info" size="small">{{ tag }}</el-tag>
+            </div>
+            <p v-if="selected.description">{{ selected.description }}</p>
+            <div class="project-meta">
+              <span v-if="selected.localPath" class="project-path" :title="selected.localPath">{{ selected.localPath }}</span>
+              <span v-if="selected.updatedAt">更新于 {{ formatTime(selected.updatedAt) }}</span>
+              <span v-if="hasPlugin('deploy')">{{ deploymentConfigured(selected) ? '已配置部署' : '未配置部署' }}</span>
+            </div>
           </div>
           <div class="detail-actions">
             <el-button @click="$emit('edit-project', selected)"><el-icon><Edit /></el-icon>编辑</el-button>
@@ -65,67 +73,53 @@
           </div>
         </div>
 
-        <div v-if="selected.tags?.length" class="project-tags">
-          <el-tag v-for="tag in selected.tags" :key="tag" type="info" effect="plain">{{ tag }}</el-tag>
-        </div>
-
         <div class="project-quick-actions">
-          <el-button :disabled="!canOpenTerminal" @click="openInWorkbench"><el-icon><Monitor /></el-icon>打开终端</el-button>
+          <el-button v-if="hasPlugin('terminal')" type="primary" plain :disabled="!canOpenTerminal" @click="openInWorkbench">
+            <el-icon><Monitor /></el-icon>打开终端<span v-if="liveSessions">（{{ liveSessions }} 个会话）</span>
+          </el-button>
           <el-button :disabled="!canOpenTerminal" @click="openProjectPath"><el-icon><FolderOpened /></el-icon>打开目录</el-button>
           <el-button text :disabled="!canOpenTerminal" :title="debugCardHint" @click="onDebugCardClick"><el-icon><VideoPlay /></el-icon>本地调试<span v-if="isDebugOff" class="debug-status">已关闭</span></el-button>
-          <el-button text :disabled="!canOpenTerminal" @click="openPowerShell"><el-icon><TopRight /></el-icon>外部 PowerShell</el-button>
+          <el-button v-if="hasPlugin('terminal')" text :disabled="!canOpenTerminal" @click="openPowerShell"><el-icon><TopRight /></el-icon>外部 PowerShell</el-button>
         </div>
 
         <el-tabs v-model="detailTab" class="project-detail-tabs">
           <el-tab-pane label="概览" name="overview">
-        <el-alert v-if="workError" :title="workError" type="warning" :closable="false"><el-button text @click="refreshWork">重试</el-button></el-alert>
-        <ProjectWorkStatus :project="selected" :sessions="sessions" :history="history" :loading="workLoading" :error="workError" />
-        <div class="project-quick-actions">
-          <el-button @click="emit('navigate', { target: 'deploy', projectId: selected.id })">查看发布与日志</el-button>
-        </div>
-        <dl class="project-facts">
-          <div><dt>本地目录</dt><dd :title="selected.localPath">{{ selected.localPath || '未关联目录' }}</dd><el-icon><FolderOpened /></el-icon></div>
-          <div><dt>Git 活动源</dt><dd>{{ matchedRepos.length ? `${matchedRepos.length} 个仓库` : '未发现' }}</dd><el-icon><Connection /></el-icon></div>
-          <div><dt>部署</dt><dd>{{ deploymentConfigured(selected) ? '已配置' : '未配置' }}</dd><el-icon><SetUp /></el-icon></div>
-          <div><dt>最后更新</dt><dd>{{ formatTime(selected.updatedAt) }}</dd><el-icon><Clock /></el-icon></div>
-        </dl>
+            <el-alert v-if="workError" :title="workError" type="warning" :closable="false"><el-button text @click="refreshWork">重试</el-button></el-alert>
+            <ProjectReleases v-if="hasPlugin('deploy')" :key="selected.id" :project="selected" :history="history"
+              :loading="workLoading" :error="historyError" @deploy="targetId => emit('navigate', { target: 'deploy', projectId: selected.id, targetId })" />
+            <div v-if="selected.notes" class="project-section">
+              <div class="section-heading"><h3>项目备注</h3></div>
+              <div class="project-notes">{{ selected.notes }}</div>
+            </div>
 
-        <div class="project-section">
-          <div class="section-heading"><div><h3>项目备注</h3></div></div>
-          <div v-if="selected.notes" class="project-notes">{{ selected.notes }}</div>
-          <div v-else class="inline-empty">暂无备注，可通过右上角「编辑」补充。</div>
-        </div>
-
-        <div class="project-section">
-          <div class="section-heading">
-            <div><h3>最近提交</h3></div>
-            <el-button v-if="commitsError && !recentCommits.length" text @click="loadRecentCommits(selected)">重试</el-button>
-          </div>
-          <div v-if="commitsLoading && !recentCommits.length" class="inline-empty">正在读取提交…</div>
-          <el-alert v-else-if="commitsError && !recentCommits.length" :title="commitsError" type="warning" :closable="false" />
-          <div v-else-if="!matchedRepos.length" class="inline-empty">未发现关联仓库</div>
-          <div v-else-if="!commitsByDate.length" class="inline-empty">暂无提交记录</div>
-          <div v-else class="commit-feed">
-            <div v-for="group in commitsByDate" :key="group.date" class="commit-date-group">
-              <div class="project-commit-date">{{ group.date }}<span v-if="relativeDay(group.date)"> · {{ relativeDay(group.date) }}</span></div>
-              <div v-for="commit in group.items" :key="`${commit.repo}\u0000${commit.hash}`" class="commit-row">
-                <span class="commit-subject" :title="commit.subject">{{ commit.subject }}</span>
-                <span class="commit-meta">{{ commit.hash }}</span>
+            <div class="project-section">
+              <div class="section-heading">
+                <div><h3>最近提交</h3></div>
+                <el-button v-if="commitsError && !recentCommits.length" text @click="loadRecentCommits(selected)">重试</el-button>
+              </div>
+              <div v-if="commitsLoading && !recentCommits.length" class="inline-empty">正在读取提交…</div>
+              <el-alert v-else-if="commitsError && !recentCommits.length" :title="commitsError" type="warning" :closable="false" />
+              <div v-else-if="!matchedRepos.length" class="inline-empty">未发现关联仓库</div>
+              <div v-else-if="!commitsByDate.length" class="inline-empty">暂无提交记录</div>
+              <div v-else class="commit-feed">
+                <div v-for="group in commitsByDate" :key="group.date" class="commit-date-group">
+                  <div class="project-commit-date">{{ group.date }}<span v-if="relativeDay(group.date)"> · {{ relativeDay(group.date) }}</span></div>
+                  <div v-for="commit in group.items" :key="`${commit.repo}\u0000${commit.hash}`" class="commit-row">
+                    <span class="commit-subject" :title="commit.subject">{{ commit.subject }}</span>
+                    <span class="commit-meta">{{ commit.hash }}</span>
+                  </div>
+                </div>
+                <div v-if="hasMoreCommits" class="commit-actions">
+                  <el-alert v-if="commitsError" :title="commitsError" type="warning" :closable="false" />
+                  <el-button v-if="commitsError" @click="loadRecentCommits(selected, visibleCommitCount + COMMIT_PAGE_SIZE)">重试加载更多</el-button>
+                  <span v-else-if="commitsLoading" class="inline-empty" role="status">正在读取更多提交…</span>
+                  <div v-else-if="detailTab === 'overview'" ref="commitListEnd" class="commit-list-end" aria-hidden="true" />
+                </div>
               </div>
             </div>
-            <div v-if="hasMoreCommits" class="commit-actions">
-              <el-alert v-if="commitsError" :title="commitsError" type="warning" :closable="false" />
-              <el-button v-if="commitsError" @click="loadRecentCommits(selected, visibleCommitCount + COMMIT_PAGE_SIZE)">重试加载更多</el-button>
-              <span v-else-if="commitsLoading" class="inline-empty" role="status">正在读取更多提交…</span>
-              <div v-else-if="detailTab === 'overview'" ref="commitListEnd" class="commit-list-end" aria-hidden="true" />
-            </div>
-          </div>
-        </div>
-
           </el-tab-pane>
           <el-tab-pane :label="`Git 活动源 (${matchedRepos.length})`" name="sources">
-            <div class="project-sources-heading"><span>关联本地目录发现的仓库</span><span>扫描范围在「设置」的代码源分区管理</span></div>
-            <el-table :data="matchedRepos" empty-text="未发现关联仓库，可到设置中检查扫描根目录" class="project-source-table">
+            <el-table :data="matchedRepos" empty-text="未发现关联仓库，请检查设置中的 Git 代码源" class="project-source-table">
               <el-table-column label="活动源" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.shortName || row.path }}</template></el-table-column>
               <el-table-column prop="path" label="本地路径" min-width="200" show-overflow-tooltip />
               <el-table-column label="分支" width="100"><template #default="{ row }">{{ row.info?.branch || '—' }}</template></el-table-column>
@@ -136,7 +130,7 @@
       </section>
     </div>
 
-    <EmptyState v-else icon="FolderAdd" title="还没有项目" description="点击右上角「新建项目」，把资料、AI、活动与部署放在同一个上下文中。" />
+    <EmptyState v-else icon="FolderAdd" title="还没有项目" description="点击右上角「新建项目」" />
   </div>
 </template>
 
@@ -145,9 +139,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import EmptyState from '../components/EmptyState.vue'
-import ProjectWorkStatus from '../components/ProjectWorkStatus.vue'
+import ProjectReleases from '../components/ProjectReleases.vue'
 import { useWorkOverview } from '../composables/useWorkOverview'
-import { state } from '../store'
+import { state, hasPlugin } from '../store'
 import { useTopbarReady } from '../composables/useTopbarReady'
 import { useProjects } from '../composables/useProjects'
 import { deploymentConfigured, projectStatusLabel, reposForProject } from '../utils/project-context'
@@ -171,7 +165,8 @@ const filteredProjects = computed(() => {
   return rows
 })
 const selected = computed(() => currentProject.value || filteredProjects.value[0] || null)
-const { sessions, history, error: workError, loading: workLoading, refresh: refreshWork } = useWorkOverview(selected)
+const { sessions, history, historyError, error: workError, loading: workLoading, refresh: refreshWork } = useWorkOverview(selected)
+const liveSessions = computed(() => sessions.value.filter(row => row.projectId === selected.value?.id && !row.exited).length)
 const matchedRepos = computed(() => reposForProject(selected.value, state.discoveredRepos))
 const canOpenTerminal = computed(() => !!selected.value?.localPath)
 
@@ -290,7 +285,7 @@ async function onDebugCardClick() {
   } catch (action) {
     if (action === 'cancel') {
       await saveDebugMode('off')
-      ElMessage.success('已关闭本项目的本地调试，点击卡片可重新开启')
+      ElMessage.success('已关闭本地调试')
     }
     // close（右上角 ×）不做任何事
   }
@@ -408,67 +403,62 @@ async function confirmRemove() {
 .projects-page { height: 100%; min-height: 0; overflow: hidden; color: var(--brand-text); }
 .projects-total { font-size: 12px; color: var(--text-muted); }
 .projects-create { margin-left: auto; }
-.projects-layout { height: 100%; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); border: 0; border-radius: 0; background: var(--surface); }
-.project-list-panel { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
+.projects-layout { height: 100%; min-height: 0; display: grid; grid-template-columns: clamp(236px, 21vw, 300px) minmax(0, 1fr); border: 0; border-radius: 0; background: var(--surface); }
+.project-list-panel { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .project-list-tools { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 8px; border: 0; }
 .project-list-filters { display: flex; justify-content: space-between; align-items: center; height: 36px; }
 .project-status-filter { width: 132px; }
 .project-status-filter :deep(.el-select__wrapper) { padding-left: 0; background: transparent; box-shadow: none; }
-.project-list { flex: 1; min-height: 0; max-height: none; overflow: auto; padding: 0; }
-.project-list-item { width: 100%; height: 56px; min-height: 56px; padding: 8px 16px; display: flex; align-items: center; gap: 12px; border: 0; border-radius: 0; background: transparent; color: var(--brand-text); font: inherit; text-align: left; cursor: pointer; }
+.project-list { flex: 1; min-height: 0; max-height: none; overflow: auto; padding: 0 12px; }
+.project-list-item { width: 100%; min-height: 62px; padding: 10px 12px; margin-block: 2px; display: flex; align-items: center; gap: 12px; border: 0; border-radius: 8px; background: transparent; color: var(--brand-text); font: inherit; text-align: left; cursor: pointer; }
 .project-list-item:hover { background: var(--surface-subtle); }
-.project-list-item.active { background: var(--accent-soft); }
+.project-list-item.active .project-list-main strong { font-weight: 650; }
 .project-list-item:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
 .project-folder { color: var(--text-muted); font-size: 16px; flex-shrink: 0; }
 .project-list-main { min-width: 0; display: flex; flex: 1; flex-direction: column; gap: 4px; }
-.project-list-main strong { overflow: hidden; color: var(--brand-text); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.project-list-main small { color: var(--text-muted); font-size: 11px; line-height: 16px; }
+.project-list-main strong { overflow: hidden; color: var(--brand-text); font-size: 14px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.project-list-main small { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--text-muted); font-size: 12px; line-height: 16px; }
 .active .project-folder, .active .project-list-main strong, .project-selected-arrow { color: var(--accent-strong); }
 .project-selected-arrow { font-size: 12px; }
-.project-list-meta { max-width: 48px; color: var(--text-muted); font-size: 11px; }
-.project-list-footer { flex-shrink: 0; min-height: 32px; padding: 8px 16px; color: var(--text-muted); font-size: 11px; }
+.project-list-meta { max-width: 48px; color: var(--text-muted); font-size: 12px; }
 .project-search-empty { padding: 24px 16px; display: grid; gap: 8px; text-align: center; color: var(--text-muted); }
-.project-detail-panel { min-width: 0; min-height: 0; padding: 24px; overflow: auto; }
+.project-detail-panel { min-width: 0; min-height: 0; padding: 12px clamp(24px, 2.5vw, 40px) 32px; overflow: auto; }
 .project-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.project-detail-head > div:first-child { min-width: 0; }
 .project-title-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.project-title-line h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; color: var(--brand-text); overflow-wrap: anywhere; }
-.project-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.project-title-line h2 { margin: 0; font-size: 26px; line-height: 34px; font-weight: 650; color: var(--brand-text); overflow-wrap: anywhere; }
+.project-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .project-status i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .project-status.is-active { color: var(--accent-strong); }
-.project-detail-head p { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; line-height: 20px; }
+.project-detail-head p { overflow-wrap: anywhere; margin: 6px 0 0; color: var(--text-muted); font-size: 13px; line-height: 20px; }
 .detail-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.project-tags { margin-top: 12px; gap: 8px; }
-.project-quick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 12px; }
+.project-title-line .el-tag { max-width: 100%; height: auto; min-height: 21px; padding-block: 3px; white-space: normal; overflow-wrap: anywhere; color: var(--text-muted); padding-inline: 2px; background: transparent; }
+.project-quick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 10px; }
 .project-quick-actions .el-button + .el-button { margin-left: 0; }
-.debug-status { margin-left: 4px; font-size: 11px; color: var(--text-muted); }
+.debug-status { margin-left: 4px; font-size: 12px; color: var(--text-muted); }
 .project-detail-tabs :deep(.el-tabs__header) { margin-bottom: 0; }
 .project-detail-tabs :deep(.el-tabs__item) { height: 44px; font-size: 13px; }
-.project-detail-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--line); }
-.project-facts { display: block; margin: 0; border: 0; }
-.project-facts > div { min-width: 0; min-height: 40px; padding: 0; display: grid; grid-template-columns: 120px minmax(0, 1fr) 20px; align-items: center; gap: 0; border: 0; border-bottom: 1px solid var(--line); }
-.project-facts dt { margin: 0; color: var(--text-muted); font-size: 12px; }
-.project-facts dd { margin: 0; color: var(--brand-text); font-size: 13px; }
-.project-facts .el-icon { font-size: 16px; color: var(--text-muted); }
+.project-detail-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
+.project-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; color: var(--text-muted); }
+.project-path { font-family: var(--brand-mono); }
 .project-section { margin-top: 24px; }
 .project-section .section-heading { margin: 0 0 12px; padding: 0; border: 0; }
-.project-section .section-heading h3 { font-size: 14px; line-height: 20px; color: var(--brand-text); }
-.project-notes { min-height: 56px; padding: 12px 16px; color: var(--brand-text); font-size: 13px; background: var(--surface-subtle); border-radius: 6px; line-height: 1.7; overflow-wrap: anywhere; }
+.project-section .section-heading h3 { margin: 0; font-size: 16px; line-height: 20px; color: var(--brand-text); }
+.project-notes { min-height: 0; padding: 0; color: var(--ink-soft); font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .commit-actions { display: grid; justify-items: center; gap: 8px; }
 .commit-list-end { width: 100%; height: 1px; }
 .commit-feed { display: flex; flex-direction: column; gap: 12px; }
-.project-commit-date { white-space: nowrap; padding: 6px 0; color: var(--text-muted); font-size: 12px; border-bottom: 1px solid var(--line-soft); }
+.project-commit-date { white-space: nowrap; padding: 6px 0; color: var(--text-muted); font-size: 12px; }
 .commit-date-group { min-width: 0; }
-.commit-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
-.commit-row:last-child { border-bottom: 0; }
+.commit-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; }
 .commit-subject { min-width: 0; color: var(--brand-text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.commit-meta { flex-shrink: 0; color: var(--text-muted); font-size: 11px; font-family: var(--brand-mono); }
+.commit-meta { flex-shrink: 0; color: var(--text-muted); font-size: 12px; font-family: var(--brand-mono); }
 .inline-empty { min-height: 56px; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 0; border-radius: 6px; background: var(--brand-bg); color: var(--text-muted); font: inherit; font-size: 12px; text-align: left; }
-.project-sources-heading { min-height: 56px; display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: 12px; }
 .project-source-table :deep(.el-table__row) { height: 40px; }
 @media (max-width: 1280px) {
   .projects-layout { grid-template-columns: 256px minmax(0, 1fr); }
-  .project-list-item { height: 44px; min-height: 44px; padding-block: 4px; }
-  .project-list-main { gap: 0; }
+  .project-list-item { min-height: 54px; padding-block: 6px; }
+  .project-list-main { gap: 2px; }
   .project-detail-panel { padding: 16px; }
   .project-quick-actions { margin-top: 16px; }
   .project-section { margin-top: 16px; }

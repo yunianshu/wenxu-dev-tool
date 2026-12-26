@@ -106,7 +106,7 @@
         <div class="log-actions"><el-button text size="small" :disabled="!run.logs.length" @click="copyLogs"><el-icon><CopyDocument /></el-icon>复制</el-button><el-button text size="small" :disabled="!run.logs.length" @click="clearLogs">清屏</el-button></div>
       </div>
     <div ref="logBox" class="log-box" :class="{ 'is-empty': !run.logs.length }">
-      <div v-if="!run.logs.length" class="log-empty">暂无日志，点击「发布」后此处实时显示服务器输出</div>
+      <div v-if="!run.logs.length" class="log-empty">暂无发布日志</div>
       <div v-for="(l, i) in run.logs" :key="i" class="log-line" :class="'log-' + l.level">
         <span class="log-ts">{{ l.ts }}</span>{{ l.text }}
       </div>
@@ -633,7 +633,7 @@ defineExpose({ doRollback, resetSelection, clearHistoryVersions })
 
 <style scoped>
 .deploy-run-workspace { min-width: 0; }
-.publish-row { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.publish-row { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
 .version-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
 .ver-label, .online-version, .version-pending { color: var(--text-muted); font-size: 12px; }
 .local-version { font-size: 18px; font-weight: 600; color: var(--brand-text); }
@@ -694,13 +694,13 @@ defineExpose({ doRollback, resetSelection, clearHistoryVersions })
 .stage-chip.is-rollback .stage-idx, .stage-chip.is-rollback .stage-dur { color: var(--warning); }
 .stage-chip.is-skipped .stage-idx, .stage-chip.is-skipped .stage-dur { color: var(--text-disabled); }
 .deploy-card-log { min-width: 0; }
-.log-box { height: 326px; overflow: auto; background: #14181f; border-radius: 6px; padding: 16px; font-family: var(--brand-mono); font-size: 12px; line-height: 2; }
-.log-empty { color: #9ba7b5; display: grid; place-items: center; height: 100%; padding: 24px; text-align: center; line-height: 1.7; }
-.log-line { white-space: pre-wrap; word-break: break-word; color: #c0c8d2; }
-.log-ts { color: #9ba7b5; margin-right: 12px; }
-.log-success { color: #87d7c4; }
-.log-warn { color: #e8b45e; }
-.log-error { color: #f08a8a; }
+.log-box { height: 326px; overflow: auto; padding: 10px 0; font-family: var(--brand-mono); font-size: 12px; line-height: 2; }
+.log-empty { font-family: var(--el-font-family); color: var(--text-muted); display: grid; place-items: center; height: 100%; padding: 24px; text-align: center; line-height: 1.7; }
+.log-line { white-space: pre-wrap; word-break: break-word; color: var(--ink-soft); }
+.log-ts { color: var(--text-muted); margin-right: 12px; }
+.log-success { color: var(--accent-strong); }
+.log-warn { color: var(--warning); }
+.log-error { color: var(--danger); }
 .ver-hint { font-size: 13px; color: var(--brand-text-sub); margin-bottom: 12px; }
 .ver-hint b { color: var(--brand-text); font-family: var(--brand-mono); }
 .ver-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }

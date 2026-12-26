@@ -41,13 +41,13 @@ export function useWizardGitSetup({ saveCurrentConfig }) {
       return
     }
     state.config.roots.push(dir)
-    await saveCurrentConfig(false)
+    await saveCurrentConfig()
     window.gitReport.scanRepos?.(toPlain(state.config.roots), toPlain(state.config.excludes || []), true)?.catch?.(() => {})
   }
 
   function removeRoot(index) {
     state.config.roots.splice(index, 1)
-    saveCurrentConfig(false)
+    saveCurrentConfig()
   }
 
   async function importLocalIdentity() {
@@ -67,7 +67,7 @@ export function useWizardGitSetup({ saveCurrentConfig }) {
         return
       }
       state.config.identities.push({ name, email })
-      await saveCurrentConfig(false)
+      await saveCurrentConfig()
       ElMessage.success(`已读取：${name || '未命名'} <${email}>`)
     } catch (e) {
       ElMessage.error(`读取失败：${e?.message || e}`)
@@ -84,14 +84,14 @@ export function useWizardGitSetup({ saveCurrentConfig }) {
     if (!state.config.identities.some((i) => i.name === name && i.email === email)) {
       state.config.identities.push({ name, email })
     }
-    saveCurrentConfig(false)
+    saveCurrentConfig()
     newIdName.value = ''
     newIdEmail.value = ''
   }
 
   function removeIdentity(index) {
     state.config.identities.splice(index, 1)
-    saveCurrentConfig(false)
+    saveCurrentConfig()
   }
 
   return { newRoot, pickingDir, newIdName, newIdEmail, readingIdentity, browseRoot, addRoot, addRootPath, removeRoot, importLocalIdentity, addIdentity, removeIdentity }

@@ -205,7 +205,7 @@ async function start() {
 .env-field .el-select { width: 100%; }
 .env-arrow { flex: none; padding-bottom: 8px; color: var(--text-disabled); }
 .env-address { margin: 8px 0 12px; font-size: 12px; color: var(--brand-text-sub); overflow-wrap: anywhere; }
-.sync-body { min-height: 132px; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 6px; }
+.sync-body { min-height: 132px; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; background: var(--surface-subtle); border-radius: 6px; }
 /* 两栏对齐：左列固定宽的标签，右列的值与标签/开关同行排布，放不下再折行 */
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; column-gap: 12px; min-height: 24px; font-size: 13px; }
 .k { color: var(--text-muted); font-size: 12px; }

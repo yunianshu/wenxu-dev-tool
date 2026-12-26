@@ -1,5 +1,5 @@
 /**
- * 初始化配置就绪度评估：供工作台空态配置清单与设置就绪状态共用，
+ * 初始化配置就绪度评估：供配置向导与设置就绪状态共用，
  * 避免两处各自判断哪些项已配好、哪些需要重新填写。
  */
 export function buildSetupStatus(state) {
@@ -105,12 +105,4 @@ export function buildSetupStatus(state) {
     allRequiredDone: requiredDoneCount === requiredItems.length,
     needsReentry,
   }
-}
-
-/** 启动时是否自动弹出首次引导：仅全新无项目且必填项未配齐时自动弹，已有项目后不再打扰。 */
-export function shouldAutoOpenWizard(state, dismissed) {
-  if (dismissed) return false
-  const projects = Array.isArray(state?.projects?.items) ? state.projects.items : []
-  if (projects.length) return false
-  return !buildSetupStatus(state).allRequiredDone
 }

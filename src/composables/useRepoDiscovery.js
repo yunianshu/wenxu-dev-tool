@@ -116,7 +116,7 @@ export function useRepoDiscovery({ saveCurrentConfig }) {
       added += 1
     }
     if (!added) return
-    await saveCurrentConfig(false)
+    await saveCurrentConfig()
     window.gitReport.scanRepos?.(toPlain(state.config.roots), toPlain(state.config.excludes || []), true)?.catch?.(() => {})
     ElMessage.success(`已添加 ${added} 个代码根目录`)
   }

@@ -57,6 +57,8 @@ export const state = reactive({
     terminalFontFamily: '',
     /** 上次选中的项目：启动恢复选中用，切项目时由 useProjects 写回 ui-prefs.json */
     lastProjectId: '',
+    /** 内置插件选择与启动页。偏好读取完成前不挂载业务页面。 */
+    workspace: null,
     /** 外壳（含顶栏插槽）是否已挂载进文档。初始挂载期间根元素还没进 document，
      *  document.querySelector 找不到顶栏插槽，投递页头的 Teleport 会失败 */
     shellMounted: false,
@@ -78,6 +80,11 @@ export const state = reactive({
   terminal: {
     /** 窗格列表：{ paneId, projectId, projectName, cwd, shellId, sessionId, ... } */
     panes: [],
+    // 拼图与会话一同保留，切页时不重置手动调好的比例。
+    gridMode: 'auto',
+    columnWidths: [1],
+    rowHeights: [1],
+    activeIndex: 0,
     /** 当前聚焦窗格对应的项目（用于顶栏/其他页面展示上下文） */
     focusedProjectId: '',
     /** 从项目页跳转过来时要聚焦的项目（视图挂载时消费一次） */
@@ -93,7 +100,7 @@ export const state = reactive({
     currentProjectId: '',
     runs: new Map(),
     onlineVersions: new Map(),
-    pendingTarget: null, // 书架发布详情的单次环境选择，不改变项目默认配置
+    pendingTarget: null, // 项目发布详情的单次环境选择，不改变项目默认配置
     configDrafts: {}, // 部署设置草稿按项目在内存保留；不把凭据写入普通磁盘缓存
   },
   /** 北森一键请假：切换视图保留方案、执行状态与提交结果。 */
@@ -123,6 +130,26 @@ export const state = reactive({
     submitting: false,
   },
 })
+
+export function hasPlugin(id) {
+  return state.ui.workspace?.enabled.includes(id) ?? false
+}
+
+/** 配置入口和分步向导共用可见性规则，隐藏时不清除原有配置。 */
+export function hasSetting(key) {
+  if (key === 'fill') return hasPlugin('fillreport')
+  if (key === 'ai') return hasPlugin('deploy')
+  if (key === 'git' || key === 'identity') return hasPlugin('projects') || (hasPlugin('fillreport') && state.projects.items.length > 0)
+  if (key === 'projects') return hasPlugin('projects')
+  return true
+}
+
+export function pluginBusy(id) {
+  if (id === 'leave') return state.leave.running || state.leave.submitting
+  if (id === 'fillreport') return state.fillReport.running || state.fillReport.submitting
+  if (id === 'deploy') return [...state.deploy.runs.values()].some(run => run.running)
+  return false
+}
 
 const idleDeployRun = Object.freeze({
   id: '', running: false, queued: false, type: '', targetName: '', requestedVersion: '', status: '',

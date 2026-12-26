@@ -109,13 +109,13 @@ body {
 /* ---------- 主区 ---------- */
 .main { padding: 18px; overflow: auto; background: var(--brand-bg); }
 
-/* ---------- 卡片：白底 + 细边 + 轻投影 ---------- */
+/* ---------- 内容分区 ---------- */
 .card {
   margin-bottom: 14px;
   background: var(--surface);
-  border: 1px solid var(--brand-card-border) !important;
+  border: 0;
   border-radius: var(--radius-lg);
-  box-shadow: 0 1px 2px rgba(20, 30, 50, .04);
+  box-shadow: none;
 }
 .card-header {
   display: flex;

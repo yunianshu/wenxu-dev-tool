@@ -69,7 +69,7 @@
 
 /* 项目中心 */
 .projects-layout { min-height: 570px; display: grid; grid-template-columns: 330px minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
-.project-list-panel { min-width: 0; background: var(--surface-subtle); border-right: 1px solid var(--line); }
+.project-list-panel { min-width: 0; }
 .project-list-tools { padding: 14px; display: flex; gap: 8px; border-bottom: 1px solid var(--line); }
 .project-list { max-height: calc(100vh - 244px); overflow-y: auto; padding: 6px; }
 .project-list-item { width: 100%; min-height: 72px; padding: 12px; display: flex; align-items: flex-start; gap: 10px; border: 0; border-radius: var(--radius-md); background: transparent; text-align: left; cursor: pointer; }

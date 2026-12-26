@@ -2,7 +2,7 @@
   <div class="settings-x-host">
     <Teleport v-if="topbarReady" to="#app-topbar-slot">
       <div class="sx-topbar-inner">
-        <span class="sx-topbar-title">设置</span>
+        <h1 class="topbar-page-title">设置</h1>
       </div>
     </Teleport>
     <ThemeLedger />
@@ -19,7 +19,7 @@ const emit = defineEmits(['navigate', 'open-wizard'])
 const props = defineProps({
   initialSection: {
     type: String,
-    default: 'ai',
+    default: 'ui',
     validator: (value) => ['guide', 'ai', 'git', 'identity', 'fill', 'ui', 'about'].includes(value),
   },
 })
@@ -54,6 +54,5 @@ onBeforeUnmount(() => {
 .settings-x-host { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .settings-x-host > div { flex: 1; min-height: 0; }
 .sx-topbar-inner { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 16px; min-width: 0; }
-.sx-topbar-title { font-size: 17px; font-weight: 650; color: var(--brand-text); flex-shrink: 0; }
 :root[data-theme="dark"] .l-root { color-scheme: dark; }
 </style>

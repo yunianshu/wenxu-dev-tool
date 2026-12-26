@@ -54,7 +54,7 @@
                 @pointerdown="startCardDrag($event, tab, item.id)" @click="openSite(item.url)">
                 <span class="card-top">
                   <span class="icon-box" aria-hidden="true">
-                    <span class="initial" :style="{ background: item.color }">{{ item.initial }}</span>
+                    <span class="initial" :style="{ '--site-color': item.color }">{{ item.initial }}</span>
                     <img v-if="item.icon" :key="item.icon" :src="item.icon" alt="" loading="lazy" decoding="async"
                       referrerpolicy="no-referrer" @load="showImage" @error="hideImage" />
                   </span>
@@ -66,8 +66,7 @@
                 </span>
                 <span v-if="tab.custom" class="address">{{ item.url }}</span>
                 <template v-else>
-                  <span class="numbers"><b>{{ item.period }} {{ item.count }} 次</b><span>{{ item.summary }}</span></span>
-                  <span class="heat"><span :style="{ width: item.heat + '%' }" /></span>
+                  <span class="numbers"><b>{{ item.count }} 次</b><span>{{ item.summary }}</span></span>
                 </template>
               </button>
               <button class="more" :aria-label="tab.id === 'sites' ? '站点操作' : tab.custom ? '链接操作' : '书签操作'"
@@ -105,7 +104,7 @@
           <template #label="{ value: id }">
             <span class="bookmark-tag">
               <span class="icon-box xs" aria-hidden="true">
-                <span class="initial" :style="{ background: bookmarkMeta(id).color }">{{ bookmarkMeta(id).initial }}</span>
+                <span class="initial" :style="{ '--site-color': bookmarkMeta(id).color }">{{ bookmarkMeta(id).initial }}</span>
                 <img v-if="bookmarkMeta(id).icon" :key="bookmarkMeta(id).icon" :src="bookmarkMeta(id).icon" alt="" loading="lazy"
                   decoding="async" referrerpolicy="no-referrer" @load="showImage" @error="hideImage" />
               </span>
@@ -115,7 +114,7 @@
           <template #default="{ item }">
             <div class="bookmark-option" :title="item.label">
               <span class="icon-box sm" aria-hidden="true">
-                <span class="initial" :style="{ background: item.color }">{{ item.initial }}</span>
+                <span class="initial" :style="{ '--site-color': item.color }">{{ item.initial }}</span>
                 <img v-if="item.icon" :key="item.icon" :src="item.icon" alt="" loading="lazy"
                   decoding="async" referrerpolicy="no-referrer" @load="showImage" @error="hideImage" />
               </span>
@@ -499,9 +498,7 @@ function card(b, mode, index, bottom) {
   return {
     id: b.id, name, url: b.url, folder: b.folder, ...siteMeta(b.url, name), bottom,
     tag: site ? '第 ' + (index + 1) + ' 名' : b.folder?.replace(/^(书签栏|移动设备书签)\//, '') || '手动添加',
-    period: site ? '近 ' + days.value + ' 天' : yesterday ? '昨日' : '今日',
     count, summary: site ? '日均 ' + (count / days.value).toFixed(1) + ' 次' : '总计 ' + (b.totalVisits || 0),
-    heat: Math.min(100, count * 100 / (site ? siteList.value[0].visits : 15)),
   }
 }
 
@@ -554,7 +551,7 @@ const tabs = computed(() => [...standardTabs, ...columns.value.map(c => createTa
 .quick-search { width:218px; }
 .browser-choice { width:172px; }
 .toolbar, nav, nav button, .create-column, .column-actions, .periods, .numbers, .tags, .bottom, .card-top, .removed-row { display:flex; align-items:center; }
-.toolbar { flex:none; height:54px; gap:14px; border-bottom:1px solid var(--line); margin-bottom:16px; white-space:nowrap; }
+.toolbar { flex:none; height:54px; gap:14px; margin-bottom:16px; white-space:nowrap; }
 .quick-nav :where(button:not(.el-button)) { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
 nav { height:100%; min-width:0; gap:20px; overflow-x:auto; scrollbar-width:thin; }
 .quick-nav nav button { flex:none; height:100%; gap:5px; padding:0; color:var(--ink-soft); border-bottom:2px solid transparent; font-size:13px; }
@@ -565,41 +562,42 @@ nav button span { max-width:144px; overflow:hidden; text-overflow:ellipsis; }
 .quick-nav .removed { font-size:12px; color:var(--ink-soft); }
 .quick-nav .create-column:hover, .quick-nav .removed:hover { background:var(--accent-soft); }
 .column-actions { gap:6px; }
-.periods { flex:none; background:var(--surface-subtle); padding:3px; border-radius:8px; }
+.periods { flex:none; }
 .periods button { font-size:12px; border-radius:6px; height:28px; width:54px; color:var(--ink-soft); }
-.periods button[aria-pressed=true] { background:var(--surface); color:var(--accent-strong); box-shadow:0 1px 4px #16254417; font-weight:600; }
+.periods button[aria-pressed=true] { color:var(--accent-strong); font-weight:650; }
+.periods button:hover { color:var(--accent-strong); }
 .summary, small, .empty { color:var(--text-muted); font-size:12px; }
 .listing { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; padding:2px 6px 24px 1px; }
 .load-more { height:1px; }
 .empty { padding:64px 0; text-align:center; }
 h2 { font-size:15px; margin:16px 0 12px; }
 h2 small { margin-left:6px; }
-.cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(275px,1fr)); gap:14px; }
-.nav-card { position:relative; min-width:0; border-radius:14px; border:1px solid var(--line); background:var(--surface); content-visibility:auto; contain-intrinsic-height:auto 200px; }
-.nav-card:hover,.nav-card:focus-within { border-color:var(--accent-strong); box-shadow:0 3px 12px #1625440d; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:8px 20px; }
+.nav-card { position:relative; min-width:0; background:var(--surface); border-radius:8px; content-visibility:auto; contain-intrinsic-height:auto 112px; }
+.nav-card:hover, .nav-card:focus-within { background:var(--brand-bg); }
 .nav-card.expanded { content-visibility:visible; z-index:2; }
 .nav-card.dragging { content-visibility:visible; z-index:20; pointer-events:none; border-color:var(--accent-strong); box-shadow:0 12px 28px #1625442b; opacity:.96; will-change:transform; }
-.nav-card.drag-over { border:2px dashed var(--accent-strong); background:var(--accent-soft); }
+.nav-card.drag-over { background:var(--accent-soft); }
 .quick-nav.is-dragging { user-select:none; cursor:grabbing; }
-.nav-card .open-card { display:flex; flex-direction:column; text-align:left; padding:20px 17px; gap:12px; width:100%; height:200px; border-radius:inherit; }
-.card-top { width:100%; gap:13px; padding-right:12px; box-sizing:border-box; }
-.icon-box { flex:none; position:relative; width:64px; height:64px; border-radius:13px; background:#edf1f8; overflow:hidden; display:grid; place-items:center; }
-.initial { display:grid; place-items:center; position:absolute; inset:0; color:white; font-weight:700; font-size:24px; }
-.icon-box img { width:48px; height:48px; object-fit:contain; opacity:0; }
+.nav-card .open-card { display:grid; grid-template-columns:44px minmax(0,1fr); align-content:center; gap:5px 14px; text-align:left; padding:12px 14px; width:100%; height:112px; border-radius:inherit; }
+.card-top { display:contents; }
+.card-top .icon-box { grid-row:1 / 4; align-self:center; }
+.card-top strong { padding-right:24px; }
+.icon-box { flex:none; position:relative; width:44px; height:44px; overflow:hidden; display:grid; place-items:center; }
+.initial { display:grid; place-items:center; position:absolute; inset:0; color:color-mix(in srgb,var(--site-color, var(--accent-strong)) 65%,var(--brand-text)); font-weight:600; font-size:24px; }
+.icon-box img { width:32px; height:32px; object-fit:contain; opacity:0; }
 .icon-box img.ready { opacity:1; }
 .icon-box:has(.ready) .initial { display:none; }
 strong { font-size:15px; line-height:1.45; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.tag { align-self:flex-start; font-size:12px; line-height:24px; padding:0 10px; max-width:100%; box-sizing:border-box; background:var(--accent-soft); border-radius:12px; color:var(--accent-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.tags { max-width:100%; gap:8px; }
+.tag { font-size:12px; line-height:18px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tags { grid-column:2; gap:8px; }
 .bottom { flex:none; gap:3px; font-size:12px; color:var(--text-muted); }
-.address { margin-top:auto; font-size:12px; color:var(--ink-soft); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.numbers { justify-content:space-between; font-size:12px; line-height:20px; color:var(--ink-soft); width:100%; margin-top:auto; font-variant-numeric:tabular-nums; }
-.numbers b { color:var(--accent-strong); font-weight:600; }
-.heat { height:4px; background:var(--surface-subtle); width:100%; border-radius:4px; }
-.heat span { display:block; height:100%; background:linear-gradient(90deg,#18b696,#e8b844,#ec825a); border-radius:inherit; }
+.address { grid-column:2; font-size:12px; color:var(--ink-soft); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.numbers { grid-column:2; gap:12px; font-size:12px; line-height:18px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.numbers b { color:var(--ink-soft); font-weight:500; }
 .nav-card .more { position:absolute; right:6px; top:6px; color:var(--text-muted); width:28px; height:28px; border-radius:6px; }
 .more:hover,.actions button:hover { background:var(--surface-subtle); }
-.actions { position:absolute; top:34px; right:9px; padding:5px; border-radius:8px; border:1px solid var(--line); background:var(--surface); box-shadow:0 6px 18px #15244420; }
+.actions { position:absolute; top:34px; right:9px; padding:5px; border-radius:8px; background:var(--surface); box-shadow:var(--shadow-float); }
 .actions button { display:block; border-radius:5px; height:30px; padding:0 12px; width:100%; text-align:left; font-size:13px; }
 .actions .divider { border-top:1px solid var(--line); border-radius:0; }
 .actions .danger { color:var(--danger); }

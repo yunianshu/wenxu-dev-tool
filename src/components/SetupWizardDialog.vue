@@ -7,17 +7,11 @@
     align-center
     append-to-body
     class="setup-wizard-dialog"
-    aria-label="首次使用配置引导"
-    @update:model-value="onVisibleChange"
+    aria-label="配置向导"
+    @update:model-value="emit('update:modelValue', $event)"
   >
     <template #header>
-      <div class="wizard-header">
-        <div class="wizard-title-row">
-          <h2 class="wizard-title">{{ stepMeta.title }}</h2>
-          <span class="wizard-step-badge">{{ step + 1 }} / {{ STEPS.length }}</span>
-        </div>
-        <p class="wizard-subtitle">{{ stepMeta.subtitle }}</p>
-      </div>
+      <h2 class="wizard-title">{{ stepMeta.title }}</h2>
     </template>
 
     <div class="wizard-steps-bar" role="tablist" aria-label="引导步骤">
@@ -39,26 +33,18 @@
       </button>
     </div>
 
-    <div class="wizard-body">
+    <div :key="stepMeta.id" class="wizard-body">
       <!-- Step 0: 欢迎与总览 -->
       <div v-if="step === 0" class="wizard-pane">
-        <p class="wizard-intro">
-          只需 1～2 分钟完成基础设置，就能直接开始使用。标注「可选」的功能平时不用可以跳过，之后可在「设置」中随时重新打开本引导。
-        </p>
         <ul class="wizard-overview-list">
-          <li v-for="item in status.items" :key="item.id" class="wizard-overview-item">
+          <li v-for="item in statusItems" :key="item.id" class="wizard-overview-item">
             <el-icon class="ov-icon" :class="{ 'is-done': item.done, 'is-warn': item.warning }">
               <CircleCheckFilled v-if="item.done && !item.warning" />
               <WarningFilled v-else-if="item.warning" />
               <InfoFilled v-else />
             </el-icon>
             <div class="ov-content">
-              <div class="ov-title-row">
-                <strong>{{ item.title }}</strong>
-                <span class="ov-tag" :class="{ optional: !item.required }">
-                  {{ item.required ? '推荐' : '可选' }}
-                </span>
-              </div>
+              <strong>{{ item.title }}</strong>
               <span class="ov-summary">{{ item.summary }}</span>
             </div>
           </li>
@@ -66,11 +52,11 @@
       </div>
 
       <!-- Step 1: Git 代码目录与个人身份 -->
-      <div v-else-if="step === 1" class="wizard-pane">
+      <div v-else-if="stepMeta.id === 'git'" class="wizard-pane">
         <div class="wizard-block">
           <div class="wizard-block-head">
             <strong>1. 代码根目录</strong>
-            <span class="wizard-hint">选择存放 Git 项目的父目录，保存后自动扫描仓库</span>
+            <span class="wizard-hint">保存后扫描所选目录</span>
           </div>
           <div class="wizard-inline-row">
             <el-input
@@ -178,7 +164,7 @@
               <el-icon style="margin-right: 4px"><User /></el-icon>读取本机 Git 身份
             </el-button>
           </div>
-          <p class="wizard-hint">用于从提交记录里识别「我自己的提交」，通常与 git config user.name / user.email 一致。</p>
+          <p class="wizard-hint">填写 Git 提交时使用的姓名和邮箱。</p>
           <div v-if="state.config.identities?.length" class="wizard-tags">
             <el-tag
               v-for="(id, i) in state.config.identities"
@@ -199,16 +185,11 @@
       </div>
 
       <!-- Step 2: 一键填报账号（可选） -->
-      <div v-else-if="step === 2" class="wizard-pane">
+      <div v-else-if="stepMeta.id === 'fill'" class="wizard-pane">
         <div class="wizard-block">
-          <div class="wizard-block-head">
-            <strong>选择你需要使用的工时平台</strong>
-            <span class="wizard-hint">只需填写你在用的平台，不用可跳过</span>
-          </div>
-          <el-radio-group v-model="fillChoice" class="wizard-platform-choice">
+          <el-radio-group v-model="fillChoice" class="wizard-platform-choice" aria-label="工时平台">
             <el-radio-button value="hanprint">汉印工时</el-radio-button>
             <el-radio-button value="zentao">禅道工时</el-radio-button>
-            <el-radio-button value="skip">暂不使用</el-radio-button>
           </el-radio-group>
         </div>
 
@@ -241,7 +222,6 @@
             <el-button :loading="hpTesting" :disabled="!canTestHp" @click="testHanprint">
               <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
             </el-button>
-            <el-button type="primary" plain :loading="saving" @click="saveCurrentConfig(true)">保存汉印配置</el-button>
             <span v-if="hpTestResult" class="wizard-test-msg" :class="hpTestResult.ok ? 'ok' : 'err'">
               {{ hpTestResult.ok ? '登录成功' : `登录失败：${hpTestResult.error}` }}
             </span>
@@ -270,20 +250,16 @@
             <el-button :loading="ztTesting" :disabled="!canTestZt" @click="testZentao">
               <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
             </el-button>
-            <el-button type="primary" plain :loading="saving" @click="saveCurrentConfig(true)">保存禅道配置</el-button>
             <span v-if="ztTestResult" class="wizard-test-msg" :class="ztTestResult.ok ? 'ok' : 'err'">
               {{ ztTestResult.ok ? '登录成功' : `登录失败：${ztTestResult.error}` }}
             </span>
           </div>
         </div>
 
-        <div v-else class="wizard-skip-note">
-          已选择暂不使用一键填报。后续如需启用，可随时在「设置」的工时填报分区填写账号。
-        </div>
       </div>
 
       <!-- Step 3: AI 服务（可选） -->
-      <div v-else-if="step === 3" class="wizard-pane">
+      <div v-else-if="stepMeta.id === 'ai'" class="wizard-pane">
         <div class="wizard-form">
           <div class="wizard-field">
             <label>服务商</label>
@@ -325,7 +301,6 @@
             <el-button :loading="aiTesting" :disabled="!canTestAi" @click="testAi">
               <el-icon style="margin-right: 4px"><Connection /></el-icon>测试连接
             </el-button>
-            <el-button type="primary" plain :loading="saving" @click="saveCurrentConfig(true)">保存 AI 配置</el-button>
             <span v-if="aiTestResult" class="wizard-test-msg" :class="aiTestResult.ok ? 'ok' : 'err'">
               {{ aiTestResult.ok ? `连接成功：${aiTestResult.reply}` : `连接失败：${aiTestResult.error}` }}
             </span>
@@ -335,15 +310,8 @@
 
       <!-- Step 4: 完成 -->
       <div v-else class="wizard-pane">
-        <div class="wizard-done-banner">
-          <el-icon class="done-icon"><CircleCheckFilled /></el-icon>
-          <div>
-            <strong>配置已就绪</strong>
-            <p>所有配置与凭据都保存在本机；后续可在「设置」中随时调整或重新打开本引导。</p>
-          </div>
-        </div>
         <ul class="wizard-overview-list">
-          <li v-for="item in status.items" :key="item.id" class="wizard-overview-item">
+          <li v-for="item in statusItems" :key="item.id" class="wizard-overview-item">
             <el-icon class="ov-icon" :class="{ 'is-done': item.done, 'is-warn': item.warning }">
               <CircleCheckFilled v-if="item.done && !item.warning" />
               <WarningFilled v-else-if="item.warning" />
@@ -360,7 +328,7 @@
 
     <template #footer>
       <div class="wizard-footer">
-        <el-button v-if="step === 0" text @click="dismissForever">稍后再说（不再自动弹出）</el-button>
+        <el-button v-if="step === 0" text @click="emit('update:modelValue', false)">取消</el-button>
         <el-button v-else @click="step -= 1">上一步</el-button>
 
         <div class="wizard-footer-right">
@@ -369,8 +337,8 @@
             {{ step === 0 ? '开始配置' : '保存并下一步' }}
           </el-button>
           <template v-else>
-            <el-button v-if="!state.projects.items.length" plain @click="finishAndGoProjects">前往新建项目</el-button>
-            <el-button type="primary" @click="finish">完成并开始使用</el-button>
+            <el-button v-if="hasSetting('projects') && !state.projects.items.length" plain @click="finishAndGoProjects">前往新建项目</el-button>
+            <el-button type="primary" @click="finish">完成</el-button>
           </template>
         </div>
       </div>
@@ -381,7 +349,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { state } from '../store'
+import { state, hasSetting } from '../store'
 import { toPlain } from '../utils/ipc'
 import { buildSetupStatus } from '../utils/setup-status'
 import { secretInputs, secretPayload, markSecretsSaved } from '../utils/config-secrets'
@@ -390,20 +358,18 @@ import { useRepoDiscovery } from '../composables/useRepoDiscovery'
 import { useWizardFillSetup } from '../composables/useWizardFillSetup'
 import { useWizardAiSetup } from '../composables/useWizardAiSetup'
 
-const WIZARD_DISMISS_KEY = 'personnel-plm-setup-wizard-dismissed'
-
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue', 'navigate', 'completed'])
 
-const STEPS = [
-  { id: 'welcome', label: '概览', title: '欢迎使用 Personnel PLM', subtitle: '按步骤完成基础配置，之后无需再逐个翻找设置项。' },
-  { id: 'git', label: 'Git', title: '设置 Git 目录与身份', subtitle: '添加存放代码的文件夹，并确认你本人的提交身份。' },
-  { id: 'fill', label: '填报', title: '配置一键填报账号（可选）', subtitle: '按需填写汉印或禅道工时账号，不需要可跳过。' },
-  { id: 'ai', label: 'AI', title: '配置 AI 服务（可选）', subtitle: '用于 AI 部署助手等智能能力，不需要可跳过。' },
-  { id: 'done', label: '完成', title: '一切准备就绪', subtitle: '检查以下状态，随时可以开始使用。' },
-]
+const STEPS = computed(() => [
+  { id: 'welcome', label: '概览', title: '配置向导' },
+  { id: 'git', label: 'Git', title: 'Git 目录与身份' },
+  { id: 'fill', label: '填报', title: '工时填报账号' },
+  { id: 'ai', label: 'AI', title: 'AI 服务' },
+  { id: 'done', label: '完成', title: '配置结果' },
+].filter(item => hasSetting(item.id)))
 
 const step = ref(0)
 const saving = ref(false)
@@ -422,8 +388,8 @@ const { AI_PRESETS, provider, apiKeyInput, modelOptions, loadingModels, aiTestin
 
 const fillChoice = ref('hanprint')
 
-const status = computed(() => buildSetupStatus(state))
-const stepMeta = computed(() => STEPS[step.value] || STEPS[0])
+const statusItems = computed(() => buildSetupStatus(state).items.filter(item => hasSetting(item.id)))
+const stepMeta = computed(() => STEPS.value[step.value] || STEPS.value[0])
 
 watch(() => props.modelValue, (open) => {
   if (!open) {
@@ -439,23 +405,7 @@ watch(() => props.modelValue, (open) => {
   else fillChoice.value = 'hanprint'
 })
 
-function onVisibleChange(val) {
-  if (!val) markWizardDone()
-  emit('update:modelValue', val)
-}
-
-function markWizardDone() {
-  try { window.localStorage?.setItem(WIZARD_DISMISS_KEY, '1') } catch { /* 忽略本地存储异常 */ }
-}
-
-function dismissForever() {
-  markWizardDone()
-  emit('update:modelValue', false)
-  ElMessage.info('已关闭引导，之后可在「设置」中随时重新打开')
-}
-
 function finish() {
-  markWizardDone()
   emit('update:modelValue', false)
   emit('completed')
 }
@@ -466,7 +416,7 @@ function finishAndGoProjects() {
 }
 
 function nextStep() {
-  if (step.value < STEPS.length - 1) step.value += 1
+  if (step.value < STEPS.value.length - 1) step.value += 1
 }
 
 async function handleNext() {
@@ -474,11 +424,11 @@ async function handleNext() {
     nextStep()
     return
   }
-  const ok = await saveCurrentConfig(false)
+  const ok = await saveCurrentConfig()
   if (ok) nextStep()
 }
 
-async function saveCurrentConfig(showToast) {
+async function saveCurrentConfig() {
   saving.value = true
   try {
     // 三类密钥的明文处理与保存后回写见 utils/config-secrets.js（与设置页共用）
@@ -491,7 +441,6 @@ async function saveCurrentConfig(showToast) {
       const { profiles, activeProfileId, ...active } = toPlain(state.config.ai)
       state.config.ai.profiles = profiles.map((p) => (p.id === activeProfileId ? active : p))
     }
-    if (showToast) ElMessage.success('配置已保存')
     return true
   } catch (e) {
     ElMessage.error(`配置保存失败：${e?.message || e}`)
@@ -504,17 +453,7 @@ async function saveCurrentConfig(showToast) {
 </script>
 
 <style scoped>
-.wizard-header { display: flex; flex-direction: column; gap: 4px; padding-right: 24px; }
-.wizard-title-row { display: flex; align-items: center; gap: 10px; }
 .wizard-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--brand-text); }
-.wizard-step-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--el-fill-color);
-  color: var(--text-muted);
-}
-.wizard-subtitle { margin: 0; font-size: 13px; color: var(--text-muted); }
 
 .wizard-steps-bar {
   display: flex;
@@ -530,7 +469,7 @@ async function saveCurrentConfig(showToast) {
   justify-content: center;
   gap: 6px;
   padding: 7px 6px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text-muted);
@@ -540,34 +479,14 @@ async function saveCurrentConfig(showToast) {
 }
 .wizard-step-dot:hover { background: var(--el-fill-color-lighter); }
 .wizard-step-dot.is-active {
-  background: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 10%, transparent);
-  border-color: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 32%, transparent);
-  color: var(--brand-accent, var(--el-color-primary));
-  font-weight: 600;
+  color: var(--accent-strong);
+  font-weight: 650;
 }
 .wizard-step-dot.is-done { color: var(--success, #2d7a47); }
-.dot-num {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  background: var(--el-fill-color);
-}
-.wizard-step-dot.is-active .dot-num {
-  background: var(--brand-accent, var(--el-color-primary));
-  color: #fff;
-}
-.wizard-step-dot.is-done .dot-num {
-  background: color-mix(in srgb, var(--success, #2d7a47) 14%, transparent);
-  color: var(--success, #2d7a47);
-}
+.dot-num { display: inline-flex; align-items: center; justify-content: center; min-width: 14px; }
 
-.wizard-body { min-height: 250px; }
+.wizard-body { max-height: 58vh; overflow-y: auto; }
 .wizard-pane { display: flex; flex-direction: column; gap: 16px; }
-.wizard-intro { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
 
 .wizard-overview-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .wizard-overview-item {
@@ -575,24 +494,14 @@ async function saveCurrentConfig(showToast) {
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 8px;
 }
 .ov-icon { margin-top: 2px; font-size: 17px; color: var(--text-muted); }
 .ov-icon.is-done { color: var(--success, #2d7a47); }
 .ov-icon.is-warn { color: var(--warning, #d9822b); }
 .ov-content { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ov-title-row { display: flex; align-items: center; gap: 8px; }
 .ov-content strong { font-size: 13px; color: var(--brand-text); }
-.ov-tag {
-  font-size: 11px;
-  line-height: 17px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--brand-accent, var(--el-color-primary)) 12%, transparent);
-  color: var(--brand-accent, var(--el-color-primary));
-}
-.ov-tag.optional { background: var(--el-fill-color); color: var(--text-muted); }
 .ov-summary { font-size: 12px; color: var(--text-muted); }
 
 .wizard-block { display: flex; flex-direction: column; gap: 8px; }
@@ -601,10 +510,8 @@ async function saveCurrentConfig(showToast) {
 .wizard-hint { margin: 0; font-size: 12px; color: var(--text-muted); }
 .wizard-inline-row { display: flex; align-items: center; gap: 8px; }
 .wizard-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.wizard-empty-tip, .wizard-skip-note {
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--el-fill-color-lighter);
+.wizard-empty-tip {
+  padding: 12px 0;
   color: var(--text-muted);
   font-size: 12.5px;
 }
@@ -625,7 +532,7 @@ async function saveCurrentConfig(showToast) {
   max-width: 260px;
 }
 .wizard-discover-panel {
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 8px;
   overflow: hidden;
   margin-top: 4px;
@@ -681,18 +588,6 @@ async function saveCurrentConfig(showToast) {
 .wizard-test-msg { font-size: 12px; }
 .wizard-test-msg.ok { color: var(--success, #2d7a47); }
 .wizard-test-msg.err { color: var(--el-color-danger); }
-
-.wizard-done-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--success, #2d7a47) 10%, transparent);
-}
-.done-icon { font-size: 24px; color: var(--success, #2d7a47); margin-top: 2px; }
-.wizard-done-banner strong { font-size: 14px; color: var(--brand-text); }
-.wizard-done-banner p { margin: 4px 0 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
 
 .wizard-footer { display: flex; align-items: center; justify-content: space-between; width: 100%; }
 .wizard-footer-right { display: flex; align-items: center; gap: 8px; }

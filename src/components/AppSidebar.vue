@@ -1,48 +1,45 @@
 <template>
   <aside class="app-sidebar">
-    <div class="brand-block">
-      <div class="brand-text" :aria-hidden="collapsed">
-        <div class="brand-subtitle">工作空间</div>
-      </div>
-      <!-- 图标与文字保持同一组节点，动画期间不切换菜单的 DOM 分支。 -->
-      <button
-        class="sidebar-toggle"
-        type="button"
-        :title="collapsed ? '展开侧栏' : '收起侧栏'"
-        :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
-        :aria-expanded="!collapsed"
-        @click="$emit('toggle-collapse')"
-      >
-        <el-icon><Expand v-if="collapsed" /><Fold v-else /></el-icon>
-      </button>
+    <div class="brand-block" data-tauri-drag-region>
+      <img :src="APP_ICON_URI" class="brand-mark" alt="" />
+      <strong class="brand-text" :aria-hidden="collapsed">Personnel PLM</strong>
     </div>
 
     <!-- 宽度和文字过渡统一由外壳控制；关闭组件自带折叠，避免标题被卸载。 -->
-    <el-menu
+    <el-menu v-if="modelValue"
       :default-active="modelValue"
       :collapse-transition="false"
       class="app-menu"
       @select="$emit('update:modelValue', $event)"
     >
-      <el-menu-item-group v-for="group in groups" :key="group.id" :class="{ 'workspace-nav-group': group.id === 'workspace' }">
+      <el-menu-item-group v-for="group in groups" :key="group.id" :class="{ 'system-nav-group': group.id === 'system' }">
         <template #title><span class="sidebar-group-label" :aria-hidden="collapsed">{{ group.label }}</span></template>
-        <el-tooltip v-for="item in group.items" :key="item.id" :content="taskRunning(item) ? `${item.label}（任务进行中）` : item.label" :disabled="!collapsed" :trigger="['hover', 'focus']" :trigger-keys="[]" placement="right" :show-after="240" :hide-after="0">
-          <el-menu-item :index="item.id" :aria-label="taskRunning(item) ? `${item.label}（任务进行中）` : item.label" :tabindex="modelValue === item.id ? 0 : -1" @keydown="onItemKeydown">
+        <el-tooltip v-for="item in group.items" :key="item.id" :content="pluginBusy(item.id) ? `${item.label}（任务进行中）` : item.label" :disabled="!collapsed" :trigger="['hover', 'focus']" :trigger-keys="[]" placement="right" :show-after="240" :hide-after="0">
+          <el-menu-item :index="item.id" :aria-label="pluginBusy(item.id) ? `${item.label}（任务进行中）` : item.label" :tabindex="modelValue === item.id ? 0 : -1" @keydown="onItemKeydown">
             <!-- 有后台任务时图标换成转圈：收起侧栏后只剩图标，任务状态仍然看得见 -->
-            <el-icon class="nav-ico" :class="{ 'is-loading': taskRunning(item) }">
-              <component :is="taskRunning(item) ? 'Loading' : item.icon" />
+            <el-icon class="nav-ico" :class="{ 'is-loading': pluginBusy(item.id) }">
+              <component :is="pluginBusy(item.id) ? 'Loading' : item.icon" />
             </el-icon>
             <span class="sidebar-item-label" :aria-hidden="collapsed">{{ item.label }}</span>
           </el-menu-item>
         </el-tooltip>
       </el-menu-item-group>
     </el-menu>
+    <footer v-if="modelValue" class="app-statusbar">
+      <slot />
+      <button class="sidebar-toggle" type="button" :title="collapsed ? '展开侧栏' : '收起侧栏'"
+        :aria-label="collapsed ? '展开侧栏' : '收起侧栏'" :aria-expanded="!collapsed" @click="$emit('toggle-collapse')">
+        <el-icon><Expand v-if="collapsed" /><Fold v-else /></el-icon>
+      </button>
+    </footer>
   </aside>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { state } from '../store'
+import { hasPlugin, pluginBusy } from '../store'
+import { pluginGroups } from '../utils/workspace'
+import { APP_ICON_URI } from './settings/appIconData'
 
 defineProps({
   modelValue: { type: String, required: true },
@@ -51,25 +48,15 @@ defineProps({
 })
 defineEmits(['update:modelValue', 'toggle-collapse'])
 
-/** 菜单项对应的后台任务（如确认后的请假提交）：进行中时菜单图标转圈，切到别的页面也看得到 */
-const backgroundTasks = { leave: computed(() => state.leave.running || state.leave.submitting) }
-const taskRunning = item => backgroundTasks[item.id]?.value === true
-const groups = [
-  { id: 'workspace', label: '', items: [
-    { id: 'dashboard', label: '工作台', icon: 'House' },
-    { id: 'projects', label: '项目', icon: 'FolderOpened' },
-    { id: 'navigation', label: '快捷导航', icon: 'Compass' },
-  ] },
-  { id: 'capabilities', label: '项目能力', items: [
-    { id: 'terminal', label: '终端工作台', icon: 'Monitor' },
-    { id: 'fillreport', label: '一键填报', icon: 'Timer' },
-    { id: 'leave', label: '一键请假', icon: 'Calendar' },
-    { id: 'deploy', label: '部署', icon: 'Promotion' },
-  ] },
-  { id: 'system', label: '系统', items: [
+const groups = computed(() => [
+  ...pluginGroups.map(group => ({
+    ...group, items: group.items.filter(item => hasPlugin(item.id)),
+  })).filter(group => group.items.length),
+  { id: 'system', label: '', items: [
+    { id: 'plugins', label: '插件中心', icon: 'Grid' },
     { id: 'settings', label: '设置', icon: 'Setting' },
   ] },
-]
+])
 
 function onItemKeydown(event) {
   if (!['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return

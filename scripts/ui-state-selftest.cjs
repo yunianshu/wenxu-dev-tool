@@ -159,9 +159,9 @@ async function main() {
     // 记住上次选中的项目：偏好里的 ID 还在列表里就按它恢复，已删除才回落第一个
     const savedSelections = []
     api.uiPrefsSave = async (payload) => { savedSelections.push(payload); return { ok: true, prefs: payload } }
-    api.uiPrefsLoad = async () => ({ lastProjectId: 'B' })
+    api.uiPrefsLoad = async () => assert.fail('应用已恢复偏好，加载项目无需重复读盘')
     state.projects.currentId = ''
-    state.ui.lastProjectId = ''
+    state.ui.lastProjectId = 'B'
     await projectApi.loadProjects()
     assert.equal(state.projects.currentId, 'B', '启动时应恢复上次选中的项目')
     assert.equal(savedSelections.length, 0, '选中未变化不应重复落盘')

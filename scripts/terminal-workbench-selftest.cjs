@@ -436,6 +436,57 @@ async function main() {
     }
   }
 
+  // 所有拼图都应铺满可用区域，分隔条只出现在两个不同窗格的接缝上。
+  const { terminalLayout: arrange, layoutOptions, terminalDividers, fitShares, MAX_PANES } = await import('../src/utils/terminal-layout.js')
+  assert.strictEqual(MAX_PANES, ptyService.MAX_SESSIONS)
+  let checked = 0
+  for (let count = 1; count <= MAX_PANES; count += 1) {
+    const options = count === 1 ? [{ value: 'auto' }] : layoutOptions(count)
+    for (const { value, blocks } of options) {
+      const name = `${count} 格 ${value}`
+      const layout = arrange(count, value)
+      const { columns, rows, cells } = layout
+      assert.strictEqual(cells.length, count, name)
+      if (value !== 'auto') {
+        assert.strictEqual(blocks.length, count, name)
+        assert(blocks.every(b => b.width > 0 && b.height > 0), name)
+      }
+      for (const shares of [columns, rows]) {
+        assert(shares.every(n => n > 0), name)
+        assert(Math.abs(shares.reduce((a, b) => a + b, 0) - 1) < 1e-8, name)
+      }
+      const grid = rows.map(() => columns.map(() => -1))
+      cells.forEach(({ x, y, w, h }, id) => {
+        assert(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= columns.length && y + h <= rows.length, name)
+        for (let r = y; r < y + h; r += 1) {
+          for (let c = x; c < x + w; c += 1) {
+            assert.strictEqual(grid[r][c], -1, name)
+            grid[r][c] = id
+          }
+        }
+      })
+      const seams = new Set()
+      grid.forEach((line, r) => line.forEach((id, c) => {
+        assert.notStrictEqual(id, -1, name)
+        if (c && line[c - 1] !== id) seams.add(`v${c}:${r}`)
+        if (r && grid[r - 1][c] !== id) seams.add(`h${r}:${c}`)
+      }))
+      for (const { axis, index, from, to } of terminalDividers(layout)) {
+        for (let n = from; n < to; n += 1) assert(seams.delete(`${axis}${index + 1}:${n}`), name)
+      }
+      assert.strictEqual(seams.size, 0, name)
+      assert(terminalLayout.save({ gridMode: value, columnWidths: columns, rowHeights: rows }).ok, name)
+      const saved = terminalLayout.load()
+      assert.strictEqual(saved.gridMode, value, name)
+      assert.strictEqual(saved.columnWidths.length, columns.length, name)
+      assert.strictEqual(saved.rowHeights.length, rows.length, name)
+      checked += 1
+    }
+  }
+  assert.deepStrictEqual(fitShares([1, 0], [0.6, 0.4]), [0.6, 0.4])
+  assert.deepStrictEqual(fitShares([0.125, 0.375], [0.5, 0.5]), [0.25, 0.75])
+  check('拼图覆盖完整，分隔条只落在接缝，布局可保存并读回', checked > 0, `${checked} 种组合`)
+
   // ─── 5. 布局持久化 ───
   const saveRes = terminalLayout.save({
     gridMode: '2x2',

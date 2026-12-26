@@ -10,8 +10,7 @@
     <div class="ai-deploy">
       <el-alert type="info" :closable="false">
         <template #title>
-          新项目接入：体检 → 根据构建与启动代码生成部署文件 → 静态校验 → 预览并写入 → 套用配置 → 发布。
-          静态校验不代表已经构建成功或真实运行；发布时仍需验证构建与服务健康。覆盖部署文件前自动备份原文件。
+          体检后可预览部署文件，写入前自动备份。静态校验通过后，发布时仍需验证构建和服务健康。
         </template>
       </el-alert>
 
@@ -41,7 +40,7 @@
               {{ local.exists === true ? '目录可读' : '目录不可用' }}
             </el-tag>
           </div></template>
-          <el-descriptions :column="2" size="small" border>
+          <el-descriptions :column="2" size="small">
             <el-descriptions-item label="项目目录">
               <span class="mono">{{ result.local.root || '（未配置）' }}</span>
             </el-descriptions-item>
@@ -97,7 +96,7 @@
             </el-tag>
           </div></template>
           <template v-if="result.remote.ok">
-            <el-descriptions :column="2" size="small" border>
+            <el-descriptions :column="2" size="small">
               <el-descriptions-item label="服务器">
                 <span class="mono">{{ result.remote.os }} · {{ result.remote.user }}</span>
               </el-descriptions-item>
@@ -154,7 +153,7 @@
           <template #header><div class="card-header"><span>② 已有部署校验</span>
             <el-tag size="small" :type="existingTag.type" effect="plain">{{ existingTag.text }}</el-tag>
           </div></template>
-          <el-descriptions :column="1" size="small" border>
+          <el-descriptions :column="1" size="small">
             <el-descriptions-item label="判定依据">
               <ul class="plain-list">
                 <li v-for="(e, i) in result.plan.existing.evidence || []" :key="i">{{ e }}</li>
@@ -192,7 +191,7 @@
               </ul>
             </template>
           </el-alert>
-          <el-descriptions :column="2" size="small" border>
+          <el-descriptions :column="2" size="small">
             <el-descriptions-item label="方案结论" :span="2">{{ result.plan.summary }}</el-descriptions-item>
             <el-descriptions-item label="部署形态">
               <el-tag size="small" :type="result.plan.deployMode === 'script' ? 'warning' : 'primary'" effect="plain">
@@ -698,7 +697,7 @@ async function apply() {
 .ops .spacer { flex: 1; }
 .warn-text { color: var(--el-color-warning); font-size: 12px; }
 .ai-warn { font-size: 12px; color: var(--el-color-warning); }
-.sec { border: 1px solid var(--el-border-color-lighter); }
+.sec { border: 0; }
 .block-title { margin: 12px 0 8px; font-size: 12px; font-weight: 600; color: var(--brand-text-sub); }
 .tag { margin: 0 8px 4px 0; }
 .dim { color: var(--brand-text-sub); font-size: 12px; }
@@ -706,5 +705,5 @@ async function apply() {
 .mt8 { margin-top: 8px; }
 .mb8 { margin-bottom: 8px; }
 .plain-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.8; }
-.file-preview { max-height: 60vh; overflow: auto; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; font-size: 12px; }
+.file-preview { max-height: 60vh; overflow: auto; color: var(--brand-text); padding: 12px 0; font-size: 12px; }
 </style>

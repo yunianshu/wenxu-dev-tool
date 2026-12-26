@@ -93,7 +93,7 @@ function submit() {
 </script>
 
 <style>
-.project-editor-dialog { max-width: calc(100vw - 32px); padding: 24px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--brand-text); }
+.project-editor-dialog { max-width: calc(100vw - 32px); padding: 24px; border: 0; border-radius: 8px; background: var(--surface); color: var(--brand-text); }
 .project-editor-dialog .el-dialog__header { margin: 0; padding: 0 32px 20px 0; }
 .project-editor-dialog .el-dialog__title { color: var(--brand-text); font-size: 18px; font-weight: 600; }
 .project-editor-dialog .el-dialog__headerbtn { top: 16px; right: 16px; width: 32px; height: 32px; }

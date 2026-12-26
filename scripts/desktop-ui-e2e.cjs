@@ -59,6 +59,9 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
   }
   const skills = ['daily-report', 'git-commit', 'project-diagrams', 'project-packager', 'repo-cleanup', 'sample-linked-skill'].map((name, index) => ({ name, description: ['按 Git 提交生成工作日报', '检查差异并生成规范提交', '依据仓库维护技术图表', '构建与校验发布产物', '清理证据明确的可再生文件', '链接目标不可用'][index], enabled: index < 3, hasSkillMd: index !== 5, linkBroken: index === 5, linkTarget: index === 5 ? 'D:/missing-skill' : '', dir: 'D:/skills/' + name }))
   const platforms = ['Claude Code', 'Codex', 'Kimi CLI', 'ZCode'].map((name, index) => ({ id: ['claude', 'codex', 'kimi', 'zcode'][index], name, installed: true, dir: 'D:/extensions/' + name, pluginsSupported: index !== 2, pluginNote: '该平台暂不支持插件', skills: structuredClone(skills), plugins: [{ id: 'workspace', name: 'Workspace tools', enabled: true, version: '1.0.0', installPath: 'D:/plugins/workspace' }] }))
+  const manualTasks = ['项目例会', '资料整理', '需求评审', '流程优化', '客户沟通'].map((taskName, index) => ({
+    taskKey: 't' + index, taskId: String(index + 10), taskName, typeName: '日常', projectName: index < 2 ? '团队事务' : '项目协作',
+  }))
   const api = {
     knowledgeList: () => ({ ok: true, records: readKnowledge(), directory: 'D:/isolated-ui-fixture/knowledge', warnings: [] }),
     knowledgeSave: saveKnowledge,
@@ -111,7 +114,12 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
     },
     deployRollback: () => ({ ok: false, record: { status: 'failed', message: '隔离回滚健康检查失败，已恢复原服务' } }),
     configLoad: () => config, configSave: value => Object.assign(config, value),
-    uiPrefsLoad: prefs, uiPrefsSave: value => { localStorage.setItem('ui-test-prefs', JSON.stringify(value)); return { ok: true, prefs: value } },
+    uiPrefsLoad: prefs,
+    uiPrefsSave: value => {
+      if (window.__failPrefsSave) return { ok: false }
+      localStorage.setItem('ui-test-prefs', JSON.stringify(value))
+      return { ok: true, prefs: value }
+    },
     getIdentity: () => config.identities[0], winIsFullScreen: () => false, winIsMaximized: () => false,
     appUiReady: () => {}, harnessUpdateStatus: () => ({}), reposSnapshot: () => repos, warmup: () => repos,
     collectCommits: () => projects.slice(0, 3).flatMap((p, index) => Array.from({ length: 4 - index }, (_, n) => ({ hash: `b${index}d${n}9ea`, subject: ['优化项目工作区布局', '完善界面主题与交互状态', '修复报告范围显示', '更新开发文档'][n], message: '改进桌面工作区', author: '开发者', email: 'developer@example.invalid', date: new Date().toISOString(), repo: p.localPath, shortName: p.name }))),
@@ -124,7 +132,7 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
       if (projectId !== 'project-0' || targetId !== 'test') throw new Error('清空范围错误')
       deployments = deployments.filter(row => row.projectId !== projectId || (row.targetId && row.targetId !== targetId))
     },
-    deployServersList: () => [{ id: 'server-test', name: '测试服务器', host: '192.0.2.10', port: 22, username: 'deploy', authType: 'password', secretConfigured: true }],
+    deployServersList: () => [{ id: 'server-test', name: '测试服务器', host: '192.0.2.10', port: 22, username: 'deploy', authType: 'password', secretConfigured: true, projects: projects.slice(0, 1).map(({ id, name }) => ({ id, name })) }],
     deployDetectVersion: () => ({ version: '1.4.98', source: 'package.json' }), deployReleases: () => ({ ok: true, current: '1.4.97', releases: ['1.4.97', '1.4.96'] }),
     debugStatus: () => ({ hasStartBat: true, running: false }), fillBindings: () => ({ [projects[0].id]: { taskId: 1042, taskName: '工作区界面优化' } }),
     fillLog: scope => ({ ok: true, entries: scope?.projectId ? [{
@@ -132,7 +140,19 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
       projects: [{ projectId: 'project-0', taskId: 1042, hours: 2.5, verified: true }, { projectId: 'project-1', taskId: 1043, hours: 4.5 }],
     }] : [] }),
     fillFirstCard: date => ({ ok: true, date, firstCard: '08:31', startTime: '08:30' }),
+    leaveRecords: () => ({ ok: true, records: [] }),
+    leaveRestore: () => ({ ok: true }),
+    navigationLoad: () => ({ ranked: [], folders: [], columns: [], browsers: [], layout: {}, topSites: {} }),
+    fillSubmit: payload => {
+      if (!payload.dryRun) throw new Error('界面验收只允许预览')
+      const json = payload.hp.allocations.map(({ taskKey, percent }) => {
+        const task = manualTasks.find(row => row.taskKey === taskKey)
+        return { TaskName: task.taskName, ProjectName: task.projectName, Percent: percent }
+      })
+      return { ok: true, results: [], hp: { json } }
+    },
     fillPlan: payload => {
+      if (payload.manual) return { ok: true, manual: true, date: payload.date, hpScope: 'developer', hpTaskOptions: manualTasks, hpExisting: [] }
       const selectedIds = payload.selectedIds || [projects[0].id, projects[1].id]
       const dayProjects = projects.slice(0, 3).map((project, index) => ({ projectId: project.id, projectName: project.name, selected: selectedIds.includes(project.id), taskId: index < 2 ? 1042 + index : null, taskName: ['工作区界面优化', '文档规范更新'][index] || '', commitCount: 4 - index, hours: index === 0 ? 5 : 3, work: '完成工作区布局、主题与交互状态调整。\n保留现有业务流程，验证窗口适配。' }))
       const planned = dayProjects.filter(project => project.selected)
@@ -142,10 +162,15 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
     repoInfo: repo => ({ branch: 'main', remote: 'https://example.invalid/team/' + repo.split('/').pop(), lastCommit: '完善项目工作区' }),
     extensionsList: () => ({ platforms }), extensionsReadSkill: (id, name) => ({ ok: true, hasSkillMd: true, content: '# ' + name + '\n\n这是用于隔离界面验证的本地技能内容。' }),
     harnessStatus: () => ({ status: 'stopped', installed: false }),
-    terminalShellOptions: () => ({ options: [{ id: 'powershell', name: 'PowerShell', label: 'PowerShell' }] }),
-    terminalLayoutGet: () => ({ layout: { gridMode: '2x2', columnWidths: [0.5, 0.5], rowHeights: [0.5, 0.5], panes: projects.slice(0, 2).map((p, index) => ({ paneId: 'test-pane-' + index, projectId: p.id, shellId: 'powershell' })) } }),
-    terminalLayoutSave: () => ({ ok: true }), terminalList: () => window.__overviewFailTerminal ? { ok: false, error: '隔离终端读取失败', sessions: [] } : { ok: true, sessions: [...terminalSessions.values()] },
-    terminalCreate: payload => { const session = { ...payload, id: payload.paneId || 'test-session', cwd: payload.cwd, shell: 'PowerShell', shellName: 'PowerShell' }; terminalSessions.set(session.id, session); setTimeout(() => { for (const fn of events.get('onTerminalData') || []) fn({ id: session.id, sessionId: session.id, data: '\x1b[32m✓\x1b[0m 项目工作区已就绪\r\nPS ' + payload.cwd + '> ' }) }, 100); return { ok: true, session, replay: '' } },
+    terminalShellOptions: () => ({ options: [{ id: 'windows-powershell', label: 'Windows PowerShell 5.1' }, { id: 'cmd', label: 'cmd' }] }),
+    terminalLayoutGet: () => ({ layout: JSON.parse(localStorage.getItem('ui-test-terminal-layout') || 'null') || {
+      gridMode: 'auto', columnWidths: [0.5, 0.5], rowHeights: [0.5, 0.5],
+      panes: projects.slice(0, 2).map((p, index) => ({ paneId: 'test-pane-' + index, projectId: p.id, shellId: 'windows-powershell' })),
+    } }),
+    terminalLayoutSave: layout => { localStorage.setItem('ui-test-terminal-layout', JSON.stringify(layout)); return { ok: true } },
+    terminalClose: id => ({ ok: terminalSessions.delete(id) }),
+    terminalList: () => window.__overviewFailTerminal ? { ok: false, error: '隔离终端读取失败', sessions: [] } : { ok: true, sessions: [...terminalSessions.values()] },
+    terminalCreate: payload => { const session = { ...payload, id: payload.paneId || 'test-session', cwd: payload.cwd, shell: 'PowerShell', shellLabel: 'Windows PowerShell 5.1' }; terminalSessions.set(session.id, session); setTimeout(() => { for (const fn of events.get('onTerminalData') || []) fn({ id: session.id, sessionId: session.id, data: '\x1b[32m✓\x1b[0m 项目工作区已就绪\r\nPS ' + payload.cwd + '> ' }) }, 100); return { ok: true, session, replay: '' } },
     terminalAttach: id => ({ ok: true, session: terminalSessions.get(id), replay: 'PS D:/Projects> ' }), terminalResize: () => ({ ok: true }),
     aiModels: () => ({ ok: true, models: ['team-model'] }),
     openPath: () => ({ ok: true }), copyText: () => ({ ok: true }), saveReport: () => ({ ok: true, saved: true, filePath: 'D:/isolated-ui-fixture/export.md' }),
@@ -387,6 +412,110 @@ async function verifyWorkReview(page, navigate) {
   await navigate('工作台')
 }
 
+async function verifyTerminalCollage(page, navigate, capture, projects) {
+  const panes = page.locator('.terminal-grid .term-pane')
+  const options = page.locator('.terminal-layout-control .el-radio-button')
+  // 等指针、按键事件及随后的 Vue 布局写入完成，再测量真实几何。
+  const boxes = () => panes.evaluateAll(async list => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return list.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return { id: el.dataset.paneId, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+    })
+  })
+  const choose = async value => {
+    await options.filter({ has: page.locator('input[value="' + value + '"]') }).click()
+    await page.waitForFunction(mode => document.querySelector('.terminal-layout-control input:checked')?.value === mode, value)
+  }
+  const add = async index => {
+    await page.locator('.terminal-add-button').click()
+    await page.getByRole('menuitem').filter({ hasText: projects[index].name }).click()
+    await panes.nth(index).waitFor()
+    await page.waitForFunction(count => document.querySelectorAll('.terminal-grid .xterm').length === count, index + 1)
+  }
+  const drag = async (handle, dx, dy) => {
+    const r = await handle.boundingBox()
+    const x = r.x + r.width / 2, y = r.y + r.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 8 })
+    await page.mouse.up()
+  }
+  const grid = await page.locator('.terminal-grid').boundingBox()
+  const pair = await boxes()
+  assert.equal(pair.length, 2)
+  assert.equal(pair[0].height, grid.height, '恢复两个窗格时不留半屏空格')
+  await choose('2x1')
+  assert.equal((await boxes())[0].width, grid.width)
+  await choose('auto')
+  await add(2)
+  let [large, upper, lower] = await boxes()
+  assert.equal(large.height, grid.height)
+  assert.equal(upper.x, lower.x)
+  assert(upper.y < lower.y)
+  await capture('terminal', 'dark', 1080, 700)
+  const split = page.locator('.term-splitter--h')
+  assert.equal(Math.round((await split.boundingBox()).x), upper.x, '局部分隔条不得横穿大窗格')
+  await drag(split, 0, 44)
+  const resized = await boxes()
+  assert.deepEqual(resized[0], large)
+  assert(resized[1].height > upper.height + 35)
+  await split.press('ArrowUp')
+  assert((await boxes())[1].height < resized[1].height)
+  await split.dblclick()
+  assert(Math.abs((await boxes())[1].height - upper.height) <= 1)
+  const sessions = () => page.evaluate(async () => {
+    const { sessions } = await window.gitReport.terminalList()
+    return sessions.map(s => [s.paneId, s.id, s.projectId].join('|')).sort()
+  })
+  const created = () => page.evaluate(() => window.__uiCalls.filter(call => call === 'terminalCreate').length)
+  const count = await created()
+  const before = await sessions()
+  assert.equal(new Set(before).size, 3)
+  const title = panes.first().locator('.term-pane-title')
+  await drag(title, upper.x - large.x, 0)
+  assert.deepEqual((await boxes()).map(p => p.id), [upper.id, large.id, lower.id], '拖动窗格标题交换位置')
+  await panes.nth(1).locator('.term-pane-title').press('ArrowDown')
+  assert.deepEqual((await boxes()).map(p => p.id), [upper.id, lower.id, large.id], '方向键交换相邻位置')
+  for (const mode of ['right', 'top', 'bottom', 'left', '1x2', '2x1', 'auto']) {
+    await choose(mode)
+    assert.deepEqual(await sessions(), before, '换位和切换模板保留会话')
+  }
+  assert.equal(await created(), count, '换位不能重建终端')
+  await add(3)
+  await choose('2x2')
+  await capture('terminal-four', 'dark', 1080, 700)
+  await add(4)
+  await choose('left')
+  await drag(page.locator('.term-splitter--v').first(), 48, 0)
+  await page.waitForFunction(() => {
+    const layout = JSON.parse(localStorage.getItem('ui-test-terminal-layout') || '{}')
+    return layout.gridMode === 'left' && layout.panes?.length === 5 && layout.columnWidths?.[0] > .47
+  })
+  const five = await boxes()
+  assert(await panes.evaluateAll(list => list.every(pane => {
+    const head = pane.querySelector('.term-pane-head')
+    return head.scrollWidth <= head.clientWidth && head.querySelector('.term-pane-title').clientWidth >= 55
+  })), '窄窗格显示标题和所有操作按钮')
+  await capture('terminal-five', 'dark', 1080, 700)
+  await navigate('插件中心')
+  await navigate('终端工作台')
+  await panes.nth(4).waitFor()
+  assert.deepEqual(await boxes(), five, '切页保留拼图与比例')
+  await page.reload()
+  await page.locator('.projects-page').waitFor()
+  await navigate('终端工作台')
+  await panes.nth(4).waitFor()
+  assert.deepEqual(await boxes(), five, '重载恢复窗格身份、顺序与比例')
+  await panes.nth(4).locator('.term-shell').click()
+  await page.getByRole('menuitem', { name: 'cmd', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await panes.nth(4).getByTitle('关闭这个窗格').click()
+  await page.waitForFunction(() => document.querySelectorAll('.term-pane').length === 4)
+  assert.equal((await boxes())[0].height, grid.height)
+  console.log('通过：终端拼图按数量铺满、分隔条拖动与还原、标题换位、会话保持、切页及重启恢复。')
+}
+
 async function main() {
   fs.mkdirSync(OUTPUT, { recursive: true })
   const factory = await import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(ROOT, 'src/components/deploy/deploy-form.js'), 'utf8')).toString('base64'))
@@ -468,7 +597,7 @@ async function main() {
     page.on('console', message => { if ((message.type() === 'error' && !message.text().includes('favicon')) || /Failed to resolve component|Unhandled error/.test(message.text())) errors.push(message.text()) })
     await page.addInitScript(installFixture, { projects, reports, deployments, knowledgeRecords })
     await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 30000 })
-    await page.locator('.work-overview').waitFor()
+    await page.locator('.projects-page').waitFor()
     const navigate = async name => { await page.locator('.app-menu .el-menu-item').filter({ has: page.locator('span', { hasText: new RegExp('^' + name + '$') }) }).click(); await page.waitForTimeout(250) }
     const capture = async (name, theme, width, height) => {
       await page.waitForTimeout(150)
@@ -479,12 +608,12 @@ async function main() {
         const box = selector => { const element = document.querySelector(selector); if (!element) return null; const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom } }
         return { titlebar: box('.app-titlebar'), sidebar: box('.app-sidebar'), topbar: box('.app-topbar'), status: box('.app-statusbar'), knowledge: box('.knowledge-workbench'), documentWidth: document.documentElement.scrollWidth, viewport: innerWidth, theme: document.documentElement.dataset.theme, overflowing: [...document.querySelectorAll('.topbar-slot, .app-menu, .content-area')].filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.className) }
       })
-      assert.equal(layout.titlebar.height, 40, '窗口标题栏40px')
-      assert.equal(layout.sidebar.width, 208, '侧栏208px')
-      if (name === 'overview') assert.equal(layout.topbar, null, '工作台不占用页面工具栏空间')
+      assert.equal(layout.titlebar.height, 36, '窗口标题栏36px')
+      assert.equal(layout.sidebar.width, width <= 1180 ? 184 : 214, '侧栏随窗口宽度调整')
+      if (name === 'plugins') assert.equal(layout.topbar, null, '插件中心只展示一份页头')
       else assert.equal(layout.topbar?.height, 64, name + ' 页面工具栏64px')
-      assert.equal(layout.status.height, 24, '状态栏24px')
-      assert.equal(layout.status.bottom, height, '状态栏必须完整显示')
+      assert.equal(layout.status.bottom, height, '版本及收起按钮固定在侧栏底端')
+      assert(layout.status.right <= layout.sidebar.right, '状态区不得侵入主栏')
       assert.equal(layout.theme, theme)
       assert.equal(layout.documentWidth, width, '窗口不得出现横向溢出')
       assert.deepEqual(layout.overflowing, [], name + ' 不得横向溢出')
@@ -580,160 +709,192 @@ async function main() {
       return
     }
     if (process.argv.includes('--overview-only')) {
-      const covers = page.getByRole('group', { name: '项目封面' })
-      await page.setViewportSize({ width: page.viewportSize().width, height: 820 })
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      await page.locator('.recent-releases .release').first().waitFor()
-      const shelfSize = () => page.locator('.content-area').evaluate(main => ({
-        scrolls: main.scrollHeight > main.clientHeight,
-        scrollbar: getComputedStyle(main).scrollbarWidth,
-        cover: main.querySelector('.cover').getBoundingClientRect().width,
-      }))
-      const withHistory = await shelfSize()
-      await covers.getByRole('button', { name: '组件文档站', exact: true }).click()
+      const list = page.getByRole('listbox', { name: '项目列表' })
+      const releases = page.locator('.release-page .release')
+      await releases.first().waitFor()
+      await capture('projects', 'light', 1440, 900)
+      await list.getByRole('option', { name: /组件文档站/ }).click()
       await page.getByRole('heading', { name: '组件文档站', exact: true }).waitFor()
       await page.getByText('暂无发布记录', { exact: true }).waitFor()
-      const withoutHistory = await shelfSize()
-      assert(withHistory.scrolls && !withoutHistory.scrolls, '覆盖内容刚好超出和刚好放得下两种高度')
-      assert.equal(withHistory.scrollbar, 'none', '书架滚动条隐藏')
-      assert.equal(withHistory.cover, withoutHistory.cover, '滚动状态改变时封面宽度稳定')
-      await page.getByRole('button', { name: /^写复盘.*1 条知识记录/ }).click()
-      await page.locator('#shelf-review').fill('组件文档站的书架复盘')
-      await page.getByRole('button', { name: '保存复盘', exact: true }).click()
-      await page.getByRole('button', { name: /^写复盘.*2 条知识记录/ }).waitFor()
-      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).find(row => row.title === '组件文档站的书架复盘'))
-      assert.equal(saved.projectId, 'project-1')
-      assert.equal(saved.type, 'experience')
-      assert.equal(saved.body, '组件文档站的书架复盘')
-      await page.getByRole('button', { name: '下一组项目' }).click()
-      await covers.getByRole('button', { name: '归档项目', exact: true }).click()
+      await list.getByRole('option', { selected: true }).press('End')
       await page.getByRole('heading', { name: '归档项目', exact: true }).waitFor()
-      await covers.getByRole('button', { name: '归档项目', exact: true }).press('Home')
+      await list.getByRole('option', { selected: true }).press('Home')
       await page.getByRole('heading', { name: 'Personnel PLM', exact: true }).waitFor()
-      assert.equal(await covers.getByRole('button', { name: 'Personnel PLM', exact: true }).getAttribute('aria-pressed'), 'true')
+      await page.getByRole('button', { name: '编辑', exact: true }).click()
+      await page.getByRole('dialog', { name: '编辑项目' }).waitFor()
+      assert.equal(await page.getByPlaceholder('输入项目名称').inputValue(), 'Personnel PLM')
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog', { name: '编辑项目' }).waitFor({ state: 'hidden' })
       const detail = page.getByRole('dialog', { name: '发布详情' })
-      await page.locator('.recent-releases .release').first().click()
+      await releases.first().click()
       await detail.getByText('自动打标签失败').waitFor()
       await detail.getByText(/同一版本包含不同提交/).waitFor()
       await page.keyboard.press('Escape')
       await detail.waitFor({ state: 'hidden' })
-      await page.locator('.recent-releases .release').last().click()
+      await releases.last().click()
       assert(await detail.getByRole('button', { name: '前往部署' }).isDisabled(), '未关联环境的记录不可跳错环境')
       await page.keyboard.press('Escape')
       await detail.waitFor({ state: 'hidden' })
-      await page.locator('.recent-releases .release').filter({ hasText: '失败' }).click()
+      await releases.filter({ hasText: '失败' }).click()
       await detail.getByText('1.4.95', { exact: true }).waitFor()
       await detail.getByText('失败', { exact: true }).waitFor()
       await detail.getByRole('button', { name: '前往部署' }).click()
       await page.locator('.deploy-target-bar .environment-select').getByText('验收环境').waitFor()
       assert.equal(await page.evaluate(async () => (await window.gitReport.projectsList())[0].defaultTargetId), 'test')
-      await navigate('工作台')
-      await verifyWorkReview(page, navigate)
-    }
-    await page.getByRole('button', { name: /^写复盘/ }).click()
-    await page.getByRole('button', { name: '查看项目记录', exact: true }).click()
-    await page.locator('.knowledge-context').waitFor()
-    assert.equal(await page.locator('.knowledge-context').getByRole('button', { name: '记录项目想法' }).count(), 1, '项目记录保留快捷创建入口')
-    await page.locator('.knowledge-context').getByRole('button', { name: '记录项目想法' }).click()
-    await page.getByRole('textbox', { name: '快速记录', exact: true }).fill('项目上下文验证想法')
-    await page.getByRole('button', { name: '保存快速记录', exact: true }).click()
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.title === '项目上下文验证想法' && row.projectId === 'project-0'))
-    await navigate('项目')
-    await page.locator('.project-detail-panel').waitFor()
-    assert.equal(await page.locator('.project-detail-panel .work-status').count(), 1, '项目概览展示工作状态')
-    await navigate('工作台')
-    await page.getByRole('button', { name: '全部发布', exact: true }).click()
-    await page.getByRole('dialog', { name: '全部发布' }).getByRole('button', { name: '前往部署' }).click()
-    await page.locator('.deploy-page').waitFor()
-    assert.equal(await page.evaluate(async () => (await import('/src/store.js')).state.projects.currentId), 'project-0', '发布沿用当前项目')
-    await navigate('工作台')
-    await page.getByRole('button', { name: /^打开终端/ }).click()
-    await page.locator('.terminal-page').waitFor()
-    await page.waitForFunction(async () => (await window.gitReport.terminalList()).sessions.some(row => row.projectId === 'project-0'))
-    assert.equal(await page.getByRole('button', { name: '返回项目', exact: true }).count(), 0, '终端工作台不显示返回项目')
-    await navigate('工作台')
-    await page.waitForFunction(() => !document.querySelector('.work-overview .el-alert'))
-    await page.getByRole('button', { name: /^打开终端.*1 个运行会话/ }).waitFor()
-    await page.evaluate(() => { window.__overviewFailTerminal = true })
-    await navigate('项目')
-    await navigate('工作台')
-    await page.getByText('终端状态读取失败', { exact: true }).waitFor()
-    await page.evaluate(() => { window.__overviewFailTerminal = false })
-    await page.locator('.work-overview .el-alert').getByRole('button', { name: '重试' }).click()
-    await page.waitForFunction(() => !document.querySelector('.work-overview .el-alert'))
-    await page.evaluate(() => { window.__overviewFailHistory = true })
-    await navigate('项目')
-    await navigate('工作台')
-    await page.getByText('发布历史读取失败', { exact: true }).waitFor()
-    await page.evaluate(() => { window.__overviewFailHistory = false })
-    await page.locator('.work-overview .el-alert').getByRole('button', { name: '重试' }).click()
-    await page.waitForFunction(() => !document.querySelector('.work-overview .el-alert'))
-    await page.evaluate(async () => { const { state } = await import('/src/store.js'); window.__overviewProjects = [...state.projects.items]; state.projects.items = []; state.projects.currentId = '' })
-    await page.getByRole('heading', { name: '先建立项目，再按需接入能力' }).waitFor()
-    const topbar = page.locator('.app-topbar')
-    const createButton = page.getByRole('button', { name: '新建项目', exact: true })
-    assert.equal(await topbar.count(), 0, '工作台空态不占用顶栏空间')
-    assert.equal(await createButton.count(), 0, '工作台空态不重复提供新建入口')
-    await page.getByText('在侧栏「项目」中点击「新建项目」，填写名称即可加入书架。', { exact: true }).waitFor()
-    await navigate('项目')
-    await topbar.getByRole('button', { name: '新建项目', exact: true }).click()
-    const createDialog = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: '创建项目', exact: true }) })
-    await createDialog.waitFor()
-    assert(await createDialog.getByRole('button', { name: '创建项目', exact: true }).isDisabled(), '项目页入口打开现有新建项目表单')
-    await page.keyboard.press('Escape')
-    await createDialog.waitFor({ state: 'hidden' })
-    await page.evaluate(async () => { const { state } = await import('/src/store.js'); state.projects.items = window.__overviewProjects; state.projects.currentId = 'project-0' })
-    await navigate('工作台')
-    await page.getByText('当前项目', { exact: true }).first().waitFor()
-    assert.equal(await topbar.count(), 0, '已有项目时工作台同样不占用顶栏空间')
-    assert.equal(await createButton.count(), 0, '已有项目时工作台不重复提供新建入口')
-    assert(await page.locator('.content-area').evaluate(main => main.getBoundingClientRect().top === main.parentElement.getBoundingClientRect().top), '工作台内容从主区域顶部开始')
-    assert.equal(await page.getByText('个人项目工作空间', { exact: true }).count(), 0, '工作台移除重复介绍区')
-    if (process.argv.includes('--overview-only')) {
-      assert.deepEqual(errors, [], '工作台不能出现运行时错误')
-      assert.deepEqual(externalRequests, [], '工作台验收不能访问外部服务')
-      assert.deepEqual(await page.evaluate(() => window.__uiUnknown), [], '工作台只调用已覆盖的 IPC')
-      console.log('通过：书架切换、翻页与键盘、复盘归属、发布详情与全部历史、终端上下文、读取失败重试和空态')
+      await navigate('插件中心')
+      await capture('plugins', 'light', 1440, 900)
+      const action = name => page.getByRole('button', { name, exact: true })
+      const navLabels = () => page.locator('.app-menu .sidebar-item-label').allTextContents()
+      const readWorkspace = () => page.evaluate(() => JSON.parse(localStorage.getItem('ui-test-prefs')).workspace)
+      const reload = async selector => {
+        unknown.push(...await page.evaluate(() => window.__uiUnknown))
+        await page.reload()
+        await page.locator(selector).waitFor()
+      }
+      const labels = ['一键填报', '一键请假', '快捷导航', '项目', '终端工作台', '部署']
+      const system = ['插件中心', '设置']
+      assert.deepEqual(await navLabels(), [...labels, ...system])
+      await page.evaluate(() => { window.__failPrefsSave = true })
+      await action('移除项目').click()
+      await page.getByText('插件偏好保存失败，请重试').waitFor()
+      assert.deepEqual(await navLabels(), [...labels, ...system], '保存失败恢复菜单')
+      await page.evaluate(() => { window.__failPrefsSave = false })
+      await action('移除项目').click()
+      await action('添加项目').waitFor()
+      assert.equal((await readWorkspace()).start, 'plugins', '启动插件移除后回到插件中心')
+      for (const name of labels.filter(name => name !== '项目')) await action('移除' + name).click()
+      await reload('.plugin-center')
+      assert.deepEqual(await navLabels(), system)
+      assert.deepEqual(await readWorkspace(), { enabled: [], start: 'plugins' })
+      await navigate('设置')
+      await page.locator('.l-acc-head').first().waitFor()
+      assert.deepEqual(await page.locator('.l-acc-name').allTextContents(), ['界面偏好', '关于'])
+      assert.equal(await page.locator('.l-term-preview').count(), 0)
+      assert.deepEqual(await page.evaluate(() => window.__uiCalls.filter(call => /^(projectsList|terminal|deploy|warmup|reposSnapshot)/.test(call))), [])
+      assert.equal(await page.evaluate(() => window.__uiCalls.filter(call => call === 'uiPrefsLoad').length), 1)
+      await action('深色').click()
+      await page.setViewportSize({ width: 1080, height: 700 })
+      await capture('settings', 'dark', 1080, 700)
+      await navigate('插件中心')
+      await action('添加项目').click()
+      await page.locator('.plugin-heading .el-select__wrapper').click()
+      await page.getByRole('option', { name: '项目', exact: true }).click()
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('ui-test-prefs')).workspace.start === 'projects')
+      await capture('plugins', 'dark', 1080, 700)
+      await action('收起侧栏').click()
+      await reload('.projects-page')
+      await action('展开侧栏').click()
+      await capture('projects', 'dark', 1080, 700)
+      assert.deepEqual(await navLabels(), ['项目', ...system])
+      assert.equal(await list.getByRole('option').count(), projects.length, '重新添加项目后保留数据')
+      assert.equal(await releases.count(), 0)
+      assert.equal(await action('打开终端').count(), 0)
+      assert.deepEqual(await page.evaluate(() => window.__uiCalls.filter(call => /^(terminal|deploy)/.test(call))), [])
+      await navigate('插件中心')
+      for (const name of labels.filter(name => name !== '项目')) await action('添加' + name).click()
+      await reload('.projects-page')
+      assert.deepEqual(await navLabels(), [...labels, ...system])
+      await releases.first().waitFor()
+      assert.equal(await releases.count(), deployments.length, '恢复部署后显示原有历史')
+      await navigate('一键填报')
+      const tasks = page.locator('.task-option')
+      for (const i of [0, 1, 2]) await tasks.nth(i).click()
+      const firstRow = page.locator('.allocation-row').first()
+      const slider = firstRow.getByRole('slider')
+      await page.locator('.topbar-page-title').click()
+      const startY = (await slider.boundingBox()).y
+      await capture('fillreport', 'dark', 1080, 700)
+      await firstRow.hover()
+      assert.equal((await slider.boundingBox()).y, startY, '常用占比出现时滑杆不能移位')
+      await firstRow.locator('.presets').getByText('50%', { exact: true }).click()
+      await slider.press('ArrowLeft')
+      assert.equal(await firstRow.locator('input').first().inputValue(), '45')
+      await action('预览提交').click()
+      const preview = page.getByRole('dialog')
+      await preview.getByText(/项目例会.*45%/).waitFor()
+      await page.keyboard.press('Escape')
+      await preview.waitFor({ state: 'hidden' })
+      await navigate('一键请假')
+      await page.locator('.leave-filters').waitFor()
+      await capture('leave', 'dark', 1080, 700)
+      await navigate('快捷导航')
+      await page.locator('.quick-nav').waitFor()
+      await capture('navigation', 'dark', 1080, 700)
+      await navigate('终端工作台')
+      await page.locator('.term-pane').first().waitFor()
+      await verifyTerminalCollage(page, navigate, capture, projects)
+      await navigate('部署')
+      await page.locator('.deploy-page').waitFor()
+      await capture('deploy', 'dark', 1080, 700)
+      unknown.push(...await page.evaluate(() => window.__uiUnknown))
+      assert.deepEqual(unknown, [], '所有测试 IPC 都应明确建模')
+      assert.deepEqual(errors, [], '页面不能发生运行时错误')
+      assert.deepEqual(externalRequests, [], '测试不能访问外部服务')
+      fs.writeFileSync(path.join(OUTPUT, 'verification.json'), JSON.stringify({ checks, errors, unknown, externalRequests }, null, 2))
+      console.log('通过：项目键盘选择、编辑、发布证据与环境定位，插件增删、保存失败回退、重启、主题、设置和后台调用隔离。')
       return
     }
     const deployFlowOnly = process.argv.includes('--deploy-flow-only')
     if (!deployFlowOnly) {
-    const pages = [['工作台', 'overview'], ['知识库', 'knowledge'], ['项目', 'projects'], ['DeepSeek Harness', 'harness'], ['终端工作台', 'terminal'], ['一键填报', 'fillreport'], ['部署', 'deploy'], ['扩展管理', 'extensions'], ['设置', 'settings']]
-    for (const theme of ['light', 'dark']) {
-      await navigate('设置')
-      await page.getByRole('tab', { name: '界面', exact: true }).click()
-      await page.locator('.theme-options .el-radio-button').filter({ hasText: theme === 'dark' ? '黑色' : '浅色' }).click()
-      for (const [width, height] of [[1440, 900], [1280, 720]]) {
-        await page.setViewportSize({ width, height })
-        for (const [label, name] of pages) {
-          await navigate(label)
-          if (name === 'settings') {
-            for (const section of ['AI 服务', 'Git 活动', '个人身份', '一键填报', '界面', '应用信息']) {
-              await page.getByRole('tab', { name: section, exact: true }).click()
-              await capture('settings-' + section, theme, width, height)
-            }
-          } else {
-            if (name === 'knowledge') await page.locator('.knowledge-tabs').getByRole('button', { name: '全部记录', exact: true }).click()
-            await capture(name, theme, width, height)
-            if (name === 'knowledge') {
-              await page.locator('.knowledge-record-title').filter({ hasText: '用知识记录积累开发经验' }).click()
-              await page.locator('.knowledge-editor').waitFor()
-              await capture('knowledge-editor', theme, width, height)
-              await page.getByRole('button', { name: '关闭记录详情', exact: true }).click()
-            }
-            if (name === 'fillreport') {
-              await page.getByRole('button', { name: /生成报告|重新生成/ }).click()
-              await page.locator('.fill-summary').waitFor()
-              await capture('fillreport-generated', theme, width, height)
+      // 项目列表承担原工作台的发布与终端入口。
+      const history = page.getByRole('dialog', { name: '全部发布', exact: true })
+      await page.getByRole('button', { name: '全部发布', exact: true }).click()
+      await history.waitFor()
+      assert.equal(await history.locator('.el-table__row').count(), deployments.filter(row => row.projectId === 'project-0').length)
+      await page.keyboard.press('Escape')
+      await history.waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: /^打开终端/ }).click()
+      await page.locator('.terminal-grid .term-pane.is-focused').getByText('personnel-plm', { exact: true }).waitFor()
+      for (const [flag, message] of [['__overviewFailTerminal', '终端状态读取失败'], ['__overviewFailHistory', '发布历史读取失败']]) {
+        await navigate('插件中心')
+        await page.evaluate(key => { window[key] = true }, flag)
+        await navigate('项目')
+        const alert = page.locator('.project-detail-panel .el-alert').filter({ hasText: message })
+        await alert.waitFor()
+        await page.evaluate(key => { window[key] = false }, flag)
+        await alert.getByRole('button', { name: '重试' }).click()
+        await alert.waitFor({ state: 'hidden' })
+      }
+      assert.equal(await page.getByRole('button', { name: '新建项目', exact: true }).count(), 1)
+      await page.getByRole('button', { name: '新建项目', exact: true }).click()
+      const create = page.getByRole('dialog', { name: '新建项目' })
+      await create.waitFor()
+      assert.equal(await create.getByPlaceholder('输入项目名称').inputValue(), '')
+      await page.keyboard.press('Escape')
+      await create.waitFor({ state: 'hidden' })
+      interactions.push('全部发布、打开项目终端、读取失败重试和新建入口')
+      const pages = [['插件中心', 'plugins'], ['一键填报', 'fillreport'], ['一键请假', 'leave'], ['快捷导航', 'navigation'],
+        ['项目', 'projects'], ['终端工作台', 'terminal'], ['部署', 'deploy'], ['设置', 'settings']]
+      for (const theme of ['light', 'dark']) {
+        await navigate('设置')
+        await page.locator('.l-acc-head').filter({ hasText: '界面偏好' }).click()
+        await page.getByRole('button', { name: theme === 'dark' ? '深色' : '浅色', exact: true }).click()
+        for (const [width, height] of [[1440, 900], [1280, 720], [1080, 700]]) {
+          await page.setViewportSize({ width, height })
+          for (const [label, name] of pages) {
+            await navigate(label)
+            if (name === 'settings') {
+              const sections = page.locator('.l-acc-head')
+              assert.equal(await sections.count(), 6)
+              for (const section of await sections.all()) {
+                const title = await section.locator('.l-acc-name').textContent()
+                await section.click()
+                assert.equal(await page.locator('#setting-title').textContent(), title)
+                await capture('settings-' + title, theme, width, height)
+              }
+            } else {
+              await capture(name, theme, width, height)
             }
           }
         }
       }
-    }
-    for (const [width, height] of [[1920, 1080], [2560, 1440]]) {
-      await page.setViewportSize({ width, height })
-      for (const [label, name] of [['知识库', 'knowledge'], ['项目', 'projects'], ['终端工作台', 'terminal'], ['部署', 'deploy']]) { await navigate(label); await capture(name, 'dark', width, height) }
-    }
+      for (const [width, height] of [[1920, 1080], [2560, 1440]]) {
+        await page.setViewportSize({ width, height })
+        for (const [label, name] of pages.filter(([, key]) => ['plugins', 'projects', 'terminal', 'deploy'].includes(key))) {
+          await navigate(label)
+          await capture(name, 'dark', width, height)
+        }
+      }
     }
     await page.setViewportSize({ width: 1440, height: 900 })
     await navigate('部署')
@@ -829,150 +990,38 @@ async function main() {
       console.log('通过：发布耗时分秒与排序、清空确认和禁用状态、部署草稿、运行期保护、完成刷新、保存和失败回滚提示')
       return
     }
-    await navigate('知识库')
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '想法地球', exact: true }).click()
-    assert.equal(await page.getByRole('button', { name: '新建想法', exact: true }).count(), 0, '想法只从地球输入框创建');
-    assert.equal(await page.getByRole('button', { name: /查看全部记录/ }).count(), 0, '全部记录只通过页签进入');
-    const ideaCount = await page.locator('.idea-globe-heading span').textContent()
-    await page.getByRole('textbox', { name: '快速记录', exact: true }).fill('快速记录的验证想法')
-    await page.getByRole('button', { name: '保存快速记录', exact: true }).click()
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.title === '快速记录的验证想法' && row.type === 'idea' && row.status === 'inbox'))
-    assert.equal(await page.locator('.idea-globe-heading span').textContent(), `${Number.parseInt(ideaCount, 10) + 1} 个想法`, '新想法立即进入地球图谱')
-    assert.equal(await page.locator('.knowledge-editor').count(), 0, '快速记录后留在地球视图')
-    await capture('knowledge-globe', 'dark', 1440, 900)
-    const globe = await page.locator('.idea-globe-canvas').boundingBox()
-    await page.mouse.click(globe.x + globe.width / 2, globe.y + globe.height * 0.49)
-    await page.locator('.knowledge-editor').waitFor()
-    assert.equal(await page.getByRole('textbox', { name: '记录标题', exact: true }).inputValue(), '快速记录的验证想法', '点击地球节点打开原有记录详情')
-    await page.getByRole('button', { name: '关闭记录详情', exact: true }).click()
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '全部记录', exact: true }).click()
-    assert.equal(await page.getByRole('button', { name: '新建第一条记录', exact: true }).count(), 0, '列表不增加第二个创建入口');
-    await page.locator('.knowledge-record-title').filter({ hasText: '快速记录的验证想法' }).click()
-    await page.locator('.knowledge-editor').waitFor()
-    await page.getByRole('textbox', { name: '记录标题', exact: true }).fill('测试 · 自动保存知识记录')
-    await page.getByRole('textbox', { name: '记录正文', exact: true }).fill('自动保存正文。\n\n## 验证结论\n切页与重载后仍保留最新输入。')
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.title === '测试 · 自动保存知识记录' && row.body.includes('切页与重载后仍保留最新输入。') && row.revision > 1))
-    const savedId = await page.evaluate(() => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).find(row => row.title === '测试 · 自动保存知识记录').id)
-    await navigate('项目')
-    await navigate('知识库')
-    assert((await page.getByRole('textbox', { name: '记录正文', exact: true }).inputValue()).includes('切页与重载后仍保留最新输入。'), '切页保留同一共享记录')
-    unknown.push(...await page.evaluate(() => window.__uiUnknown))
-    await page.reload()
-    await page.locator('.work-overview').waitFor()
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark', '主题在重载后恢复')
-    await navigate('知识库')
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '全部记录', exact: true }).click()
-    await page.locator('.knowledge-record-title').filter({ hasText: '测试 · 自动保存知识记录' }).click()
-    assert((await page.getByRole('textbox', { name: '记录正文', exact: true }).inputValue()).includes('切页与重载后仍保留最新输入。'), '重载后从持久夹具读取已保存正文')
-    interactions.push('知识快速记录、自动保存、切页返回及重载持久化')
-
-    await page.getByRole('button', { name: '记录更多操作', exact: true }).click()
-    await page.getByRole('menuitem', { name: '移至回收站', exact: true }).click()
-    await page.waitForFunction(id => !!JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).find(row => row.id === id)?.deletedAt, savedId)
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '回收站', exact: true }).click()
-    await page.locator('.knowledge-record-title').filter({ hasText: '测试 · 自动保存知识记录' }).click()
-    await page.locator('.trash-notice').waitFor()
-    assert(await page.getByRole('textbox', { name: '记录标题', exact: true }).getAttribute('readonly') !== null, '回收站记录只读')
-    await capture('knowledge-trash', 'dark', 1440, 900)
-    await page.getByRole('button', { name: '恢复记录', exact: true }).click()
-    await page.waitForFunction(id => !JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).find(row => row.id === id)?.deletedAt, savedId)
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '全部记录', exact: true }).click()
-    assert.equal(await page.locator('.knowledge-record-title').filter({ hasText: '测试 · 自动保存知识记录' }).count(), 1, '恢复后记录重新进入正常列表')
-    interactions.push('知识软删除、回收站只读与恢复')
-
-    await page.locator('.knowledge-record-title').filter({ hasText: '测试 · 自动保存知识记录' }).click()
-    await page.getByRole('button', { name: '记录更多操作', exact: true }).click()
-    assert.equal(await page.getByRole('menuitem', { name: '永久删除', exact: true }).count(), 0, '正常记录没有永久删除入口')
-    await page.getByRole('menuitem', { name: '移至回收站', exact: true }).click()
-    await page.waitForFunction(id => !!JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).find(row => row.id === id)?.deletedAt, savedId)
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '回收站', exact: true }).click()
-    await page.locator('.knowledge-record-title').filter({ hasText: '测试 · 自动保存知识记录' }).click()
-    await page.getByRole('button', { name: '记录更多操作', exact: true }).click()
-    await page.getByRole('menuitem', { name: '永久删除', exact: true }).click()
-    const purgeDialog = page.getByRole('dialog', { name: '永久删除记录' })
-    assert((await purgeDialog.innerText()).includes('无法恢复'))
-    await purgeDialog.getByRole('button', { name: '取消', exact: true }).click()
-    assert(await page.evaluate(id => JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.id === id), savedId), '取消删除保留原记录')
-    await page.getByRole('button', { name: '记录更多操作', exact: true }).click()
-    await page.getByRole('menuitem', { name: '永久删除', exact: true }).click()
-    await purgeDialog.getByRole('button', { name: '永久删除', exact: true }).click()
-    await page.waitForFunction(id => !JSON.parse(localStorage.getItem('desktop-ui-test-knowledge')).some(row => row.id === id), savedId)
-    assert.equal(await page.locator('.knowledge-editor').count(), 0)
-    await page.locator('.knowledge-tabs').getByRole('button', { name: '全部记录', exact: true }).click()
-    assert.equal(await page.locator('.knowledge-record-title').filter({ hasText: '测试 · 自动保存知识记录' }).count(), 0)
-    interactions.push('回收站永久删除确认、取消与成功清理')
-
-    await page.getByRole('textbox', { name: '搜索知识记录', exact: true }).fill('旧响应')
-    assert.equal(await page.locator('.knowledge-table .el-table__body tr').count(), 1, '搜索知识标题、正文与标签产生真实筛选')
-    await page.getByRole('textbox', { name: '搜索知识记录', exact: true }).fill('')
-    assert.equal(await page.getByRole('button', { name: '分析想法', exact: true }).count(), 0, '记录列表不重复提供建议生成入口');
-    assert.equal(await page.getByRole('button', { name: '整理所选', exact: true }).count(), 0, '工作台不再提供批量整理');
-    assert.equal(await page.locator('.knowledge-table .el-checkbox').count(), 0, '列表移除无用途的批量选择');
-    assert.equal(await page.locator('.knowledge-tabs button').count(), 4, '地球、模块与灵感、全部记录和回收站各有一个页签');
-    assert.equal((await page.evaluate(() => window.__uiAiRequests)).length, 0, '想法记录不发起 AI 请求');
-    await verifyKnowledgeSuggestions(page, navigate)
-    interactions.push('普通记录离线保存，主动生成跨项目模块与行动建议、逐条采纳并回看来源')
-
-    await navigate('项目')
-    await page.getByRole('option', { name: /Personnel PLM/ }).click()
-    assert.equal(await page.locator('.project-capabilities').count(), 0, '项目页签与侧栏不再重复成能力卡片');
-    assert.equal(await page.getByRole('button', { name: '新建项目', exact: true }).count(), 1, '项目创建只保留页头入口');
-    assert.equal(await page.getByRole('button', { name: '编辑', exact: true }).count(), 1, '项目编辑只保留详情页头入口');
-    await page.getByRole('tab', { name: '知识记录', exact: true }).click()
-    assert.equal(await page.getByRole('button', { name: /记录项目经验|在 AI 工作台查看/ }).count(), 0, '项目知识页不再重复创建或跳转列表');
-    await page.getByText('保持知识记录与项目解耦', { exact: true }).click()
-    await page.locator('.knowledge-workbench').waitFor()
-    assert.equal(await page.getByRole('textbox', { name: '记录标题', exact: true }).inputValue(), '保持知识记录与项目解耦', '项目记录入口打开同一共享知识记录')
-    await capture('knowledge-from-project', 'dark', 1440, 900)
-    interactions.push('项目记录标签打开共享知识记录')
-
-    await navigate('项目')
-    await page.getByRole('textbox', { name: '搜索项目' }).fill('API')
-    assert.equal(await page.getByRole('option', { name: /内部 API/ }).count(), 1, '项目搜索保留真实匹配项')
-    assert.equal(await page.locator('.project-list-item').count(), 1)
-    await page.getByRole('textbox', { name: '搜索项目' }).fill('')
-    await page.getByRole('button', { name: '新建项目', exact: true }).click()
-    await page.locator('.el-dialog').last().waitFor()
-    assert(await page.locator('.el-dialog').getByRole('button', { name: /创建项目/ }).isDisabled(), '空名称不可创建项目')
-    await page.screenshot({ path: path.join(OUTPUT, 'dark-project-dialog.png') })
-    await page.keyboard.press('Escape')
     await navigate('一键填报')
+    await page.getByRole('tab', { name: '禅道工时' }).click()
+    await page.getByText('按项目分配', { exact: true }).click()
     await page.getByRole('button', { name: /生成报告|重新生成/ }).click()
     await page.locator('.fill-summary').waitFor()
+    await capture('fillreport-generated', 'dark', 1440, 900)
     const firstProject = page.locator('.prow').filter({ hasText: 'Personnel PLM' })
     await firstProject.locator('.pcheck').click()
-    await page.waitForFunction(() => document.querySelector('.summary-total strong')?.textContent.includes('3.00'))
+    await page.waitForFunction(() => document.querySelector('.summary-metrics strong')?.textContent.includes('3.00'))
     await firstProject.locator('.pcheck').click()
-    await page.waitForFunction(() => document.querySelector('.summary-total strong')?.textContent.includes('8.00'))
+    await page.waitForFunction(() => document.querySelector('.summary-metrics strong')?.textContent.includes('8.00'))
     const unboundProject = page.locator('.prow').filter({ hasText: '内部 API 服务' })
     await unboundProject.locator('.pcheck').click()
-    await page.waitForFunction(() => document.querySelector('.binding-warning'))
+    await page.getByText('1 个项目待关联任务', { exact: true }).waitFor()
     assert(await page.getByRole('button', { name: '预览提交', exact: true }).isDisabled(), '未绑定项目阻止预览')
-    assert(await page.getByRole('button', { name: '一键提交', exact: true }).isDisabled(), '未绑定项目阻止写入')
-    await page.getByRole('button', { name: '定位未绑定' }).click()
+    assert(await page.getByRole('button', { name: '提交禅道工时', exact: true }).isDisabled(), '未绑定项目阻止写入')
+    await unboundProject.locator('.bind-button').click()
     await page.getByRole('textbox', { name: '搜索禅道任务' }).fill('1042')
     assert.equal(await page.locator('.bind-task').count(), 1, '绑定抽屉搜索真实任务')
     await page.screenshot({ path: path.join(OUTPUT, 'dark-fill-bind-drawer.png') })
     await page.keyboard.press('Escape')
-    await navigate('扩展管理')
-    assert.equal(await page.locator('.ext-selection-bar, .ext-context-menu').count(), 0, '扩展统一使用行操作菜单');
-    await page.getByRole('textbox', { name: '搜索扩展' }).fill('git-commit')
-    assert.equal(await page.locator('.ext-table-wrap .el-table__body tr').count(), 1, '扩展搜索必须真正过滤')
-    await page.getByRole('button', { name: '操作 git-commit', exact: true }).click()
-    await page.getByRole('menuitem', { name: '查看 SKILL.md', exact: true }).click()
-    await page.locator('.skill-doc').waitFor()
-    assert((await page.locator('.skill-doc').innerText()).includes('git-commit'))
-    await page.keyboard.press('Escape')
+    interactions.push('工时汇总、未关联项目限制与绑定抽屉检索')
     unknown.push(...await page.evaluate(() => window.__uiUnknown))
     await page.reload()
-    await page.locator('.work-overview').waitFor()
+    await page.locator('.projects-page').waitFor()
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark', '主题在重载后恢复')
     unknown.push(...await page.evaluate(() => window.__uiUnknown))
     assert.deepEqual(unknown, [], '所有测试 IPC 都应明确建模')
     assert.deepEqual(errors, [], '页面不能发生运行时错误')
     assert.deepEqual(externalRequests, [], '测试不能访问外部服务')
-    fs.writeFileSync(path.join(OUTPUT, 'verification.json'), JSON.stringify({ timestamp: new Date().toISOString(), checks, interactions, errors, unknown, externalRequests, screenshots: checks.length + 2 }, null, 2))
-    console.log(`通过：${checks.length} 个页面/主题/尺寸检查，想法地球与记录保存、项目与扩展交互、填报门禁和主题重载；截图：${OUTPUT}`)
+    fs.writeFileSync(path.join(OUTPUT, 'verification.json'), JSON.stringify({ timestamp: new Date().toISOString(), checks, interactions, errors, unknown, externalRequests, screenshots: checks.length + 1 }, null, 2))
+    console.log(`通过：${checks.length} 个页面/主题/尺寸检查，项目、终端、部署、填报关联与主题重载；截图：${OUTPUT}`)
   } catch (error) {
     if (page) {
       await page.screenshot({ path: path.join(OUTPUT, 'failure.png') }).catch(() => {})

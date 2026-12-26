@@ -68,7 +68,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <div class="history-footer"><span>{{ history.length }} 条发布记录<template v-if="statusFilter"> · 筛选后 {{ filteredHistory.length }} 条</template></span><el-pagination v-model:current-page="page" :page-size="pageSize" :total="filteredHistory.length" layout="prev, pager, next" small hide-on-single-page /></div>
+    <div class="history-footer"><span>{{ history.length }} 条发布记录<template v-if="statusFilter"> · 筛选后 {{ filteredHistory.length }} 条</template></span><el-pagination v-model:current-page="page" :page-size="pageSize" :total="filteredHistory.length" layout="prev, pager, next" size="small" hide-on-single-page /></div>
   </section>
 
   <!-- 历史日志查看 -->

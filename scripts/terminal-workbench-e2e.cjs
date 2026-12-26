@@ -75,6 +75,7 @@ function startInstance({ view, evalExpr, exitMs = 120000, clickMs = 2500 }) {
     ...process.env,
     PROJECT_MANAGER_USER_DATA: USER_DATA,
     SMOKE_EXIT_MS: String(exitMs),
+    SMOKE_HIDDEN: '1',
     SMOKE_CLICK_MS: String(clickMs),
     SMOKE_VIEW: view,
     SMOKE_EVAL: evalExpr,
@@ -123,6 +124,7 @@ const HELPERS = `
     return {
       panes: panes.length,
       titles: panes.map((p) => p.querySelector('.term-pane-title strong')?.textContent || ''),
+      projects: panes.map(pane => all.find(session => session.paneId === pane.dataset.paneId)?.projectId),
       // 每个窗格的状态灯与覆盖层文案：用于定位「某个窗格没起会话」的具体原因
       dotClasses: panes.map((p) => p.querySelector('.term-dot')?.className || ''),
       overlays: panes.map((p) => p.querySelector('.term-overlay p')?.textContent || ''),
@@ -173,8 +175,8 @@ const FLOW = `(async () => {
   }
   if (!restored) return { restored: await window.__state(), left: null, back: null }
 
-  // 2) 切到「工作台」页：终端视图应卸载，但会话必须还在
-  menu('工作台')?.click()
+  // 2) 切到「插件中心」页：终端视图应卸载，但会话必须还在
+  menu('插件中心')?.click()
   await wait(3000)
   const left = await window.__state()
 
@@ -211,7 +213,8 @@ async function main() {
   check('每个窗格都起了真实会话（PID>0）', flow.restored.live === 4,
     `存活 ${flow.restored.live}，PID ${flow.restored.pids.join(',')}`)
   check('窗格按布局文件的项目顺序恢复',
-    flow.restored.titles.join('|') === PROJECTS.map((p) => p.name).join('|'),
+    flow.restored.projects.join('|') === PROJECTS.map(p => p.id).join('|')
+      && flow.restored.titles.join('|') === PROJECTS.map(p => path.basename(p.localPath)).join('|'),
     flow.restored.titles.join(' | '))
   check('会话工作目录是各项目目录',
     PROJECTS.every((p) => flow.restored.cwds.some((c) => path.resolve(c) === path.resolve(p.localPath))),
@@ -251,10 +254,10 @@ async function main() {
     const r = lastEval(second.log())
     return r && r.panes > 0 ? r : null
   }, { timeout: 90000, label: '重启后恢复窗格' })
-  const expectedOrder = reversed.map((p) => PROJECTS.find((x) => x.id === p.projectId).name).join('|')
+  const expectedOrder = reversed.map(p => p.projectId).join('|')
   check('重启后恢复 4 个窗格', restart.panes === 4, `实际 ${restart.panes}`)
-  check('重启后按落盘顺序恢复', restart.titles.join('|') === expectedOrder,
-    `实际 ${restart.titles.join(' | ')}，期望 ${expectedOrder}`)
+  check('重启后按落盘顺序恢复', restart.projects.join('|') === expectedOrder,
+    `实际 ${restart.projects.join(' | ')}，期望 ${expectedOrder}`)
   check('重启后重新拉起真实会话', restart.live === 4, `存活 ${restart.live}，PID ${restart.pids.join(',')}`)
   const restartPids = [...restart.pids]
   second.child.kill()

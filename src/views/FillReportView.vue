@@ -1,25 +1,28 @@
 <template>
   <div class="fill-page">
-    <Teleport v-if="topbarReady" to="#app-topbar-slot">
+    <Teleport to="#app-topbar-slot" :disabled="!topbarReady">
       <div class="topbar-page">
         <h1 class="topbar-page-title">一键填报</h1>
-        <el-tabs :model-value="platform" :before-leave="() => !workspaceBusy" class="fill-platform-tabs" aria-label="填报方式" @update:model-value="selectPlatform">
-          <el-tab-pane v-for="name in platformOrder" :key="name" :name="name"
-            :label="name === 'hanprint' ? '汉印工时填报' : PLATFORM_TITLES[name]" />
-        </el-tabs>
+        <div class="fill-date-field">
+          <el-date-picker v-model="fillDate" type="date" value-format="YYYY-MM-DD" :clearable="false" :disabled="state.fillReport.submitting" :disabled-date="(d) => d.getTime() > Date.now()" :shortcuts="dateShortcuts" aria-label="填报日期" class="fill-date" />
+        </div>
       </div>
     </Teleport>
 
     <div class="fill-scroll">
 
-      <section class="fill-toolbar" :class="{ 'is-manual': manualMode }">
+      <section class="fill-platform">
+        <el-tabs :model-value="platform" :before-leave="() => !workspaceBusy" class="fill-platform-tabs" aria-label="填报方式" @update:model-value="selectPlatform">
+          <el-tab-pane v-for="name in platformOrder" :key="name" :name="name"
+            :label="PLATFORM_TITLES[name]" />
+        </el-tabs>
         <el-radio-group v-model="methods[platform]" class="method-picker" :aria-label="platformTitle + '分配方式'" :disabled="workspaceBusy">
           <el-radio-button value="manual">手动分配</el-radio-button>
           <el-radio-button value="projects">按项目分配</el-radio-button>
         </el-radio-group>
+      </section>
+      <section v-if="!manualMode || showsZentao" class="fill-toolbar">
         <div class="fill-group">
-          <span class="fill-field-label">填报日期</span>
-          <el-date-picker v-model="fillDate" type="date" value-format="YYYY-MM-DD" :clearable="false" :disabled="state.fillReport.submitting" :disabled-date="(d) => d.getTime() > Date.now()" :shortcuts="dateShortcuts" aria-label="填报日期" class="fill-date" />
           <template v-if="!manualMode">
             <span class="fill-field-label period-label">工作时段</span>
             <el-select v-model="startTime" :persistent="false" :clearable="false" :disabled="state.fillReport.submitting" filterable default-first-option placeholder="上班时间" aria-label="上班时间" :title="startTimeTitle" class="fill-start" popper-class="fill-time-popper" @change="pickStartTime">
@@ -37,7 +40,6 @@
             </el-input>
           </template>
         </div>
-        <span v-if="manualMode" class="manual-hint">{{ showsZentao ? (showsHanprint ? '禅道填工时，汉印同步占比' : '按任务占比换算工时') : '汉印按占比填报，合计需为 100%' }}</span>
         <div v-if="!manualMode" class="fill-toolbar-end">
           <div class="fill-range-tip">
             <span>午休 {{ state.config.zentao?.lunchStart || '12:00' }}–{{ state.config.zentao?.lunchEnd || '13:00' }}</span>
@@ -51,15 +53,14 @@
 
       <div class="fill-notices">
         <el-alert v-if="plan?.timeAllocationError" type="error" :closable="false" show-icon :title="plan.timeAllocationError" />
-        <el-alert v-if="showsHanprint && !hanprintConfigured" :type="hanprintOnly || manualMode ? 'warning' : 'info'" :closable="false" show-icon class="binding-warning" :title="hanprintOnly || manualMode ? '请先配置汉印工时账号' : '汉印账号未配置，本次可提交禅道工时'">
+        <div v-if="accountNotice" class="binding-warning" role="status">
+          <el-icon><WarningFilled /></el-icon>
+          <span>{{ accountNotice }}</span>
           <el-button text @click="emit('navigate', 'fill-settings')">去设置<el-icon><ArrowRight /></el-icon></el-button>
-        </el-alert>
-        <el-alert v-else-if="showsHanprint && plan?.hpError" type="error" :closable="false" show-icon :title="`汉印数据获取失败 · ${plan.hpError}`" />
-        <el-alert v-if="showsZentao && !zentaoConfigured" type="warning" :closable="false" show-icon class="binding-warning" title="请先配置禅道账号">
-          <el-button text @click="emit('navigate', 'fill-settings')">去设置<el-icon><ArrowRight /></el-icon></el-button>
-        </el-alert>
+        </div>
+        <el-alert v-if="showsHanprint && hanprintConfigured && plan?.hpError" type="error" :closable="false" show-icon :title="`汉印数据获取失败 · ${plan.hpError}`" />
         <el-alert v-else-if="showsZentao && plan?.ztError" type="error" :closable="false" show-icon :title="`禅道数据获取失败 · ${plan.ztError}`" />
-        <el-alert v-if="!manualMode && identitiesMissing" type="info" :closable="false" title="尚未配置本人身份，请到「设置 → 本人身份」添加 Git 账号。" />
+        <el-alert v-if="!manualMode && identitiesMissing" type="info" :closable="false" title="请在设置中添加本人 Git 身份" />
         <el-alert v-if="manualMode && manualError" type="error" :closable="false" show-icon :title="manualError" />
         <el-alert v-if="plan && !samePlanDate" type="info" :closable="false" show-icon :title="`当前明细仍为 ${plan.date} 的计划，请重新生成 ${fillDate} 的报告。`" />
         <el-alert v-if="planAccountChanged" type="info" :closable="false" show-icon title="填报账号已变更，请重新生成报告。" />
@@ -76,7 +77,7 @@
       <div v-if="!manualMode && !plan && !state.fillReport.running" class="fill-empty">
         <el-icon><Document /></el-icon>
         <h2>{{ hanprintOnly ? '生成汉印工时草案' : platform === 'zentao' ? '生成禅道工时草案' : '生成双平台工时草案' }}</h2>
-        <p>{{ !fillableProjects.some((p) => p.repoCount > 0) ? '在项目中关联 Git 活动源后，即可生成填报报告。' : hanprintOnly ? '从 Git 提交汇总项目工时，选定汉印任务后核对填报占比。' : '从 Git 提交汇总项目工时，核对禅道任务及分配结果。' }}</p>
+        <p>{{ !fillableProjects.some((p) => p.repoCount > 0) ? (state.projects.items.length ? '请在设置中添加 Git 代码源' : '请先在「项目」插件中关联本地仓库') : hanprintOnly ? '从 Git 提交汇总项目工时，选定汉印任务后核对填报占比。' : '从 Git 提交汇总项目工时，核对禅道任务及分配结果。' }}</p>
       </div>
 
       <div v-if="plan" class="fill-workspace">
@@ -159,10 +160,10 @@
       <section class="fill-history">
         <el-tabs v-model="historyTab" class="history-tabs" aria-label="工时与提交记录">
           <el-tab-pane label="提交记录" name="logs">
-            <div class="history-head"><span class="history-meta">本机最近 {{ visibleLogs.length }} 条</span></div>
+            <div v-if="visibleLogs.length" class="history-head"><span class="history-meta">本机最近 {{ visibleLogs.length }} 条</span></div>
             <el-alert v-if="logsError" type="error" :closable="false" :title="logsError"><el-button text @click="loadLogs">重试</el-button></el-alert>
             <div ref="logScroll" v-loading="logsLoading" class="submit-log-scroll">
-              <table class="submit-log" aria-label="提交记录">
+              <table v-if="visibleLogs.length" class="submit-log" aria-label="提交记录">
                 <thead>
                   <tr>
                     <th>提交时间</th>
@@ -190,7 +191,7 @@
                   </tr>
                 </tbody>
               </table>
-              <div v-if="!visibleLogs.length" class="history-empty">暂无提交记录，完成填报后会保存在这里。</div>
+              <div v-else-if="!logsLoading && !logsError" class="history-empty">暂无提交记录</div>
             </div>
             <el-dropdown v-if="logMenu" ref="logDropdown" :key="logMenu.row.at" :id="logMenu.trigger.id" class="submit-log-menu"
               virtual-triggering :virtual-ref="logMenu.trigger" trigger="click" :disabled="logActionsDisabled"
@@ -324,6 +325,14 @@ const zentaoConfigured = computed(() => {
 const hanprintConfigured = computed(() => {
   const hp = state.config.hanprint || {}
   return !!(hp.baseUrl && hp.account && hp.pwdConfigured)
+})
+const accountNotice = computed(() => {
+  const hpMissing = showsHanprint.value && !hanprintConfigured.value
+  const ztMissing = showsZentao.value && !zentaoConfigured.value
+  if (hpMissing && ztMissing) return '请先配置汉印和禅道账号'
+  if (ztMissing) return '请先配置禅道账号'
+  if (hpMissing) return hanprintOnly.value || manualMode.value ? '请先配置汉印工时账号' : '汉印账号未配置，本次可提交禅道工时'
+  return ''
 })
 const accountScope = computed(() => JSON.stringify([
   ...(showsHanprint.value ? [state.config.hanprint?.baseUrl, state.config.hanprint?.clientId, state.config.hanprint?.account] : []),
@@ -710,7 +719,7 @@ const { previewDialog, submitFill } = useFillSubmit({
 </script>
 
 <style scoped>
-.fill-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0; color: var(--brand-text); background: var(--brand-bg); }
+.fill-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0; color: var(--brand-text); background: var(--surface); }
 /* 任务配色（同一任务同一颜色）；深色主题用更亮的一档，保证表内文字可读 */
 .fill-page {
   --task-c1: #2f6bd8;
@@ -736,32 +745,32 @@ const { previewDialog, submitFill } = useFillSubmit({
 .sum-name .task-dot { margin-right: 8px; }
 .fill-page .topbar-page, .topbar-page { display: flex; align-items: center; gap: 16px; width: 100%; }
 .page-primary .el-icon, .fill-actions .el-button .el-icon, .bind-button .el-icon { margin-right: 8px; }
-.fill-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 14px 24px 0; }
-.fill-platform-tabs { margin: 0 0 0 auto; flex-shrink: 0; -webkit-app-region: no-drag; }
+.fill-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 var(--page-gutter); }
+.fill-date-field { margin-left: auto; }
+.fill-platform { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+.fill-platform-tabs { margin: 0; flex-shrink: 0; -webkit-app-region: no-drag; }
 .fill-platform-tabs :deep(.el-tabs__header) { margin: 0; }
 .fill-platform-tabs :deep(.el-tabs__content) { display: none; }
-.fill-platform-tabs :deep(.el-tabs__item) { height: 64px; line-height: 64px; padding: 0 14px; font-weight: 400; }
-.fill-platform-tabs :deep(.el-tabs__item:focus),
-.fill-platform-tabs :deep(.el-tabs__item:focus-visible) { outline: none; }
+.fill-platform-tabs :deep(.el-tabs__item) { height: 52px; line-height: 52px; padding: 0 16px; font-size: 14px; font-weight: 500; }
 .fill-platform-tabs :deep(.el-tabs__item:hover) { color: var(--accent-strong); }
 .fill-platform-tabs :deep(.el-tabs__item.is-active) { color: var(--accent-strong); font-weight: 600; }
 .fill-platform-tabs :deep(.el-tabs__active-bar) { height: 2.5px; background-color: var(--accent-strong); transition: none; }
 .fill-platform-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
-.fill-toolbar { display: flex; align-items: center; gap: 12px 20px; min-height: 64px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.fill-toolbar.is-manual { min-height: 54px; padding: 10px 16px; margin-bottom: 12px; }
-.manual-hint { margin-left: auto; color: var(--text-muted); font-size: 12px; }
+.fill-toolbar { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 20px; }
 .manual-hours { width: 100px; }
-.manual-hours.invalid :deep(.el-input__wrapper) { box-shadow: inset 0 0 0 1px var(--danger); }
+.manual-hours.invalid :deep(.el-input__wrapper) { box-shadow: inset 0 -2px var(--danger) !important; }
 @media (max-height: 815px) {
   .fill-scroll { padding-top: 8px; }
-  .fill-toolbar.is-manual { min-height: 48px; padding: 7px 12px; margin-bottom: 7px; }
+  .fill-platform { margin-bottom: 14px; }
 }
-.method-picker :deep(.el-radio-button.is-active .el-radio-button__inner) { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent-strong); box-shadow: -1px 0 0 0 var(--accent-strong); }
+.method-picker { gap: 6px; }
+.method-picker :deep(.el-radio-button .el-radio-button__inner) { border: 0; box-shadow: none; font-size: 13px; padding: 8px 14px; background: none; color: var(--text-muted); border-radius: 6px; }
+.method-picker :deep(.el-radio-button.is-active .el-radio-button__inner) { background: transparent; color: var(--accent-strong); font-weight: 650; }
 .fill-group, .fill-toolbar-end { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .fill-toolbar-end { flex: 1; min-width: 240px; justify-content: flex-end; }
 .fill-field-label { color: var(--brand-text); font-size: 12px; font-weight: 550; white-space: nowrap; }
 .period-label { margin-left: 8px; }
-.fill-group :deep(.fill-date.el-date-editor) { width: 132px; }
+.fill-date-field :deep(.fill-date.el-date-editor) { width: 132px; }
 .fill-group .fill-start { width: 94px; }
 .fill-group .fill-end { width: 124px; }
 .time-separator, .fill-range-tip { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
@@ -769,18 +778,18 @@ const { previewDialog, submitFill } = useFillSubmit({
 .fill-notices { display: flex; flex-direction: column; gap: 8px; }
 .fill-notices:empty { display: none; }
 .fill-notices :deep(.el-alert) { min-height: 40px; padding: 8px 12px; }
-.binding-warning :deep(.el-alert__content) { display: flex; align-items: center; justify-content: space-between; flex: 1; gap: 12px; }
-.binding-warning :deep(.el-alert__description) { margin: 0; }
-.binding-warning .el-button { height: 24px; padding: 0; }
+.binding-warning { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 0; color: var(--warning); }
+.binding-warning > .el-icon { font-size: 16px; }
+.binding-warning .el-button { height: 24px; padding: 0 4px; color: var(--accent-strong); }
 .fill-phase { display: flex; align-items: center; gap: 12px; padding: 24px 0; font-size: 13px; color: var(--text-muted); }
-.fill-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 200px; padding: 24px; margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: center; }
+.fill-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 200px; padding: 24px; margin-top: 14px; background: var(--surface); text-align: center; }
 .fill-empty > .el-icon { color: var(--accent-strong); background: var(--accent-soft); width: 44px; height: 44px; border-radius: 12px; font-size: 22px; margin-bottom: 14px; }
 .fill-empty h2 { margin: 0; font-size: 17px; font-weight: 650; }
 .fill-empty p { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.65; }
 .fill-workspace { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(280px, 0.84fr); align-items: start; gap: 16px; margin: 14px 0 20px; }
-.fill-detail, .fill-summary { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.fill-detail { padding: 4px 16px 12px; }
-.section-head { display: flex; align-items: center; justify-content: space-between; min-height: 50px; gap: 12px; border-bottom: 1px solid var(--line); }
+.fill-detail, .fill-summary { min-width: 0; background: var(--surface); }
+.fill-detail { padding: 4px 0 12px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; min-height: 50px; gap: 12px; }
 .section-head h2, .fill-summary h2 { margin: 0; font-size: 14px; font-weight: 650; }
 .plan-date { color: var(--text-muted); font-size: 11px; font-weight: 400; margin-left: 8px; }
 .detail-selection { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--text-muted); font-size: 12px; }
@@ -791,9 +800,7 @@ const { previewDialog, submitFill } = useFillSubmit({
 .project-option { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .project-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-option-meta { color: var(--text-muted); font-size: 11px; }
-.prow { border-bottom: 1px solid var(--line-soft); border-radius: 6px; transition: background-color 0.2s ease, box-shadow 0.2s ease; }
-.prow:last-child { border-bottom: 0; }
-.prow.is-needs-binding { background-color: var(--el-color-warning-light-9); }
+.prow.is-needs-binding .project-detail-toggle { color: var(--warning); }
 .unbind-inline-hint { color: var(--el-color-warning-dark-2, var(--el-color-warning)); font-weight: 500; }
 .prow .bind-button:focus-visible { outline: 2px solid var(--el-color-warning); outline-offset: 2px; }
 .pline { display: flex; align-items: center; gap: 10px; min-height: 62px; }
@@ -816,10 +823,8 @@ const { previewDialog, submitFill } = useFillSubmit({
 .selection-hint { margin: 12px 0 0; }
 .fill-summary { overflow: hidden; }
 .summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px; }
-.summary-metrics { display: flex; margin: 0 16px 4px; border-radius: 8px; background-color: var(--surface-subtle); }
-.fill-summary.is-hanprint .summary-metrics { background-color: var(--accent-soft); }
-.summary-metrics > div { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; }
-.summary-metrics > div + div { border-left: 1px solid var(--line); }
+.summary-metrics { display: flex; margin: 0 16px 4px; gap: 18px; }
+.summary-metrics > div { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 6px; padding-block: 6px; }
 .summary-metrics span { font-size: 12px; color: var(--text-muted); }
 .summary-metrics strong { color: var(--brand-text); font-size: 25px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .fill-summary.is-hanprint .summary-metrics > div:first-child strong { color: var(--accent-strong); }
@@ -840,10 +845,10 @@ const { previewDialog, submitFill } = useFillSubmit({
 .hp-track > span { border-radius: inherit; background: var(--accent-strong); }
 .summary-empty { margin: 4px 0 0; }
 .submit-hint { margin: 12px 0 0; font-size: 12px; color: var(--el-color-warning); line-height: 1.6; }
-.fill-history { margin: 14px 0 16px; padding: 0 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 3px rgba(16, 24, 40, .03); }
+.fill-history { margin: 24px 0 16px; padding-bottom: 12px; }
 .history-tabs :deep(.el-tabs__header) { margin-bottom: 4px; }
 .history-tabs :deep(.el-tabs__item) { height: 40px; font-size: 13px; }
-.history-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--line); }
+.history-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .history-head .el-button { height: 28px; padding: 4px 8px; }
 .submit-log-scroll { max-height: 280px; overflow: auto; }
@@ -870,7 +875,11 @@ const { previewDialog, submitFill } = useFillSubmit({
 .log-status.is-error { color: var(--danger); }
 .log-status.is-success { color: var(--el-color-success); }
 .history-empty { padding: 20px 0; color: var(--text-muted); font-size: 12px; }
-.fill-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 62px; margin: 0; padding: 0 24px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 14px rgba(16, 24, 40, .04); }
+@media (max-height: 760px) {
+  .fill-history { margin: 10px 0 6px; padding-bottom: 0; }
+  .submit-log-scroll .history-empty { padding-block: 10px; }
+}
+.fill-actions { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 62px; margin: 0; padding: 0 24px; background: var(--surface); }
 .fill-actions .el-button + .el-button { margin-left: 0; }
 .action-hint { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); }
 .action-hint.is-warning { color: var(--el-color-warning); }
@@ -880,7 +889,7 @@ const { previewDialog, submitFill } = useFillSubmit({
 .bind-selection { margin: 16px 0 0; color: var(--accent-strong); font-size: 12px; }
 .bind-status { width: 100%; margin-top: 12px; }
 .bind-tasks { margin-top: 16px; min-height: 120px; }
-.bind-task { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; margin-bottom: 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--brand-text); text-align: left; cursor: pointer; }
+.bind-task { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; margin-bottom: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--brand-text); text-align: left; cursor: pointer; }
 .bind-task:hover { background: var(--surface-subtle); }
 .bind-task.is-selected { background: var(--accent-soft); }
 .bind-task:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
@@ -898,7 +907,7 @@ const { previewDialog, submitFill } = useFillSubmit({
 .task-status.is-pause { color: var(--el-color-warning); }
 .task-status.is-cancel { color: var(--danger); }
 .collect-hint { padding: 24px 0; color: var(--text-muted); text-align: center; font-size: 12px; line-height: 1.6; }
-.preview-content { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--brand-mono, monospace); font-size: 12px; line-height: 1.7; color: var(--brand-text); max-height: 62vh; overflow: auto; background: var(--surface-subtle); border: 1px solid var(--line); border-radius: 6px; }
+.preview-content { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--brand-mono, monospace); font-size: 12px; line-height: 1.7; color: var(--brand-text); max-height: 62vh; overflow: auto; background: var(--surface-subtle); border-radius: 6px; }
 @media (max-width: 1280px) {
   .fill-scroll { padding-left: 16px; padding-right: 16px; }
   .fill-actions { padding: 0 16px; }

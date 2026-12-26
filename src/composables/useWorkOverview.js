@@ -1,4 +1,5 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { hasPlugin } from '../store'
 
 /** 只读取后台事实；终端会话不等同于业务服务健康。 */
 export function useWorkOverview(project) {
@@ -18,8 +19,8 @@ export function useWorkOverview(project) {
     const id = project.value?.id
     const token = ++request
     const [terminal, releases] = await Promise.allSettled([
-      Promise.resolve().then(() => window.gitReport.terminalList()),
-      Promise.resolve().then(() => id ? window.gitReport.deployHistoryList(id) : []),
+      Promise.resolve().then(() => id && hasPlugin('terminal') ? window.gitReport.terminalList() : { ok: true, sessions: [] }),
+      Promise.resolve().then(() => id && hasPlugin('deploy') ? window.gitReport.deployHistoryList(id) : []),
     ])
     if (token !== request || disposed) return
     refreshing = false
@@ -32,13 +33,18 @@ export function useWorkOverview(project) {
     loading.value = false
   }
   watch(() => project.value?.id, () => {
+    sessions.value = []
+    terminalError.value = ''
     history.value = []
     historyError.value = ''
     loading.value = true
     refreshing = false
     refresh()
   }, { flush: 'sync' })
-  onMounted(() => { refresh(); timer = setInterval(refresh, 5000) })
+  onMounted(() => {
+    refresh()
+    if (hasPlugin('terminal') || hasPlugin('deploy')) timer = setInterval(refresh, 5000)
+  })
   onUnmounted(() => { disposed = true; clearInterval(timer) })
   return { sessions, history, error, terminalError, historyError, loading, refresh }
 }

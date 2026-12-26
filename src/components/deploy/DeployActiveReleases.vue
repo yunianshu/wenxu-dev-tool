@@ -57,7 +57,7 @@ const queuedCount = computed(() => tasks.value.filter(({ run }) => run.queued).l
 .task-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding-bottom: 10px; }
 .task-heading h2 { margin: 0; color: var(--brand-text); font-size: 14px; font-weight: 600; }
 .task-heading > span { color: var(--text-muted); font-size: 12px; }
-.task-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 6px; }
+.task-list { margin: 0; padding: 0; list-style: none; background: var(--brand-bg); border-radius: 6px; }
 .task-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 2fr); align-items: center; gap: 8px 16px; padding: 9px 12px; }
 .task-row + .task-row { border-top: 1px solid var(--line); }
 .task-project { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; overflow-wrap: anywhere; }

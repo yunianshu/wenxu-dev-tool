@@ -30,6 +30,11 @@ async function main() {
   try {
     let prefs = reload()
     assert.deepEqual(prefs.load(), defaults, '首次启动应返回兼容默认值')
+    const workspace = { enabled: ['leave', 'terminal'], start: 'leave' }
+    prefs.save({ ...defaults, workspace: { ...workspace, enabled: ['leave', '../page', 'terminal', 'leave', 3] } })
+    assert.deepEqual(reload().load().workspace, workspace, '偏好落盘只保存去重后的插件标识')
+    prefs.save({ ...defaults, workspace: { enabled: [], start: 'terminal' } })
+    assert.deepEqual(reload().load().workspace, { enabled: [], start: 'plugins' }, '清空后重启不得恢复默认插件')
     assert.equal(prefs.file(), path.join(userData, 'ui-prefs.json'))
     fs.mkdirSync(userData, { recursive: true })
     fs.writeFileSync(prefs.file(), JSON.stringify({ sidebarCollapsed: true, terminalFontSize: 17 }), 'utf8')
@@ -101,6 +106,10 @@ async function main() {
       return result
     } } }
     const ui = loadSource('src/utils/ui-prefs.js', { '../store': { state } }, true)
+    state.ui.workspace = workspace
+    await ui.saveUiPrefs()
+    assert.deepEqual(reload().load().workspace, workspace, '保存其他界面偏好时保留插件与启动页')
+    delete state.ui.workspace
     for (const family of invalid) assert.equal(ui.normalizeTerminalFontFamily(family), '', '前后端应拒绝相同的坏字体')
     assert.equal(ui.normalizeTerminalFontFamily('  等距更纱黑体 SC  '), '等距更纱黑体 SC')
     assert.equal(ui.normalizeTerminalFontFamily('字'.repeat(100)), '字'.repeat(100))

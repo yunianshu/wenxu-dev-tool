@@ -144,7 +144,8 @@ async function main() {
   const longFormatted = formatRanges(longSample)
   assert.ok(longFormatted.includes(',\n'), '多行区段之间必须有逗号（漏了会被当成下标访问）')
   assert.deepEqual(Function(`return [${longFormatted}]`)(), longSample, '多行输出应能原样解析回同一组区段')
-  const source = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'utils', 'terminal-unicode.js'), 'utf8')
+  // Windows 可能以 CRLF 检出文件，比较渲染宽度表时沿用生成器的 LF 换行。
+  const source = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'utils', 'terminal-unicode.js'), 'utf8').replace(/\r\n/g, '\n')
   const block = /export const CONHOST_WIDE = \[\n([\s\S]*?)\n\]/.exec(source)
   assert.ok(block, '源文件里找不到 CONHOST_WIDE')
   assert.equal(block[1], formatRanges(CONHOST_WIDE), '表文本应与生成器输出逐字一致')

@@ -83,6 +83,8 @@ function createWindow({ startBackgroundTasks }) {
   const smokeWidth = Number(process.env.SMOKE_WIDTH) || 1320
   const smokeHeight = Number(process.env.SMOKE_HEIGHT) || 860
   mainWindow = new BrowserWindow({
+    // 仅在隔离的界面验收中隐藏窗口，截图不抢占用户桌面。
+    show: !(process.env.SMOKE_EXIT_MS && process.env.SMOKE_HIDDEN === '1'),
     width: smokeWidth,
     height: smokeHeight,
     frame: false, // 无边框：原生标题栏隐藏，最小化/最大化/关闭由顶栏自定义按钮承担
