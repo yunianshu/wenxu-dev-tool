@@ -57,7 +57,6 @@
   cursor: pointer;
 }
 .sidebar-toggle:hover { background: var(--line-soft); color: var(--ink-soft); }
-.sidebar-toggle:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
 .app-menu {
   flex: 1;
   padding: 12px 10px;
@@ -90,7 +89,7 @@
 }
 .app-menu .el-menu-item .nav-ico { position: relative; }
 /* 后台任务进行中：菜单图标换成转圈，用强调色让它在一排图标里一眼能认出来 */
-.app-menu .el-menu-item .nav-ico.is-loading { color: var(--brand-accent); }
+.app-menu .el-menu-item .nav-ico.is-loading { color: var(--accent-strong); }
 
 /* ---------- 侧栏收起：只留图标（216px → 64px） ---------- */
 /* 这条必须排在上面的 .app-shell.is-immersive 之前：两者特异性相同，

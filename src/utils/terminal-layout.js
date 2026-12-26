@@ -104,3 +104,14 @@ export function fitShares(saved, defaults) {
   const sum = saved.reduce((total, value) => total + value, 0)
   return saved.map(value => value / sum)
 }
+
+/** 自动五格和七格：主窗跨行，小窗可借用部分宽度。手调过的比例保持原样。 */
+export function autoSideColumns(shares, defaults, width, fontSize) {
+  if (!(width > 0) || shares.length !== 3 || shares.some((w, i) => Math.abs(w - defaults[i]) > 1e-6)) return shares
+  // 默认等宽字体每列约 0.55em，左右留白和滚动条共约 32px。
+  // 小窗争取容纳 40 列路径和光标。主窗至少留 30 列，放不下时三列平分。
+  const cell = fontSize * 0.55
+  const mainMin = Math.min(width / 3, Math.ceil(cell * 30) + 32)
+  const side = Math.min((width - mainMin) / 2, Math.ceil(cell * 40) + 32) / width
+  return side > shares[1] ? [1 - 2 * side, side, side] : shares
+}

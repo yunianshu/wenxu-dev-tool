@@ -9,7 +9,7 @@
  * 所以当时干脆禁止了重复添加——本脚本正是验证这道禁令已经拆掉、且拆得安全。
  *
  * 验收标准（源自需求，非按实现反推）：
- *   D1 「添加窗格」下拉里能看到已经在用的项目（旧版会把它从菜单里过滤掉）
+ *   D1 「新建终端」下拉里能看到已经在用的项目（旧版会把它从菜单里过滤掉）
  *   D2 再点同一个项目 → 真的多出一个同名窗格（不是复用/静默失败）
  *   D3 两个同项目窗格 = 两个独立 pty（不同 sessionId 与 pid），cwd 同为项目目录
  *   D4 键盘输入只进被点窗格的会话：只有它回显，另一个窗格的画面与缓冲都没有
@@ -51,8 +51,12 @@ const PROJECTS = ['src', 'electron'].map((dir, index) => ({
 }))
 const DUP_PROJECT_ID = PROJECTS[0].id
 const DUP_PROJECT_NAME = PROJECTS[0].name
+const sameProject = title => title.folder === path.basename(PROJECTS[0].localPath) && title.project === DUP_PROJECT_NAME
 
 fs.mkdirSync(USER_DATA, { recursive: true })
+fs.writeFileSync(path.join(USER_DATA, 'ui-prefs.json'), JSON.stringify({
+  workspace: { enabled: ['terminal'], start: 'terminal' },
+}))
 fs.writeFileSync(path.join(USER_DATA, 'deploy-projects.json'), JSON.stringify({ projects: PROJECTS }, null, 2))
 // 起始布局：只有一个窗格（不带 paneId，模拟升级前的旧布局——恢复时要能补发新 id 并正常开会话）
 fs.writeFileSync(LAYOUT_FILE, JSON.stringify({
@@ -155,8 +159,9 @@ function startApp(port = PORT) {
     ...process.env,
     PROJECT_MANAGER_USER_DATA: USER_DATA,
     SMOKE_EXIT_MS: '240000',
+    SMOKE_HIDDEN: '1',
     SMOKE_VIEW: '终端工作台',
-    SMOKE_CLICK_MS: '800',
+    SMOKE_CLICK_MS: '240000', // 启动页已指定终端，无需按加载时长猜测侧栏就绪时机
     SMOKE_WIDTH: '1500',
     SMOKE_HEIGHT: '950',
   }
@@ -216,7 +221,10 @@ async function waitFor(cdp, expression, label, timeout = 40000) {
 
 const HELPERS = `
   window.__panes = () => [...document.querySelectorAll('.terminal-grid .term-pane')]
-  window.__title = (p) => p.querySelector('.term-pane-title strong')?.textContent || ''
+  window.__title = p => ({
+    folder: p.querySelector('.term-pane-title strong')?.textContent,
+    project: p.querySelector('.term-pane-title small')?.textContent,
+  })
   /** 窗格画面上的可见文字（xterm DOM 渲染层） */
   window.__screen = (p) => p.querySelector('.xterm-rows')?.textContent || ''
   window.__hitPoint = (p) => {
@@ -243,28 +251,32 @@ const HELPERS = `
     if (m) m.click()
     return !!m
   }
-  /** 真实点击顶栏「添加窗格」，返回菜单项文字 */
+  /** 真实点击顶栏「新建终端」，返回菜单项文字 */
   window.__openAddMenuPoint = () => {
     const btn = document.querySelector('#app-topbar-slot .terminal-toolbar .el-button')
     if (!btn) return null
     const r = btn.getBoundingClientRect()
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), disabled: !!btn.disabled }
   }
-  window.__menuItems = () => [...document.querySelectorAll('.el-dropdown-menu__item')]
-    .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
+  window.__menuItems = () => [...document.querySelectorAll('.terminal-project-menu [role="menuitem"]')]
     .map((el) => {
       const r = el.getBoundingClientRect()
-      return { text: el.textContent.trim(), x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
-    })
+      const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2)
+      return el.contains(document.elementFromPoint(x, y)) ? { text: el.textContent.trim(), x, y } : null
+    }).filter(Boolean)
 `
 
-/** 打开「添加窗格」下拉并返回菜单项（真实点击） */
+/** 打开「新建终端」下拉并返回菜单项（真实点击） */
 async function openAddMenu(cdp) {
   const btn = await cdp.eval(`(() => { ${HELPERS}; return __openAddMenuPoint() })()`)
-  if (!btn) throw new Error('未找到顶栏「添加窗格」按钮')
+  if (!btn) throw new Error('未找到顶栏「新建终端」按钮')
   await click(cdp, btn.x, btn.y)
-  await new Promise((r) => setTimeout(r, 900))
-  return cdp.eval(`(() => { ${HELPERS}; return __menuItems() })()`)
+  // 隐藏窗口下弹层定位可能晚于第一帧，等到项目所在位置真正接收鼠标事件。
+  return waitFor(cdp, `(() => {
+    ${HELPERS}
+    const entries = __menuItems()
+    return entries.some(item => item.text.includes(${JSON.stringify(DUP_PROJECT_NAME)})) ? entries : null
+  })()`, '新建终端的项目选项可点击', 8000)
 }
 
 async function main() {
@@ -289,7 +301,7 @@ async function main() {
     await waitFor(cdp, `(async () => { ${HELPERS}; return (await __sessions()).length === 1 })()`, '首个会话就绪')
     await new Promise((r) => setTimeout(r, 1500))
 
-    console.log('\n[D1] 「添加窗格」下拉能看到已经在用的项目')
+    console.log('\n[D1] 「新建终端」下拉能看到已经在用的项目')
     const menu = await openAddMenu(cdp)
     const dupItem = menu.find((m) => m.text.includes(DUP_PROJECT_NAME))
     check('下拉里列出已在用的项目（旧版会把它过滤掉）', !!dupItem,
@@ -302,7 +314,7 @@ async function main() {
     await click(cdp, dupItem.x, dupItem.y)
     await waitFor(cdp, `(() => { ${HELPERS}; return __panes().length === 2 })()`, '出现第二个窗格')
     const titles = await cdp.eval(`(() => { ${HELPERS}; return __panes().map(__title) })()`)
-    check('两个窗格绑定同一个项目', titles.length === 2 && titles[0] === DUP_PROJECT_NAME && titles[1] === DUP_PROJECT_NAME,
+    check('两个窗格绑定同一个项目', titles.length === 2 && titles.every(sameProject),
       JSON.stringify(titles))
 
     console.log('\n[D3] 两个同项目窗格 = 两个独立 pty 会话')
@@ -347,8 +359,8 @@ async function main() {
       String(outputs[sessions[1].id] || '').includes(MARKER) && !String(outputs[sessions[0].id] || '').includes(MARKER))
 
     console.log('\n[D5] 切页再切回：各窗格认回自己的会话（不会都挂到同一条）')
-    await cdp.eval(`(() => { ${HELPERS}; return __goto('工作台') })()`)
-    await waitFor(cdp, `(() => { ${HELPERS}; return __panes().length === 0 })()`, '终端视图已卸载')
+    await cdp.eval(`(() => { ${HELPERS}; return __goto('插件中心') })()`)
+    await waitFor(cdp, `(() => { ${HELPERS}; return __panes().length === 0 && !!document.querySelector('.plugin-center') })()`, '切换至插件中心并卸载终端视图')
     await cdp.eval(`(() => { ${HELPERS}; return __goto('终端工作台') })()`)
     await waitFor(cdp, `(() => { ${HELPERS}; return __panes().length === 2 })()`, '切回后两个窗格都恢复')
     await waitFor(cdp, `(() => { ${HELPERS}; const s = __panes().map(__screen); return s[1].includes('${MARKER}') })()`,
@@ -394,7 +406,7 @@ async function main() {
         return list.length === 2 && list.every((s) => !s.exited) ? list : null
       })()`, '重启后两条会话就绪')
       const titles2 = await cdp2.eval(`(() => { ${HELPERS}; return __panes().map(__title) })()`)
-      check('两个窗格都是同一个项目', titles2.length === 2 && titles2.every((t) => t === DUP_PROJECT_NAME),
+      check('两个窗格都是同一个项目', titles2.length === 2 && titles2.every(sameProject),
         JSON.stringify(titles2))
       check('两条会话是重启后新起的（pty 不跨应用重启）',
         restarted.every((s) => !pidsBefore.includes(s.pid)),

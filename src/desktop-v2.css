@@ -168,7 +168,23 @@ body { font-family: var(--el-font-family); font-variant-numeric: tabular-nums; }
 .sidebar-item-label { position: absolute; left: 42px; white-space: nowrap; }
 .app-menu .el-menu-item.is-active { font-weight: 650; }
 .app-menu .el-menu-item.is-active::before { content: ''; position: absolute; left: 0; height: 18px; width: 3px; border-radius: 2px; background: currentColor; }
-.app-menu .el-menu-item:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+/* 侧边短线标记当前页面，底线指示键盘焦点，收起侧栏时仍能区分。 */
+.app-sidebar :is(.el-menu-item, .sidebar-toggle):focus-visible {
+  position: relative;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+.app-sidebar :is(.el-menu-item, .sidebar-toggle):focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: auto 8px 3px;
+  height: 2px;
+  background: var(--accent-strong);
+}
+@media (forced-colors: active) {
+  .app-sidebar :is(.el-menu-item, .sidebar-toggle):focus-visible { outline-color: Highlight; }
+  .app-menu .el-menu-item.is-active::before { forced-color-adjust: none; background: Highlight; }
+}
 @media (max-height: 760px) {
   .brand-block { flex-basis: 56px; }
   .app-menu .el-menu-item { height: 38px; min-height: 38px; line-height: 38px; }

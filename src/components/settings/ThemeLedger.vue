@@ -170,11 +170,15 @@
               </button>
             </div></div>
             <div v-if="hasPlugin('terminal')" class="l-row"><span class="l-label">终端字体</span><div class="l-ctl wrap">
-              <select class="l-input grow" style="min-width:170px" :value="fontSelectValue" @change="onFontSelectChange($event.target.value)">
+              <select class="l-input grow" aria-label="终端字体" style="min-width:170px" :value="fontSelectValue" @change="onFontSelectChange($event.target.value)">
                 <option v-for="f in FONT_OPTIONS" :key="f.value || 'default'" :value="f.value">{{ f.label }}</option>
                 <option value="__custom__">{{ isCustomFont ? currentFontFamily : '自定义' }}</option>
               </select>
-              <div class="l-step"><button type="button" :disabled="terminalFontSize <= FONT_SIZE_MIN" @click="stepFont(-1)">−</button><span>{{ terminalFontSize }}</span><button type="button" :disabled="terminalFontSize >= FONT_SIZE_MAX" @click="stepFont(1)">＋</button></div>
+              <div class="l-step" role="group" aria-label="终端字号">
+                <button type="button" title="缩小终端字号" :disabled="terminalFontSize <= FONT_SIZE_MIN" @click="stepFont(-1)">−</button>
+                <span aria-live="polite">{{ terminalFontSize }}</span>
+                <button type="button" title="放大终端字号" :disabled="terminalFontSize >= FONT_SIZE_MAX" @click="stepFont(1)">＋</button>
+              </div>
               <button type="button" class="l-btn text-btn" :disabled="isDefaultFont" @click="resetFont">恢复默认</button>
             </div></div>
             <div v-if="customFontOpen" class="l-row"><span class="l-label">自定义</span><div class="l-ctl">

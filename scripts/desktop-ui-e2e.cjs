@@ -105,7 +105,10 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
       hash: 'a' + String(i).padStart(9, '0'), date: new Date(Date.UTC(2026, 9, 20 - i)).toISOString(), subject: i === 0 ? '复用表单校验规则' : '提交样例第' + (i + 1) + '条',
       authorName: '隔离作者', authorEmail: 'committer@example.invalid',
     })) })),
-    projectsList: () => copy(projects),
+    projectsList: async () => {
+      if (window.__pauseProjects) await new Promise(resolve => { window.__resumeProjects = resolve })
+      return copy(projects)
+    },
     deployProjectsSave: payload => {
       const index = projects.findIndex(project => project.id === payload.id)
       if (index < 0) return { ok: false, error: '隔离项目不存在' }
@@ -168,10 +171,12 @@ function installFixture({ projects, reports, deployments, knowledgeRecords }) {
       panes: projects.slice(0, 2).map((p, index) => ({ paneId: 'test-pane-' + index, projectId: p.id, shellId: 'windows-powershell' })),
     } }),
     terminalLayoutSave: layout => { localStorage.setItem('ui-test-terminal-layout', JSON.stringify(layout)); return { ok: true } },
-    terminalClose: id => ({ ok: terminalSessions.delete(id) }),
+    terminalClose: id => window.__failTerminalClose ? { ok: false } : { ok: true, closed: terminalSessions.delete(id) },
     terminalList: () => window.__overviewFailTerminal ? { ok: false, error: '隔离终端读取失败', sessions: [] } : { ok: true, sessions: [...terminalSessions.values()] },
     terminalCreate: payload => { const session = { ...payload, id: payload.paneId || 'test-session', cwd: payload.cwd, shell: 'PowerShell', shellLabel: 'Windows PowerShell 5.1' }; terminalSessions.set(session.id, session); setTimeout(() => { for (const fn of events.get('onTerminalData') || []) fn({ id: session.id, sessionId: session.id, data: '\x1b[32m✓\x1b[0m 项目工作区已就绪\r\nPS ' + payload.cwd + '> ' }) }, 100); return { ok: true, session, replay: '' } },
-    terminalAttach: id => ({ ok: true, session: terminalSessions.get(id), replay: 'PS D:/Projects> ' }), terminalResize: () => ({ ok: true }),
+    terminalAttach: id => ({ ok: true, ...terminalSessions.get(id), output: 'PS ' + terminalSessions.get(id).cwd + '> ' }),
+    terminalResize: () => ({ ok: true }),
+    terminalWrite: (id, data) => { window.__lastTerminalWrite = { id, data }; return { ok: terminalSessions.has(id) } },
     aiModels: () => ({ ok: true, models: ['team-model'] }),
     openPath: () => ({ ok: true }), copyText: () => ({ ok: true }), saveReport: () => ({ ok: true, saved: true, filePath: 'D:/isolated-ui-fixture/export.md' }),
   }
@@ -415,6 +420,14 @@ async function verifyWorkReview(page, navigate) {
 async function verifyTerminalCollage(page, navigate, capture, projects) {
   const panes = page.locator('.terminal-grid .term-pane')
   const options = page.locator('.terminal-layout-control .el-radio-button')
+  const newTerminal = page.locator('.terminal-add-button')
+  const toolbarX = (await newTerminal.boundingBox()).x
+  const typeInPane = async (id, data) => {
+    await page.waitForFunction(id => document.activeElement?.matches('.xterm-helper-textarea')
+      && document.activeElement.closest('.term-pane.is-focused')?.dataset.paneId === id, id)
+    await page.keyboard.press(data)
+    assert.deepEqual(await page.evaluate(() => window.__lastTerminalWrite), { id, data }, '首个按键必须发往当前高亮窗格')
+  }
   // 等指针、按键事件及随后的 Vue 布局写入完成，再测量真实几何。
   const boxes = () => panes.evaluateAll(async list => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -428,25 +441,33 @@ async function verifyTerminalCollage(page, navigate, capture, projects) {
     await page.waitForFunction(mode => document.querySelector('.terminal-layout-control input:checked')?.value === mode, value)
   }
   const add = async index => {
-    await page.locator('.terminal-add-button').click()
+    await newTerminal.click()
     await page.getByRole('menuitem').filter({ hasText: projects[index].name }).click()
     await panes.nth(index).waitFor()
     await page.waitForFunction(count => document.querySelectorAll('.terminal-grid .xterm').length === count, index + 1)
+    assert.equal((await newTerminal.boundingBox()).x, toolbarX, '窗格数量变化时新建按钮位置固定')
   }
-  const drag = async (handle, dx, dy) => {
+  const drag = async (handle, dx, dy, cancel = false) => {
     const r = await handle.boundingBox()
     const x = r.x + r.width / 2, y = r.y + r.height / 2
     await page.mouse.move(x, y)
     await page.mouse.down()
     await page.mouse.move(x + dx, y + dy, { steps: 8 })
+    if (cancel) await page.keyboard.press('Escape')
     await page.mouse.up()
   }
   const grid = await page.locator('.terminal-grid').boundingBox()
   const pair = await boxes()
   assert.equal(pair.length, 2)
   assert.equal(pair[0].height, grid.height, '恢复两个窗格时不留半屏空格')
+  await page.getByRole('radio', { name: '自动', exact: true }).focus()
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.locator('.terminal-layout-control input:focus').inputValue(), '1x2', '方向键选布局时保留键盘焦点')
+  await page.keyboard.press('Enter')
+  await typeInPane(pair[0].id, 'a')
   await choose('2x1')
   assert.equal((await boxes())[0].width, grid.width)
+  await typeInPane(pair[0].id, 'b')
   await choose('auto')
   await add(2)
   let [large, upper, lower] = await boxes()
@@ -456,6 +477,8 @@ async function verifyTerminalCollage(page, navigate, capture, projects) {
   await capture('terminal', 'dark', 1080, 700)
   const split = page.locator('.term-splitter--h')
   assert.equal(Math.round((await split.boundingBox()).x), upper.x, '局部分隔条不得横穿大窗格')
+  await drag(split, 0, 44, true)
+  assert.deepEqual(await boxes(), [large, upper, lower], 'Esc 取消拖动后恢复原布局')
   await drag(split, 0, 44)
   const resized = await boxes()
   assert.deepEqual(resized[0], large)
@@ -475,6 +498,7 @@ async function verifyTerminalCollage(page, navigate, capture, projects) {
   const title = panes.first().locator('.term-pane-title')
   await drag(title, upper.x - large.x, 0)
   assert.deepEqual((await boxes()).map(p => p.id), [upper.id, large.id, lower.id], '拖动窗格标题交换位置')
+  await typeInPane(large.id, 'c')
   await panes.nth(1).locator('.term-pane-title').press('ArrowDown')
   assert.deepEqual((await boxes()).map(p => p.id), [upper.id, lower.id, large.id], '方向键交换相邻位置')
   for (const mode of ['right', 'top', 'bottom', 'left', '1x2', '2x1', 'auto']) {
@@ -509,11 +533,22 @@ async function verifyTerminalCollage(page, navigate, capture, projects) {
   assert.deepEqual(await boxes(), five, '重载恢复窗格身份、顺序与比例')
   await panes.nth(4).locator('.term-shell').click()
   await page.getByRole('menuitem', { name: 'cmd', exact: true }).waitFor()
-  await page.keyboard.press('Escape')
+  const creations = await created()
+  await page.getByRole('menuitem', { name: 'Windows PowerShell 5.1', exact: true }).click()
+  await typeInPane(five[4].id, 'd')
+  assert.equal(await created(), creations, '选择原 shell 不得终止进程')
+  await page.evaluate(() => { window.__failTerminalClose = true })
+  await panes.nth(4).getByTitle('关闭这个窗格').click()
+  await page.getByText('关闭终端失败，请重试').waitFor()
+  assert.deepEqual(await boxes(), five, '关闭失败不丢失原窗格和排列')
+  assert.equal((await sessions()).length, 5)
+  await typeInPane(five[4].id, 'e')
+  await page.evaluate(() => { window.__failTerminalClose = false })
   await panes.nth(4).getByTitle('关闭这个窗格').click()
   await page.waitForFunction(() => document.querySelectorAll('.term-pane').length === 4)
+  await typeInPane(five[3].id, 'f')
   assert.equal((await boxes())[0].height, grid.height)
-  console.log('通过：终端拼图按数量铺满、分隔条拖动与还原、标题换位、会话保持、切页及重启恢复。')
+  console.log('通过：终端拼图、拖动与撤销、换位及键盘输入、会话保持、关闭失败重试、切页及重启恢复。')
 }
 
 async function main() {
@@ -596,7 +631,8 @@ async function main() {
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => { if ((message.type() === 'error' && !message.text().includes('favicon')) || /Failed to resolve component|Unhandled error/.test(message.text())) errors.push(message.text()) })
     await page.addInitScript(installFixture, { projects, reports, deployments, knowledgeRecords })
-    await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    // 首次启动的隔离 Vite 实例需要编译全部入口依赖，业务交互仍使用上方的短超时。
+    await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 90000 })
     await page.locator('.projects-page').waitFor()
     const navigate = async name => { await page.locator('.app-menu .el-menu-item').filter({ has: page.locator('span', { hasText: new RegExp('^' + name + '$') }) }).click(); await page.waitForTimeout(250) }
     const capture = async (name, theme, width, height) => {
@@ -776,6 +812,40 @@ async function main() {
       await page.setViewportSize({ width: 1080, height: 700 })
       await capture('settings', 'dark', 1080, 700)
       await navigate('插件中心')
+      // 无本地目录时一步打开通用终端，附加失败也要能关掉原会话。
+      await page.evaluate(() => {
+        window.gitReport.projectsList = () => []
+        window.gitReport.terminalLayoutGet = () => ({ layout: { panes: [] } })
+        window.gitReport.terminalLayoutSave = () => ({ ok: true })
+      })
+      await action('添加终端工作台').click()
+      await navigate('终端工作台')
+      const newTerminal = page.locator('.terminal-add-button')
+      await newTerminal.click()
+      await page.locator('.term-pane-head[aria-busy="false"]').waitFor()
+      assert.equal(await page.locator('.terminal-project-menu').count(), 0)
+      await navigate('插件中心')
+      await page.evaluate(() => { window.gitReport.terminalAttach = () => ({ ok: false, error: '隔离恢复失败' }) })
+      await navigate('终端工作台')
+      await page.getByText('隔离恢复失败').waitFor()
+      await page.getByTitle('关闭这个窗格').click()
+      await page.locator('.terminal-empty').waitFor()
+      assert.equal(await page.evaluate(async () => (await window.gitReport.terminalList()).sessions.length), 0)
+      assert(await newTerminal.evaluate(el => document.activeElement === el), '最后一个窗格关闭后可直接用键盘新建')
+      await navigate('插件中心')
+      await action('移除终端工作台').click()
+      await reload('.plugin-center')
+      // 从空清单直接添加终端，故意让项目列表比布局晚到。
+      await page.evaluate(() => { window.__pauseProjects = true })
+      await action('添加终端工作台').click()
+      await navigate('终端工作台')
+      await page.waitForFunction(() => window.__resumeProjects && window.__uiCalls.includes('terminalLayoutGet'))
+      assert(await page.locator('.terminal-add-button').isDisabled(), '项目加载期间不可覆盖原布局')
+      await page.evaluate(() => { window.__pauseProjects = false; window.__resumeProjects() })
+      await page.locator('.term-pane').nth(1).waitFor()
+      assert.equal(await page.evaluate(() => window.__uiCalls.filter(call => call === 'projectsList').length), 1)
+      await navigate('插件中心')
+      await action('移除终端工作台').click()
       await action('添加项目').click()
       await page.locator('.plugin-heading .el-select__wrapper').click()
       await page.getByRole('option', { name: '项目', exact: true }).click()

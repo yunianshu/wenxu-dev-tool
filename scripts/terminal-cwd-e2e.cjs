@@ -7,7 +7,7 @@
  *
  * 判据（断言最终业务状态，不验证调用痕迹）：
  *   1) terminalList 里会话 cwd 变为切换后的目录（主进程状态）
- *   2) 窗格标题和路径分别变为新目录名及 shortPath（页面显示）
+ *   2) 窗格标题变为新目录名，悬停提示同步显示会话完整路径
  *
  * 用法：node scripts/terminal-cwd-e2e.cjs（先 npm run build:renderer）
  *       E2E_EXE=<win-unpacked 的 exe> 时直接跑打包产物
@@ -32,6 +32,9 @@ const CHILD_DIR = path.join(PROJECT_DIR, '子目录-child')
 fs.mkdirSync(PROJECT_DIR, { recursive: true })
 fs.mkdirSync(CHILD_DIR, { recursive: true })
 fs.mkdirSync(USER_DATA, { recursive: true })
+fs.writeFileSync(path.join(USER_DATA, 'ui-prefs.json'), JSON.stringify({
+  workspace: { enabled: ['terminal'], start: 'terminal' },
+}))
 fs.writeFileSync(PROJECTS_FILE, JSON.stringify({
   projects: [{
     id: 'proj-cwd-e2e',
@@ -53,7 +56,7 @@ fs.writeFileSync(LAYOUT_FILE, JSON.stringify({
 
 const FLOW = `(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-  const headerSmall = () => document.querySelector('.terminal-grid .term-pane .term-pane-title small')?.textContent?.trim() || ''
+  const headerPath = () => document.querySelector('.terminal-grid .term-pane .term-pane-title')?.title.split('\\n')[0] || ''
   const headerTitle = () => document.querySelector('.terminal-grid .term-pane .term-pane-title strong')?.textContent?.trim() || ''
   const sessions = async () => (await window.gitReport.terminalList().catch(() => null))?.sessions || []
 
@@ -72,7 +75,7 @@ const FLOW = `(async () => {
     await wait(500)
   }
   await wait(800)
-  const beforeHeader = headerSmall()
+  const beforeHeader = headerPath()
   const beforeTitle = headerTitle()
   const beforePtyCwd = (await sessions()).find((s) => s.id === session.id)?.cwd || ''
 
@@ -80,7 +83,8 @@ const FLOW = `(async () => {
   await window.gitReport.terminalWrite(session.id, 'Set-Location -LiteralPath ' + JSON.stringify(${JSON.stringify(CHILD_DIR)}).replace(/"/g, "'") + '\\r')
 
   // 3) 等标题栏显示新目录（写可能抢在 shell 就绪前被吃掉，重发几次）
-  const shortPath = (p) => p.split(/[\\\\/]/).filter(Boolean).slice(-2).join('/')
+  const expected = ${JSON.stringify(fs.realpathSync.native(CHILD_DIR))}
+  const normalize = (p) => p.replaceAll('\\\\', '/').toLowerCase()
   let afterHeader = ''
   let afterTitle = ''
   let afterPtyCwd = ''
@@ -88,15 +92,17 @@ const FLOW = `(async () => {
     if (i > 0 && i % 6 === 0) {
       await window.gitReport.terminalWrite(session.id, 'Set-Location -LiteralPath ' + JSON.stringify(${JSON.stringify(CHILD_DIR)}).replace(/"/g, "'") + '\\r')
     }
-    afterHeader = headerSmall()
+    afterHeader = headerPath()
     afterTitle = headerTitle()
     afterPtyCwd = (await sessions()).find((s) => s.id === session.id)?.cwd || ''
-    if (afterHeader === shortPath(${JSON.stringify(CHILD_DIR)}) && afterTitle === ${JSON.stringify(path.basename(CHILD_DIR))}) break
+    if (afterHeader === afterPtyCwd && normalize(afterPtyCwd) === normalize(expected)
+        && afterTitle === ${JSON.stringify(path.basename(CHILD_DIR))}) break
     await wait(500)
   }
   return {
     ok: beforeTitle === ${JSON.stringify(path.basename(PROJECT_DIR))}
-      && afterHeader === shortPath(${JSON.stringify(CHILD_DIR)})
+      && beforeHeader === beforePtyCwd
+      && afterHeader === afterPtyCwd && normalize(afterPtyCwd) === normalize(expected)
       && afterTitle === ${JSON.stringify(path.basename(CHILD_DIR))},
     beforeTitle,
     afterTitle,
@@ -104,16 +110,17 @@ const FLOW = `(async () => {
     beforePtyCwd,
     afterHeader,
     afterPtyCwd,
-    expected: shortPath(${JSON.stringify(CHILD_DIR)}),
+    expected,
   }
 })()`
 
 const env = {
   ...process.env,
   PROJECT_MANAGER_USER_DATA: USER_DATA,
+  SMOKE_HIDDEN: '1',
   SMOKE_EXIT_MS: '80000',
   SMOKE_VIEW: '终端工作台',
-  SMOKE_CLICK_MS: '1500',
+  SMOKE_CLICK_MS: '80000',
   SMOKE_EVAL: FLOW,
   SMOKE_EVAL_MS: '2500',
   SMOKE_WIDTH: '1400',

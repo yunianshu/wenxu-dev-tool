@@ -14,11 +14,12 @@
     >
       <el-menu-item-group v-for="group in groups" :key="group.id" :class="{ 'system-nav-group': group.id === 'system' }">
         <template #title><span class="sidebar-group-label" :aria-hidden="collapsed">{{ group.label }}</span></template>
-        <el-tooltip v-for="item in group.items" :key="item.id" :content="pluginBusy(item.id) ? `${item.label}（任务进行中）` : item.label" :disabled="!collapsed" :trigger="['hover', 'focus']" :trigger-keys="[]" placement="right" :show-after="240" :hide-after="0">
-          <el-menu-item :index="item.id" :aria-label="pluginBusy(item.id) ? `${item.label}（任务进行中）` : item.label" :tabindex="modelValue === item.id ? 0 : -1" @keydown="onItemKeydown">
+        <el-tooltip v-for="item in group.items" :key="item.id" :content="item.hint || item.label" :disabled="!collapsed" :trigger="['hover', 'focus']" :trigger-keys="[]" placement="right" :show-after="240" :hide-after="0">
+          <el-menu-item :index="item.id" :aria-label="item.hint || item.label" :aria-current="modelValue === item.id ? 'page' : undefined"
+            :tabindex="modelValue === item.id ? 0 : -1" @keydown="onItemKeydown">
             <!-- 有后台任务时图标换成转圈：收起侧栏后只剩图标，任务状态仍然看得见 -->
-            <el-icon class="nav-ico" :class="{ 'is-loading': pluginBusy(item.id) }">
-              <component :is="pluginBusy(item.id) ? 'Loading' : item.icon" />
+            <el-icon class="nav-ico" :class="{ 'is-loading': item.busy }">
+              <component :is="item.busy ? 'Loading' : item.icon" />
             </el-icon>
             <span class="sidebar-item-label" :aria-hidden="collapsed">{{ item.label }}</span>
           </el-menu-item>
@@ -50,7 +51,10 @@ defineEmits(['update:modelValue', 'toggle-collapse'])
 
 const groups = computed(() => [
   ...pluginGroups.map(group => ({
-    ...group, items: group.items.filter(item => hasPlugin(item.id)),
+    ...group, items: group.items.filter(item => hasPlugin(item.id)).map(item => {
+      const busy = pluginBusy(item.id)
+      return { ...item, busy, hint: busy ? `${item.label}（任务进行中）` : item.label }
+    }),
   })).filter(group => group.items.length),
   { id: 'system', label: '', items: [
     { id: 'plugins', label: '插件中心', icon: 'Grid' },

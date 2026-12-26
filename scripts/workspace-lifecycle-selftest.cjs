@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const { transformSync } = require('esbuild')
 
 function gitActivity(state) {
   const handlers = new Map()
@@ -23,6 +24,56 @@ function gitActivity(state) {
   const activity = sandbox.module.exports
   activity.registerGitIpc()
   return { activity, scans, handlers }
+}
+
+async function verifyWorkspaceSaves(state, resolveWorkspace) {
+  const writes = []
+  let confirm
+  let response = new Promise(resolve => { confirm = resolve })
+  const sandbox = {
+    module: {},
+    require(id) { assert.equal(id, '../store'); return { state } },
+    window: { gitReport: { uiPrefsSave(value) {
+      writes.push(structuredClone(value))
+      if (response instanceof Error) throw response
+      return response
+    } } },
+  }
+  const file = path.join(__dirname, '../src/utils/ui-prefs.js')
+  const { code } = transformSync(fs.readFileSync(file, 'utf8'), { format: 'cjs', target: 'node20' })
+  vm.runInNewContext(code, sandbox, { filename: file })
+  const { saveUiPrefs, applyTheme } = sandbox.module.exports
+
+  state.ui.workspace = resolveWorkspace({ enabled: [] })
+  const project = saveUiPrefs(() => resolveWorkspace({ enabled: ['projects'], start: 'projects' }))
+  state.ui.sidebarCollapsed = true
+  const sidebar = saveUiPrefs()
+  const terminal = saveUiPrefs(({ enabled, start }) => resolveWorkspace({ enabled: [...enabled, 'terminal'], start }))
+  const theme = applyTheme('dark')
+  assert.equal(writes.length, 1, '插件写入尚未确认，其他偏好不能覆盖清单')
+  assert.deepEqual(state.ui.workspace.enabled, [], '写入成功前不显示插件')
+  response = { ok: true }
+  confirm(response)
+  await Promise.all([project, sidebar, terminal, theme])
+  assert.deepEqual(writes[1].workspace, { enabled: ['projects'], start: 'projects' })
+  assert.deepEqual(writes.at(-1).workspace, { enabled: ['projects', 'terminal'], start: 'projects' })
+  assert.equal(writes.at(-1).sidebarCollapsed, true)
+  assert.equal(writes.at(-1).theme, 'dark')
+  assert.deepEqual(state.ui.workspace, writes.at(-1).workspace)
+
+  for (const failure of [{ ok: false }, new Error('写入中断')]) {
+    response = failure
+    const failed = saveUiPrefs(() => resolveWorkspace({ enabled: [] }))
+    response = { ok: true }
+    const retry = saveUiPrefs()
+    if (failure instanceof Error) await assert.rejects(failed, /写入中断/)
+    else assert.equal((await failed).ok, false)
+    await retry
+    assert.deepEqual(writes.at(-1).workspace, { enabled: ['projects', 'terminal'], start: 'projects' }, '失败后保留上次确认的清单')
+  }
+  await saveUiPrefs(({ enabled, start }) => resolveWorkspace({ enabled: enabled.filter(id => id !== 'projects'), start }))
+  assert.deepEqual(writes.at(-1).workspace, { enabled: ['terminal'], start: 'plugins' })
+  console.log('  ✓ 连续添加插件、收起侧栏和切换主题保留完整偏好，写入失败不影响下一次操作')
 }
 
 async function main() {
@@ -81,6 +132,7 @@ async function main() {
   state.deploy.runs.get('乙').running = false
   assert.equal(pluginBusy('deploy'), false)
   console.log('  ✓ 生成或提交期间锁定对应插件，最后一项部署完成后才解除锁定')
+  await verifyWorkspaceSaves(state, resolveWorkspace)
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1 })

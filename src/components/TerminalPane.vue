@@ -1,18 +1,18 @@
 <template>
   <div class="term-pane" :class="{ 'is-focused': focused, 'is-dead': pane.exited, 'is-drop-target': dropTarget }" @mousedown="emit('focus')" @focusin="emit('focus')">
-    <header class="term-pane-head">
-      <span class="term-dot" :class="statusClass" />
+    <header class="term-pane-head" :aria-busy="busy">
+      <span class="term-dot" :class="statusClass" role="img" :aria-label="statusText" :title="statusText" />
       <button type="button" class="term-pane-title" :class="{ movable }"
-        :aria-label="movable ? currentDirName + '，拖动或用方向键交换窗格' : currentDirName"
-        :title="movable ? displayCwd + ' · 拖动或用方向键交换窗格' : displayCwd"
-        @pointerdown="emit('move-start', $event)" @keydown="movable && emit('move-key', $event)" @click="term?.focus()">
+        :title="titleHint" :aria-label="titleHint"
+        @pointerdown="emit('move-start', $event)" @keydown="movable && emit('move-key', $event)" @click="focusTerminal">
         <strong>{{ currentDirName }}</strong>
-        <small>{{ shortCwd }}</small>
+        <small v-if="projectHint">{{ projectHint }}</small>
       </button>
       <div class="term-pane-actions">
-        <el-dropdown v-if="shellOptions.length > 1" trigger="click" size="small" @command="restartWith">
-          <button type="button" class="term-mini term-shell" :title="`切换终端，当前为 ${pane.shellLabel || '自动'}`">
-            <span>{{ pane.shellLabel || '自动' }}</span><el-icon><ArrowDown /></el-icon>
+        <el-dropdown v-if="shellOptions.length > 1" trigger="click" size="small" :disabled="busy" @command="restartWith">
+          <button type="button" class="term-mini term-shell" :disabled="busy"
+            :title="shellHint" :aria-label="shellHint">
+            <span>{{ shellName }}</span><el-icon><ArrowDown /></el-icon>
             <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5">
               <path d="m2 3 5 5-5 5m6 0h6" />
             </svg>
@@ -25,24 +25,20 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <button type="button" class="term-mini" title="重新打开该项目的会话" @click="restart">
+        <button v-if="!error && !pane.exited" type="button" class="term-mini" :disabled="busy" title="重新打开该项目的会话" @click="ensureSession({ reopen: true })">
           <el-icon><Refresh /></el-icon>
         </button>
-        <button type="button" class="term-mini" title="关闭这个窗格" @click="emit('close')">
+        <button type="button" class="term-mini" :disabled="busy" title="关闭这个窗格" @click="emit('close')">
           <el-icon><Close /></el-icon>
         </button>
       </div>
     </header>
     <div ref="hostRef" class="term-host">
-      <div ref="fitHostRef" class="term-fit" />
-    </div>
-    <div v-if="error" class="term-overlay">
-      <p>{{ error }}</p>
-      <button type="button" class="term-retry" @click="restart">重试</button>
-    </div>
-    <div v-else-if="pane.exited" class="term-overlay">
-      <p>会话已结束{{ pane.exitCode === null ? '' : `（退出码 ${pane.exitCode}）` }}</p>
-      <button type="button" class="term-retry" @click="restart">重新打开</button>
+      <div ref="fitHostRef" class="term-fit" :inert="!ready" />
+      <div v-if="!busy && (error || pane.exited)" class="term-overlay" role="status">
+        <p>{{ error || (pane.exitCode == null ? '会话已结束' : `已退出（退出码 ${pane.exitCode}）`) }}</p>
+        <button type="button" class="term-retry" @click="ensureSession({ reopen: true })">{{ error ? '重试' : '重新打开' }}</button>
+      </div>
     </div>
   </div>
 </template>
@@ -61,20 +57,21 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { ElMessage } from 'element-plus'
 import { ArrowDown, Close, Refresh } from '@element-plus/icons-vue'
 import '@xterm/xterm/css/xterm.css'
-import { shortPath } from '../utils/path'
 import { terminalFontStack } from '../utils/ui-prefs'
 import { applyTerminalUnicode } from '../utils/terminal-unicode'
 
 const props = defineProps({
   pane: { type: Object, required: true },        // { projectId, projectName, cwd, sessionCwd?, shellId, sessionId, shellLabel, exited, exitCode }
   focused: { type: Boolean, default: false },
+  closing: { type: Boolean, default: false },
   movable: { type: Boolean, default: false },
   /** 拖入文件时悬停在本窗格：只做视觉提示，落点由父组件的 Tauri 拖放事件判定 */
   dropTarget: { type: Boolean, default: false },
   shellOptions: { type: Array, default: () => [] },
-  /** 终端字号（px），纯外观偏好，由 ui-prefs.json 持久化，在终端工作台工具栏调整 */
+  /** 终端字号（px），由「设置 → 界面偏好」统一调整 */
   fontSize: { type: Number, default: 13 },
   fontFamily: { type: String, default: '' },
 })
@@ -83,18 +80,35 @@ const emit = defineEmits(['focus', 'close', 'session', 'update:shell', 'move-sta
 const hostRef = ref(null)
 const fitHostRef = ref(null)
 const error = ref('')
+const connecting = ref(true)
+const busy = computed(() => connecting.value || props.closing)
+const ready = computed(() => !busy.value && !error.value && !props.pane.exited && !!props.pane.sessionId)
 // 会话的实时目录：shell 里 cd 后由主进程经 OSC 7 / OSC 9;9 上报（sessionCwd），
 // 没上报过就回落到窗格绑定的项目目录（pane.cwd）。两者分开存：pane.cwd 是窗格
 // 归属（项目目录改了要重开会话），不能被 cd 改写，否则挂载期的「目录变化→重开」
 // watch 会误判成项目目录变更把会话关掉
 const displayCwd = computed(() => props.pane.sessionCwd || props.pane.cwd || '')
 const currentDirName = computed(() => displayCwd.value.split(/[\\/]/).filter(Boolean).at(-1) || props.pane.projectName || '未命名项目')
-const shortCwd = computed(() => shortPath(displayCwd.value))
+// 同名项目只显示一次目录；切换目录后仍能看出这一格属于哪个项目。
+const projectHint = computed(() => {
+  const project = props.pane.projectName || ''
+  const normalize = name => name.toLowerCase().replace(/[\s._-]/g, '')
+  return props.pane.cwd && normalize(project) !== normalize(currentDirName.value) ? project : ''
+})
+const titleHint = computed(() => [
+  displayCwd.value || currentDirName.value, projectHint.value, props.movable && '拖动或用方向键交换窗格',
+].filter(Boolean).join('\n'))
+const shellName = computed(() => (props.pane.shellLabel || '自动').replace(/^Windows PowerShell /, 'PowerShell '))
+const shellHint = computed(() => `切换终端，当前为 ${props.pane.shellLabel || '自动'}`)
 const statusClass = computed(() => {
+  if (busy.value) return 'is-pending'
   if (error.value) return 'is-error'
   if (props.pane.exited) return 'is-dead'
-  return 'is-live'
+  return ready.value ? 'is-live' : 'is-pending'
 })
+const statusText = computed(() => props.closing ? '正在关闭' : ({
+  'is-pending': '正在连接', 'is-error': '连接失败', 'is-dead': '会话已结束', 'is-live': '已连接',
+})[statusClass.value])
 
 let term = null
 let fitAddon = null
@@ -215,9 +229,16 @@ function copySelection() {
  *  会按程序请求的 bracketed paste mode 包裹 200~/201~（kimi 等 TUI 依赖此语义） */
 async function pasteFromClipboard() {
   try {
+    const sid = props.pane.sessionId
     const text = await window.gitReport.readText()
-    if (text && !props.pane.exited) term?.paste(text)
+    if (text && ready.value && sid === props.pane.sessionId) term?.paste(text)
   } catch { /* 剪贴板读取失败保持静默，不打断终端 */ }
+}
+
+function focusTerminal() {
+  if (!term || !ready.value) return false
+  term.focus()
+  return true
 }
 
 /**
@@ -232,14 +253,12 @@ function shellQuotePath(p) {
 }
 
 function insertPaths(paths) {
-  if (!term || props.pane.exited || !Array.isArray(paths) || !paths.length) return false
-  term.focus()
+  if (!Array.isArray(paths) || !paths.length || !focusTerminal()) return false
   term.paste(paths.map(shellQuotePath).join(' '))
-  emit('focus')
   return true
 }
 
-defineExpose({ insertPaths })
+defineExpose({ insertPaths, focusTerminal })
 
 /**
  * 复制/粘贴键约定（对齐 Windows Terminal）：
@@ -316,12 +335,24 @@ watch(() => [props.fontSize, props.fontFamily], ([size, family]) => {
   scheduleFit()
 })
 
-async function ensureSession() {
+async function ensureSession({ reopen = false, shellId = props.pane.shellId } = {}) {
   const pane = props.pane
-  if (pane.sessionId || disposed) return
+  if (disposed || props.closing || (pane.sessionId && !reopen)) return
   const token = ++sessionToken
+  const previousFocus = document.activeElement
+  connecting.value = true
   error.value = ''
   try {
+    if (reopen) {
+      if (pane.sessionId) {
+        const closed = await window.gitReport.terminalClose(pane.sessionId)
+        if (token !== sessionToken) return
+        if (!closed?.ok) throw new Error(closed?.error || '关闭原会话失败')
+      }
+      reportSession({ sessionId: '', sessionCwd: '', shellLabel: '', pid: 0, exited: false, exitCode: null })
+      discardPendingOutput()
+      term.reset()
+    }
     // 先按当前视图尺寸 fit 再建会话：term 刚 open 时是默认 80×24，
     // 用默认尺寸创建的 pty 要等防抖 fit 才会纠正，而那次 fit 的 resize
     // 上报可能早于 sessionId 落位被丢掉（见下方 watch），pty 就停在 80×24，
@@ -334,69 +365,83 @@ async function ensureSession() {
     // 按目录匹配会把好好活着的会话误判成孤儿关掉
     const existing = await window.gitReport.terminalList()
     if (token !== sessionToken) return
-    const mine = (existing?.sessions || []).filter((s) => s.paneId && s.paneId === pane.paneId)
+    if (!existing?.ok) throw new Error(existing?.error || '读取终端会话失败')
+    const mine = existing.sessions.filter((s) => s.paneId && s.paneId === pane.paneId)
     const hit = mine.find((s) => !s.exited)
     // 本窗格名下其余的只能是已退出未清走的残留，顺手清掉
     for (const stale of mine) {
       if (stale.id !== hit?.id) await window.gitReport.terminalClose(stale.id).catch(() => {})
+      if (token !== sessionToken) return
     }
+    let session
     if (hit) {
       pendingReplay = true
       const res = await window.gitReport.terminalAttach(hit.id)
-      if (token !== sessionToken) { pendingReplay = false; return }
+      if (token !== sessionToken) return
       if (!res?.ok) throw new Error(res?.error || '恢复会话失败')
       term.reset()
       term.write(res.output || '')
-      pendingReplay = false
-      // sessionCwd 取会话当前目录：切页期间用户 cd 过的话，标题直接跟上
-      reportSession({ sessionId: hit.id, sessionCwd: hit.cwd, shellLabel: hit.shellLabel, pid: hit.pid, exited: false, exitCode: null })
-      if (props.focused) term.focus()
-      return
+      // 取附加时的目录和退出状态，避免覆盖读取列表后发生的变化。
+      session = { ...hit, ...res }
+    } else {
+      const res = await window.gitReport.terminalCreate({
+        paneId: pane.paneId,
+        projectId: pane.projectId,
+        projectName: pane.projectName,
+        cwd: pane.cwd,
+        cols: term.cols,
+        rows: term.rows,
+        shellId,
+      })
+      if (token !== sessionToken) {
+        // 已被卸载或重开取代：就地回收，绝不留无人认领的会话
+        if (res?.ok) window.gitReport.terminalClose(res.session.id).catch(() => {})
+        return
+      }
+      if (!res?.ok) throw new Error(res?.error || '创建终端会话失败')
+      session = res.session
+      // 创建成功后才保存所选终端；失败重试仍沿用原配置。
+      if (shellId !== pane.shellId) emit('update:shell', { paneId: pane.paneId, shellId })
     }
-    const res = await window.gitReport.terminalCreate({
-      paneId: pane.paneId,
-      projectId: pane.projectId,
-      projectName: pane.projectName,
-      cwd: pane.cwd,
-      cols: term.cols,
-      rows: term.rows,
-      shellId: pane.shellId,
-    })
-    if (token !== sessionToken) {
-      // 已被卸载或重开取代：就地回收，绝不留无人认领的会话
-      if (res?.ok) window.gitReport.terminalClose(res.session.id).catch(() => {})
-      return
-    }
-    if (!res?.ok) throw new Error(res?.error || '创建终端会话失败')
     reportSession({
-      sessionId: res.session.id,
-      sessionCwd: res.session.cwd,
-      shellLabel: res.session.shellLabel,
-      pid: res.session.pid,
-      exited: false,
-      exitCode: null,
+      sessionId: session.id,
+      sessionCwd: session.cwd,
+      shellLabel: session.shellLabel,
+      pid: session.pid,
+      exited: !!session.exited,
+      exitCode: session.exitCode ?? null,
     })
-    if (props.focused) term.focus()
   } catch (err) {
-    error.value = (err && err.message) || String(err)
+    if (token !== sessionToken) return
+    const message = err?.message || String(err)
+    // 关闭失败时原会话仍可用，不清空画面或阻止继续操作。
+    if (pane.sessionId && !pane.exited) ElMessage.error(message)
+    else error.value = message
+  } finally {
+    if (token === sessionToken) {
+      pendingReplay = false
+      connecting.value = false
+      // 等待输入区解除 inert。慢启动期间若用户已移到其他控件，不抢走焦点。
+      await nextTick()
+      const active = document.activeElement
+      if (token === sessionToken && props.focused &&
+        (active === document.body || active === previousFocus || hostRef.value?.parentElement?.contains(active))) {
+        focusTerminal()
+      }
+    }
   }
 }
 
-/** 重新打开：关闭旧会话并按当前 shell 选择新建 */
-async function restart() {
-  const sid = props.pane.sessionId
-  if (sid) await window.gitReport.terminalClose(sid).catch(() => {})
-  reportSession({ sessionId: '', sessionCwd: '', exited: false, exitCode: null })
-  error.value = ''
-  discardPendingOutput()
-  if (term) term.reset()
-  await ensureSession()
-}
-
-/** 切换 shell：先记住选择（布局要落盘），再重开会话 */
+/** 选择当前正在使用的 shell 只记录偏好，不中断正在运行的命令。 */
 function restartWith(shellId) {
-  emit('update:shell', { paneId: props.pane.paneId, shellId })
-  restart()
+  if (busy.value) return
+  const selected = props.shellOptions.find(opt => opt.id === shellId)
+  if (ready.value && selected?.label === props.pane.shellLabel) {
+    if (shellId !== props.pane.shellId) emit('update:shell', { paneId: props.pane.paneId, shellId })
+    focusTerminal()
+    return
+  }
+  ensureSession({ reopen: true, shellId })
 }
 
 onMounted(async () => {
@@ -427,7 +472,7 @@ onMounted(async () => {
   // 键盘输入原样透传（含 Ctrl+C 等控制字符）；会话不存在时静默丢弃
   term.onData((data) => {
     const sid = props.pane.sessionId
-    if (!sid) return
+    if (!ready.value) return
     window.gitReport.terminalWrite(sid, data).catch(() => {})
   })
 
@@ -454,6 +499,11 @@ onMounted(async () => {
     observer = new ResizeObserver(() => scheduleFit())
     observer.observe(hostRef.value)
   }
+  // 关闭请求期间切走又回来：成功时父组件会移除本格，失败时才需恢复原会话。
+  if (props.closing) {
+    watch(() => props.closing, () => ensureSession(), { once: true, flush: 'post' })
+    return
+  }
   await nextTick()
   await ensureSession()
 })
@@ -467,14 +517,9 @@ watch(() => props.pane.sessionId, (sid) => {
 
 /** 窗格换了项目/目录（项目页改了本地目录）：旧会话作废，按新项目重开。
  *  只盯 pane.cwd（窗格归属）；shell 里 cd 走的是 sessionCwd，不会触发这里 */
-watch(() => props.pane.cwd, async (next, prev) => {
+watch(() => props.pane.cwd, (next, prev) => {
   if (!term || !prev || next === prev) return
-  const sid = props.pane.sessionId
-  if (sid) await window.gitReport.terminalClose(sid).catch(() => {})
-  reportSession({ sessionId: '', sessionCwd: '', exited: false, exitCode: null })
-  discardPendingOutput()
-  term.reset()
-  await ensureSession()
+  ensureSession({ reopen: true })
 })
 
 onBeforeUnmount(() => {
@@ -491,7 +536,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 窗格标题与终端同属深色工作区，焦点通过细强调线提示。 */
+/* 只改变活动窗格的标题底色，不在终端四周加描边。 */
 .term-pane {
   container-type: inline-size;
   position: relative;
@@ -502,7 +547,7 @@ onBeforeUnmount(() => {
 }
 
 .term-pane.is-focused .term-pane-head {
-  box-shadow: inset 0 2px 0 #4aa797;
+  background: #193b3c;
 }
 
 /* 拖入文件时只改变底色，不遮挡终端内容。 */
@@ -519,8 +564,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  padding: 0 12px;
-  height: 38px;
+  padding: 0 8px 0 12px;
+  height: 34px;
   background: #1c232c;
 }
 
@@ -529,16 +574,17 @@ onBeforeUnmount(() => {
   height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #c9cfd6;
+  background: #93a1b2;
 }
 
 .term-dot.is-live { background: #64cbb4; }
-.term-dot.is-dead { background: #c9a227; }
-.term-dot.is-error { background: #d9534f; }
+.term-dot.is-dead { background: #ecc064; }
+.term-dot.is-error { background: #ff8984; }
 
 .term-pane-title {
   height: 100%;
-  justify-content: center;
+  align-items: center;
+  gap: 9px;
   border: 0;
   background: transparent;
   padding: 0;
@@ -546,14 +592,12 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   display: flex;
-  flex-direction: column;
   min-width: 0;
   flex: 1;
   line-height: 1.25;
 }
 
 .term-pane-title.movable { cursor: grab; touch-action: none; user-select: none; }
-.term-pane-title:focus-visible { outline: 2px solid #64cbb4; outline-offset: -2px; }
 .term-pane.is-moving-source .term-pane-title { cursor: grabbing; }
 .term-pane.is-moving-source .term-pane-head { opacity: .55; }
 .term-pane.is-swap-target::after {
@@ -565,64 +609,86 @@ onBeforeUnmount(() => {
 }
 .term-pane.is-swap-target .term-pane-head { background: #214946; }
 
-.term-pane-title strong {
-  font-size: 13px;
-  color: #edf2f5;
+.term-pane-title strong,
+.term-pane-title small,
+.term-shell > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.term-pane-title small {
-  font-size: 11px;
-  color: #8f9dad;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.term-pane-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #edf2f5;
 }
+
+.term-pane-title small {
+  max-width: 40%;
+  font-size: 12px;
+  color: #adbbc9;
+}
+
+.term-pane.is-focused .term-pane-title strong { color: #eafffa; }
+.term-pane.is-focused .term-pane-title small { color: #afccc9; }
 
 .term-pane-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .term-mini {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  height: 24px;
-  padding: 0 6px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: #9ba8b6;
-  font-size: 12px;
+  color: #b8c6d4;
+  font-size: 14px;
   cursor: pointer;
 }
 
+.term-shell { width: auto; max-width: 140px; padding: 0 5px; font-size: 12px; }
+.term-shell > .el-icon { flex-shrink: 0; }
 .term-shell > svg { display: none; width: 14px; height: 14px; }
-.term-mini:hover {
-  background: #2c3540;
+.term-mini:disabled { cursor: default; opacity: .55; }
+.term-mini:enabled:hover, .term-retry:hover {
+  background: rgb(255 255 255 / 10%);
   color: #fff;
 }
-.term-mini:focus-visible { outline: 2px solid #64cbb4; outline-offset: -2px; }
+:is(.term-pane-title, .term-mini, .term-retry):focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 -2px #64cbb4;
+}
+@media (forced-colors: active) {
+  :is(.term-pane-title, .term-mini, .term-retry):focus-visible { outline-color: Highlight; }
+}
 
 /* 依据窗格本身切换标题密度，最窄时仍给拖动和每个操作保留命中区。 */
+@container (max-width: 448px) {
+  .term-pane-title small { display: none; }
+}
 @container (max-width: 364px) {
-  .term-pane-head { padding: 0 6px; gap: 4px; }
-  .term-pane-actions { gap: 2px; }
-  .term-mini { width: 24px; justify-content: center; padding: 0; }
+  .term-pane-head { padding: 0 4px 0 8px; gap: 6px; }
+  .term-shell { width: 26px; padding: 0; }
   .term-shell > span, .term-shell > .el-icon { display: none; }
   .term-shell > svg { display: block; }
 }
 @container (max-width: 215px) {
-  .term-pane-title small { display: none; }
-  .term-pane-head { height: 32px; }
+  .term-pane-head { padding: 0 4px 0 6px; gap: 4px; }
+  .term-mini { width: 24px; height: 24px; }
 }
 
 .term-host {
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: 6px 8px 8px;
@@ -657,14 +723,15 @@ onBeforeUnmount(() => {
 
 .term-overlay {
   position: absolute;
-  inset: 34px 0 0;
+  inset: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 16px;
-  background: rgba(18, 22, 29, .88);
+  gap: 6px;
+  padding: 6px 10px;
+  background: rgba(18, 22, 29, .94);
   color: #d7dde8;
   font-size: 13px;
   text-align: center;
@@ -672,22 +739,21 @@ onBeforeUnmount(() => {
 
 .term-overlay p {
   margin: 0;
-  line-height: 1.7;
+  line-height: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .term-retry {
-  height: 30px;
-  padding: 0 14px;
+  flex: 0 0 26px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: #d7dde8;
+  color: #81d8c2;
   font-size: 13px;
   cursor: pointer;
 }
 
-.term-retry:hover {
-  border-color: var(--brand-accent);
-  color: #fff;
-}
 </style>

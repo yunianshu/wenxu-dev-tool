@@ -437,7 +437,7 @@ async function main() {
   }
 
   // 所有拼图都应铺满可用区域，分隔条只出现在两个不同窗格的接缝上。
-  const { terminalLayout: arrange, layoutOptions, terminalDividers, fitShares, MAX_PANES } = await import('../src/utils/terminal-layout.js')
+  const { terminalLayout: arrange, layoutOptions, terminalDividers, fitShares, autoSideColumns, MAX_PANES } = await import('../src/utils/terminal-layout.js')
   assert.strictEqual(MAX_PANES, ptyService.MAX_SESSIONS)
   let checked = 0
   for (let count = 1; count <= MAX_PANES; count += 1) {
@@ -485,6 +485,18 @@ async function main() {
   }
   assert.deepStrictEqual(fitShares([1, 0], [0.6, 0.4]), [0.6, 0.4])
   assert.deepStrictEqual(fitShares([0.125, 0.375], [0.5, 0.5]), [0.25, 0.75])
+  for (const count of [5, 7]) {
+    const { columns } = arrange(count)
+    const restored = fitShares([0.44, 0.28, 0.28], columns)
+    const compact = autoSideColumns(restored, columns, 1092, 16)
+    assert(compact[1] * 1092 >= 384 && compact[1] === compact[2], '小窗为长路径留出 40 列')
+    assert(compact[0] * 1092 >= 296 && compact[0] * 2 > compact[1], '跨行主窗仍为最大窗格')
+    assert(autoSideColumns(restored, columns, 1092, 13)[0] > compact[0], '小字号下主窗保留更多宽度')
+    assert(autoSideColumns(restored, columns, 780, 16).every(w => Math.abs(w - 1 / 3) < 1e-6), '过窄时三列等宽')
+    assert.deepStrictEqual(autoSideColumns(restored, columns, 1692, 16), columns, '放大后自动恢复默认比例')
+    const manual = [0.5, 0.3, 0.2]
+    assert.deepStrictEqual(autoSideColumns(manual, columns, 1092, 16), manual, '保留用户拖动后的比例')
+  }
   check('拼图覆盖完整，分隔条只落在接缝，布局可保存并读回', checked > 0, `${checked} 种组合`)
 
   // ─── 5. 布局持久化 ───

@@ -8,6 +8,7 @@ export const FONT_FAMILY_DEFAULT = ''
 const DEFAULT_FONT_STACK = 'Consolas, "Cascadia Mono", "Sarasa Mono SC", Menlo, monospace'
 let terminalFontRevision = 0
 let themeRevision = 0
+let pendingSave
 const THEME_CACHE_KEY = 'personnel-plm-theme'
 
 export function normalizeTheme(value) { return value === 'dark' ? 'dark' : 'light' }
@@ -72,16 +73,30 @@ export function restoreTerminalFontPrefs(saved, revision) {
  *
  * 主进程 ui-prefs.js 是以**整份偏好**为单位 normalize + 落盘的，只传自己关心的字段
  * 会把其余字段重置为默认值（比如调终端字号时把侧栏收起状态抹掉）。
- * 所有写入点统一走这里，从 store 取当前完整状态。
+ * 按顺序写入，轮到本次操作时再读取完整状态。插件变更必须在上次确认的清单上计算，
+ * 写入成功才更新菜单，避免收起侧栏或切换主题时将刚添加的插件覆盖回去。
  */
-export function saveUiPrefs(workspace = state.ui.workspace) {
-  return window.gitReport?.uiPrefsSave?.({
-    theme: normalizeTheme(state.ui.theme),
-    sidebarCollapsed: state.ui.sidebarCollapsed,
-    terminalFontSize: state.ui.terminalFontSize,
-    terminalFontFamily: state.ui.terminalFontFamily,
-    lastProjectId: state.ui.lastProjectId,
-    ...(workspace && { workspace: { enabled: [...workspace.enabled], start: workspace.start } }),
+export function saveUiPrefs(updateWorkspace) {
+  async function write() {
+    const current = state.ui.workspace
+    const workspace = updateWorkspace ? updateWorkspace(current) : current
+    if (updateWorkspace && workspace === current) return { ok: true }
+    const result = await window.gitReport?.uiPrefsSave?.({
+      theme: normalizeTheme(state.ui.theme),
+      sidebarCollapsed: state.ui.sidebarCollapsed,
+      terminalFontSize: state.ui.terminalFontSize,
+      terminalFontFamily: state.ui.terminalFontFamily,
+      lastProjectId: state.ui.lastProjectId,
+      ...(workspace && { workspace: { enabled: [...workspace.enabled], start: workspace.start } }),
+    })
+    if (updateWorkspace && result?.ok) state.ui.workspace = workspace
+    return result
+  }
+
+  const request = pendingSave ? pendingSave.then(write, write) : write()
+  pendingSave = request
+  return request.finally(() => {
+    if (pendingSave === request) pendingSave = null
   })
 }
 

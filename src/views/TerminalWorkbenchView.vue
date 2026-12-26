@@ -5,39 +5,15 @@
          沉浸全屏时顶栏整体不存在（v-if），所以用 v-if 而不是 disabled。 -->
     <Teleport v-if="topbarReady" to="#app-topbar-slot">
       <div class="topbar-page terminal-topbar-page">
-        <div class="terminal-topbar-identity">
+        <div class="topbar-title-group">
           <h1 class="topbar-page-title">终端工作台</h1>
-          <span class="terminal-pane-total">{{ panes.length }} 个窗格</span>
+          <span v-if="panes.length" class="topbar-context terminal-pane-total">{{ panes.length }} 个窗格</span>
         </div>
         <div class="terminal-toolbar">
-          <el-dropdown trigger="click" :disabled="!canAddPane" @command="addPane">
-            <el-button class="terminal-add-button" type="primary" :disabled="!canAddPane"
-              :title="panes.length >= MAX_PANES ? '窗格已达上限，请先关闭不用的窗格' : undefined">
-              <el-icon><Plus /></el-icon>新建终端
-              <el-icon class="el-icon--right"><ArrowDown /></el-icon>
-            </el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item :command="DEFAULT_PROJECT_ID">
-                  默认目录（通用终端）
-                  <span v-if="openPaneCount[DEFAULT_PROJECT_ID]" class="pane-count">已开 {{ openPaneCount[DEFAULT_PROJECT_ID] }}</span>
-                </el-dropdown-item>
-                <el-dropdown-item
-                  v-for="(p, idx) in addableProjects"
-                  :key="p.id"
-                  :command="p.id"
-                  :divided="idx === 0"
-                >
-                  {{ p.name }}
-                  <span v-if="openPaneCount[p.id]" class="pane-count">已开 {{ openPaneCount[p.id] }}</span>
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-
           <el-radio-group v-if="options.length" :model-value="visibleMode" class="terminal-layout-control" aria-label="拼图布局"
-            @change="gridMode = $event">
-            <el-tooltip v-for="opt in options" :key="opt.value" :content="opt.label" placement="bottom" :show-after="250">
+            @change="gridMode = $event" @click="onLayoutClick" @keydown.enter.prevent="focusActivePane">
+            <el-tooltip v-for="opt in options" :key="opt.value" :content="opt.label" placement="bottom"
+              :trigger-keys="[]" :enterable="false" :show-after="300" :hide-after="0">
               <el-radio-button :value="opt.value" :aria-label="opt.label">
                 <span v-if="opt.value === 'auto'">自动</span>
                 <svg v-else class="grid-icon" viewBox="0 0 30 22" aria-hidden="true">
@@ -46,12 +22,34 @@
               </el-radio-button>
             </el-tooltip>
           </el-radio-group>
+
+          <el-button v-if="!hasProjectChoice" ref="addButton" class="terminal-add-button" type="primary"
+            :disabled="!canAddPane" :title="addHint" @click="addPane(DEFAULT_PROJECT_ID)">
+            <el-icon><Plus /></el-icon>新建终端
+          </el-button>
+          <el-dropdown v-else trigger="click" placement="bottom-end" max-height="min(405px, 60vh)"
+            :disabled="!canAddPane" @command="addPane">
+            <el-button ref="addButton" class="terminal-add-button" type="primary" :disabled="!canAddPane" :title="addHint">
+              <el-icon><Plus /></el-icon>新建终端
+              <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu class="terminal-project-menu">
+                <el-dropdown-item v-for="(project, index) in addableProjects" :key="project.id"
+                  :command="project.id" :divided="index === 1"
+                  :title="project.localPath ? project.name + '\n' + project.localPath : undefined">
+                  <span class="terminal-project-name">{{ project.id === DEFAULT_PROJECT_ID ? '默认目录' : project.name }}</span>
+                  <span v-if="openPaneCount[project.id]" class="pane-count">已开 {{ openPaneCount[project.id] }}</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </div>
     </Teleport>
 
     <div v-if="!panes.length" class="terminal-empty">
-      <p>在「新建终端」中选择默认目录或项目</p>
+      <p v-if="restoreDone">{{ hasProjectChoice ? '从右上角新建终端，选择项目或默认目录' : '从右上角新建终端' }}</p>
     </div>
 
     <div v-else ref="gridRef" class="terminal-grid" :style="gridStyle" :class="{ 'is-moving': movingId }"
@@ -63,6 +61,7 @@
         :ref="(el) => setPaneRef(pane.paneId, el)"
         :style="cellStyle(index)"
         :pane="pane"
+        :closing="pane.closing"
         :movable="panes.length > 1"
         :class="{ 'is-moving-source': movingId === pane.paneId, 'is-swap-target': targetId === pane.paneId }"
         @move-start="startSwap(pane.paneId, $event)"
@@ -109,8 +108,9 @@ import { ElMessage } from 'element-plus'
 import { ArrowDown, Plus } from '@element-plus/icons-vue'
 import TerminalPane from '../components/TerminalPane.vue'
 import { state } from '../store'
+import { useProjects } from '../composables/useProjects'
 import { useTopbarReady } from '../composables/useTopbarReady'
-import { MAX_PANES, terminalLayout, layoutOptions, layoutMode, fitShares, terminalDividers } from '../utils/terminal-layout'
+import { MAX_PANES, terminalLayout, layoutOptions, layoutMode, fitShares, terminalDividers, autoSideColumns } from '../utils/terminal-layout'
 /** 无项目时的通用终端标识：传空 cwd 给后台，默认落到用户主目录 */
 const DEFAULT_PROJECT_ID = '__default__'
 const DEFAULT_PROJECT = Object.freeze({ id: DEFAULT_PROJECT_ID, name: '终端', localPath: '' })
@@ -127,6 +127,7 @@ const panes = computed({
   set: (list) => { state.terminal.panes = list },
 })
 const { gridMode, columnWidths, rowHeights, activeIndex } = toRefs(state.terminal)
+const { loadProjects } = useProjects()
 const shellOptions = ref([])
 // ─── 系统文件拖放 ───
 // Tauri 在 Windows 上默认把文件拖放拦在原生层，页面收不到 HTML5 drop，
@@ -139,6 +140,24 @@ let dropDisposed = false
 function setPaneRef(paneId, el) {
   if (el) paneRefs.set(paneId, el)
   else paneRefs.delete(paneId)
+}
+
+const addButton = ref(null)
+
+function focusActivePane() {
+  if (dropDisposed) return
+  const pane = panes.value[activeIndex.value]
+  if (pane) paneRefs.get(pane.paneId)?.focusTerminal()
+  else addButton.value?.$el.focus()
+}
+
+// 鼠标点完布局可接着输入命令。键盘用户仍能连续按方向键选布局，回车返回终端。
+function onLayoutClick(event) {
+  if (!event.detail) return
+  const group = event.currentTarget
+  requestAnimationFrame(() => {
+    if (group.contains(document.activeElement)) focusActivePane()
+  })
 }
 
 /** 物理坐标 → CSS 像素后命中的窗格 id（落在窗格外返回空串） */
@@ -188,9 +207,29 @@ watch([gridMode, () => panes.value.length], () => {
   if (!restoring) resetSizes()
 })
 
+// 自动适配和拖动预览只改变显示尺寸，窗口缩放、取消拖动都不改动持久化比例。
+const autoGrid = computed(() => visibleMode.value === 'auto' && [5, 7].includes(panes.value.length) ? gridRef.value : null)
+const autoWidth = ref(0)
+watch(autoGrid, (grid, _, onCleanup) => {
+  if (!grid) return
+  const gaps = 2 * parseFloat(getComputedStyle(grid).columnGap)
+  // 首次适配要赶在终端写入提示符之前，否则首行可能已按旧列宽换行。
+  autoWidth.value = grid.clientWidth - gaps
+  const observer = new ResizeObserver(([entry]) => { autoWidth.value = entry.contentRect.width - gaps })
+  observer.observe(grid)
+  onCleanup(() => observer.disconnect())
+})
+const previewColumns = ref(null)
+const previewRows = ref(null)
+const shownColumns = computed(() => previewColumns.value || (autoGrid.value
+  ? autoSideColumns(columnWidths.value, layout.value.columns, autoWidth.value, state.ui.terminalFontSize)
+  : columnWidths.value))
+const shownRows = computed(() => previewRows.value || rowHeights.value)
+
+// 某条轨道触及最小值后，剩下的 fr 总和若小于 1，CSS Grid 会留白。按百分数设置权重。
 const gridStyle = computed(() => ({
-  gridTemplateColumns: columnWidths.value.map(w => `minmax(160px, ${w}fr)`).join(' '),
-  gridTemplateRows: rowHeights.value.map(h => `minmax(96px, ${h}fr)`).join(' '),
+  gridTemplateColumns: shownColumns.value.map(w => `minmax(160px, ${100 * w}fr)`).join(' '),
+  gridTemplateRows: shownRows.value.map(h => `minmax(96px, ${100 * h}fr)`).join(' '),
 }))
 
 function cellStyle(index) {
@@ -207,11 +246,12 @@ function dividerStyle({ axis, index, from, to }) {
 
 /** 可添加的项目：只要关联了本地目录就能开窗格。
  *  同一个项目允许重复添加（一个项目开多个终端盯不同命令），所以不再排除已开的项目 */
-const addableProjects = computed(() => state.projects.items.filter((p) => p.localPath))
+const addableProjects = computed(() => [DEFAULT_PROJECT, ...state.projects.items.filter(p => p.localPath)])
+const hasProjectChoice = computed(() => addableProjects.value.length > 1)
 
 /** 各项目已开的窗格数：下拉里标出来，让「已开过也还能再加一个」一眼可见 */
 const openPaneCount = computed(() => {
-  const counts = {}
+  const counts = Object.create(null)
   for (const pane of panes.value) counts[pane.projectId] = (counts[pane.projectId] || 0) + 1
   return counts
 })
@@ -221,6 +261,7 @@ const openPaneCount = computed(() => {
 const restoreDone = ref(false)
 
 const canAddPane = computed(() => restoreDone.value && panes.value.length < MAX_PANES)
+const addHint = computed(() => panes.value.length >= MAX_PANES ? '窗格已达上限，请先关闭不用的窗格' : undefined)
 
 /** 窗格标识：随窗格落盘，切页/重启后据它认回自己的 pty 会话 */
 function newPaneId() {
@@ -235,6 +276,7 @@ function makePane(project, saved = {}) {
     projectName: project.name,
     cwd: project.localPath,
     shellId: saved.shellId || '',
+    closing: false,
     ...IDLE_PANE,
   }
 }
@@ -264,14 +306,36 @@ function addPane(projectId) {
 
 async function removePane(index) {
   const pane = panes.value[index]
-  if (!pane) return
-  if (pane.sessionId) await window.gitReport.terminalClose(pane.sessionId).catch(() => {})
+  if (!pane || pane.closing) return
+  pane.closing = true
+  try {
+    // 附加失败时前端还没有 sessionId，但后台可能仍有这格的会话。不能按项目猜测。
+    let id = pane.sessionId
+    if (!id) {
+      const result = await window.gitReport.terminalList()
+      if (!result?.ok) throw new Error('无法确认会话状态')
+      id = result.sessions.find(session => session.paneId === pane.paneId)?.id
+    }
+    if (id && !(await window.gitReport.terminalClose(id))?.ok) throw new Error('会话未关闭')
+  } catch {
+    pane.closing = false
+    ElMessage.error('关闭终端失败，请重试')
+    if (document.activeElement === document.body) nextTick(focusActivePane)
+    return
+  }
   // 等待后台关闭期间可能已换位，按窗格标识删除。
-  const position = panes.value.findIndex(item => item.paneId === pane.paneId)
+  const position = panes.value.indexOf(pane)
   if (position < 0) return
   const current = panes.value[activeIndex.value]
+  const needsFocus = current === pane && (document.activeElement === document.body ||
+    document.activeElement?.closest('.term-pane')?.dataset.paneId === pane.paneId)
   panes.value.splice(position, 1)
   activeIndex.value = current === pane ? Math.max(0, Math.min(position, panes.value.length - 1)) : Math.max(0, panes.value.indexOf(current))
+  // 若关闭完成前已切走，原视图的布局监听已停止。
+  if (dropDisposed) {
+    resetSizes()
+    writeLayout()
+  } else if (needsFocus) nextTick(focusActivePane)
 }
 
 /** 子组件回传会话状态（含进程退出），落到对应窗格 */
@@ -279,8 +343,11 @@ function onSession(payload) {
   const pane = panes.value.find((p) => p.paneId === payload.paneId)
   if (!pane) return
   Object.assign(pane, payload)
-  if (pane.sessionId) state.terminal.focusedProjectId = pane.projectId
 }
+
+watch(() => panes.value[activeIndex.value]?.projectId, id => {
+  state.terminal.focusedProjectId = id || ''
+}, { immediate: true })
 
 function onShellChange({ paneId, shellId }) {
   const pane = panes.value.find((p) => p.paneId === paneId)
@@ -326,42 +393,56 @@ function moveByKey(index, event) {
 }
 
 function dividerPercent({ axis, index }) {
-  const shares = axis === 'v' ? columnWidths.value : rowHeights.value
+  const shares = axis === 'v' ? shownColumns.value : shownRows.value
   return Math.round(100 * shares.slice(0, index + 1).reduce((sum, value) => sum + value, 0))
 }
 
 function resizeInfo({ axis, index }) {
   const vertical = axis === 'v'
   const target = vertical ? columnWidths : rowHeights
+  const preview = vertical ? previewColumns : previewRows
   // 小窗口下 minmax 可能已撑开某列，以实际像素为起点，避免首次拖动时跳变。
   const style = getComputedStyle(gridRef.value)
   const tracks = (vertical ? style.gridTemplateColumns : style.gridTemplateRows).split(' ').map(parseFloat)
   const size = Math.max(1, tracks.reduce((sum, px) => sum + px, 0))
   const start = tracks.map(px => px / size)
-  return { target, start, index, size, vertical }
+  return { target, preview, start, index, size, vertical }
 }
 
-function applyResize({ target, start, index, size, vertical }, delta) {
+function resizedTracks({ start, index, size, vertical }, delta) {
   const pair = start[index] + start[index + 1]
   const min = Math.min(pair / 2, (vertical ? 160 : 96) / size)
   const value = Math.min(Math.max(start[index] + delta / size, min), pair - min)
+  if (Math.abs(value - start[index]) * size < 0.1) return null
   const next = [...start]
   next[index] = value
   next[index + 1] = pair - value
-  target.value = next
+  return next
 }
 
 function startResize(sep, event) {
   if (event.button !== 0 || !event.isPrimary) return
   event.currentTarget.setPointerCapture(event.pointerId)
   gesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, ...resizeInfo(sep) }
+  // 拖动时焦点仍在终端，须在 xterm 收到 Esc 前取消，避免把按键发给正在运行的任务。
+  window.addEventListener('keydown', cancelResizeOnEscape, true)
+}
+
+function cancelResizeOnEscape(event) {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  cancelPointer()
 }
 
 function resizeByKey(sep, event) {
+  if (gesture) return
   const keys = sep.axis === 'v' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
   if (!keys.includes(event.key)) return
   event.preventDefault()
-  applyResize(resizeInfo(sep), event.key === keys[0] ? -16 : 16)
+  const info = resizeInfo(sep)
+  const next = resizedTracks(info, event.key === keys[0] ? -16 : 16)
+  if (next) info.target.value = next
 }
 
 function movePointer(event) {
@@ -369,7 +450,7 @@ function movePointer(event) {
   const dx = event.clientX - gesture.x
   const dy = event.clientY - gesture.y
   if (!gesture.id) {
-    applyResize(gesture, gesture.vertical ? dx : dy)
+    gesture.preview.value = resizedTracks(gesture, gesture.vertical ? dx : dy)
     return
   }
   if (!movingId.value && Math.hypot(dx, dy) < 5) return
@@ -381,16 +462,22 @@ function movePointer(event) {
 
 function finishPointer(event) {
   if (gesture?.pointer !== event.pointerId) return
-  if (movingId.value) {
+  if (!gesture.id) {
+    movePointer(event)
+    if (gesture.preview.value) gesture.target.value = gesture.preview.value
+  } else if (movingId.value) {
     movePointer(event)
     const from = panes.value.findIndex(pane => pane.paneId === movingId.value)
     const to = panes.value.findIndex(pane => pane.paneId === targetId.value)
     swapPanes(from, to)
+    if (from >= 0 && to >= 0) nextTick(focusActivePane)
   }
   cancelPointer()
 }
 
 function cancelPointer() {
+  window.removeEventListener('keydown', cancelResizeOnEscape, true)
+  if (gesture?.preview) gesture.preview.value = null
   gesture = null
   movingId.value = ''
   targetId.value = ''
@@ -450,6 +537,11 @@ async function restoreLayout() {
   const res = await window.gitReport.terminalLayoutGet().catch(() => null)
   const saved = res?.layout
   if (dropDisposed || !saved?.panes?.length) return
+  // 从空插件清单直接添加终端时，项目请求可能仍在途中。复用该请求再判断项目是否存在。
+  if (state.projects.loading && saved.panes.some(p => p.projectId !== DEFAULT_PROJECT_ID)) {
+    await loadProjects()
+    if (dropDisposed) return
+  }
   restoring = true
   try {
     const restored = []
@@ -533,7 +625,9 @@ function pruneMissingProjects() {
       window.gitReport.terminalClose(pane.sessionId).catch(() => {})
     }
   }
+  const current = panes.value[activeIndex.value]
   panes.value = kept
+  activeIndex.value = Math.max(0, kept.indexOf(current))
 }
 
 watch(() => state.projects.items.map((p) => p.id).join('|'), pruneMissingProjects)
@@ -549,6 +643,7 @@ function focusProject(projectId) {
   const index = panes.value.findIndex((p) => p.projectId === projectId)
   if (index >= 0) {
     activeIndex.value = index
+    nextTick(focusActivePane)
     return
   }
   addPane(projectId)
@@ -565,85 +660,62 @@ function focusProject(projectId) {
   background: var(--surface);
 }
 
-.terminal-topbar-page { gap: 16px; justify-content: space-between; }
-.terminal-topbar-identity { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
-.terminal-topbar-identity .topbar-page-title { color: var(--brand-text); font-size: 22px; }
-.terminal-pane-total { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
-.terminal-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-}
+.terminal-topbar-page { justify-content: space-between; }
+.terminal-pane-total { font-variant-numeric: tabular-nums; }
+.terminal-toolbar { display: flex; align-items: center; gap: 18px; }
 .terminal-grid.is-moving { user-select: none; cursor: grabbing; }
-.terminal-toolbar :deep(.el-button) { min-height: 32px; height: 32px; margin-left: 0; border-radius: 6px; }
-.terminal-toolbar :deep(.terminal-add-button) {
-  --el-button-bg-color: #167c70;
-  --el-button-border-color: #167c70;
-  --el-button-hover-bg-color: #209483;
-  --el-button-hover-border-color: #209483;
-  --el-button-active-bg-color: #11695f;
-  --el-button-active-border-color: #11695f;
-  padding: 0 11px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.terminal-layout-control { margin-left: 10px; gap: 4px; flex-wrap: nowrap; }
-.terminal-toolbar :deep(.el-radio-button__inner) {
+.terminal-add-button { font-weight: 600; }
+.terminal-layout-control { gap: 2px; flex-wrap: nowrap; }
+.terminal-layout-control :deep(.el-radio-button__inner) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 30px;
+  height: 32px;
+  min-width: 36px;
   padding: 0 7px;
-  outline: none;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
   color: var(--text-muted);
+  border-radius: 5px;
 }
-.terminal-toolbar :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-  background: transparent;
-  color: var(--accent-strong);
-  box-shadow: none;
-}
-.terminal-toolbar :deep(.el-radio-button__inner:hover) {
-  color: var(--brand-text);
+.terminal-layout-control :deep(.el-radio-button:not(.is-disabled) .el-radio-button__inner:hover) {
   background: var(--surface-subtle);
 }
-.terminal-toolbar :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner:hover) {
-  color: var(--accent-strong);
+.terminal-layout-control :deep(.el-radio-button .el-radio-button__original-radio:focus-visible + .el-radio-button__inner) {
+  outline-color: transparent;
   background: var(--accent-soft);
 }
-/* outline 移除后保留键盘焦点指示 */
-.terminal-toolbar :deep(.el-radio-button__original-radio:focus-visible + .el-radio-button__inner) {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: -2px;
+@media (forced-colors: active) {
+  .terminal-layout-control :deep(.el-radio-button .el-radio-button__original-radio:focus-visible + .el-radio-button__inner) {
+    outline-color: Highlight;
+  }
 }
-.grid-icon { display: block; width: 24px; height: 18px; }
-.grid-icon rect { fill: currentColor; }
-.terminal-toolbar :deep(.el-radio-button.is-active .el-radio-button__inner) { color: var(--accent-strong); }
-.terminal-toolbar :deep(.el-radio-button.is-active .grid-icon rect:first-child) { fill: var(--accent-strong); }
-.terminal-toolbar :deep(.el-radio-button.is-active .grid-icon rect:not(:first-child)) { opacity: .65; }
+/* 下划线与选中颜色并用，和侧栏一样不包外框。 */
+.terminal-layout-control :deep(.is-active .el-radio-button__inner::after) {
+  content: '';
+  position: absolute;
+  inset: auto 9px 0;
+  height: 2px;
+  background: currentColor;
+  border-radius: 1px;
+}
+.grid-icon { display: block; width: 21px; height: 16px; fill: currentColor; }
+.terminal-layout-control :deep(.is-active .grid-icon rect:not(:first-child)) { opacity: .65; }
 
-/* 下拉里标注该项目已开的窗格数（弹层被 teleport 到 body，但本组件模板里的节点
-   仍带 scope id，样式照样命中） */
+/* 没有项目时菜单仅占一行，长名称省略，计数始终可见。 */
+.terminal-project-menu { min-width: 216px; max-width: min(360px, 75vw); }
+.terminal-project-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-count {
-  margin-left: 8px;
-  color: var(--brand-text-sub);
-  font-size: 12px;
-}
-
-.terminal-hint,
-.terminal-empty {
-  margin: 8px 0 0;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 16px;
   color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.8;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-
 .terminal-empty {
-  margin-top: 40px;
-  text-align: center;
+  margin: auto;
+  padding-bottom: 64px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 /* 平铺网格：间隙由分隔条填充，分隔条本身可拖拽。
@@ -655,6 +727,8 @@ function focusProject(projectId) {
   flex: 1;
   min-height: 0;
   display: grid;
+  /* 轨道尺寸必须立即生效。系统减少动画时全局的极短过渡也会令首帧按旧列宽建会话。 */
+  transition-property: none;
   gap: var(--splitter-hit);
   background: #12161d;
   grid-auto-rows: minmax(96px, 1fr);
@@ -672,6 +746,7 @@ function focusProject(projectId) {
 .term-splitter::before { content: ''; position: absolute; background: #303944; }
 .term-splitter--v::before { width: 1px; inset: 0 auto 0 50%; }
 .term-splitter--h::before { height: 1px; inset: 50% 0 auto; }
+.term-splitter:focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
 
 /* 竖向：占左侧那一列，向右溢出一个间隙宽，正好压在两列之间 */
 .term-splitter--v {
